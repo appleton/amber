@@ -1,14 +1,14 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { CamberQATarget } from "../targets/types.js";
+import type { AmberQATarget } from "../targets/types.js";
 
-const PROFILE_DIR = "/tmp/camberqa-profiles";
+const PROFILE_DIR = "/tmp/amberqa-profiles";
 
 export type ProfileGoKind = "cpu" | "heap" | "goroutine" | "trace";
 export type RustProfileFormat = "pprof" | "svg";
 
-interface DesktopBridgeTarget extends CamberQATarget {
+interface DesktopBridgeTarget extends AmberQATarget {
   readonly kind: "desktop";
   runBridgeCommand(command: string, args: string[]): Promise<string>;
 }
@@ -22,7 +22,7 @@ interface DesktopRuntimeInfo {
   rustProfilingEnabled: boolean;
 }
 
-interface DesktopRuntimeInfoTarget extends CamberQATarget {
+interface DesktopRuntimeInfoTarget extends AmberQATarget {
   readonly kind: "desktop";
   getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo>;
 }
@@ -148,7 +148,7 @@ export function parseProfileRustArgs(args: string[]): {
 export async function handleDiagnosticsCommand(
   command: string,
   args: string[],
-  target: CamberQATarget,
+  target: AmberQATarget,
 ): Promise<string> {
   switch (command) {
     case "debug":
@@ -160,7 +160,7 @@ export async function handleDiagnosticsCommand(
   }
 }
 
-async function handleDebug(args: string[], target: CamberQATarget): Promise<string> {
+async function handleDebug(args: string[], target: AmberQATarget): Promise<string> {
   const language = args[0];
   if (language === "go") {
     return handleDebugGo(args.slice(1), target);
@@ -171,7 +171,7 @@ async function handleDebug(args: string[], target: CamberQATarget): Promise<stri
   throw new Error("Usage: debug <go|rust> ...");
 }
 
-async function handleProfile(args: string[], target: CamberQATarget): Promise<string> {
+async function handleProfile(args: string[], target: AmberQATarget): Promise<string> {
   const language = args[0];
   if (language === "go") {
     return handleProfileGo(args.slice(1), target);
@@ -182,7 +182,7 @@ async function handleProfile(args: string[], target: CamberQATarget): Promise<st
   throw new Error("Usage: profile <go|rust> ...");
 }
 
-async function handleDebugGo(args: string[], target: CamberQATarget): Promise<string> {
+async function handleDebugGo(args: string[], target: AmberQATarget): Promise<string> {
   if (!isDesktopBridgeTarget(target)) {
     throw new Error("debug go currently requires a desktop target. Re-run with --desktop.");
   }
@@ -201,7 +201,7 @@ async function handleDebugGo(args: string[], target: CamberQATarget): Promise<st
   ].join("\n");
 }
 
-async function handleDebugRust(args: string[], target: CamberQATarget): Promise<string> {
+async function handleDebugRust(args: string[], target: AmberQATarget): Promise<string> {
   if (args.length > 0) throw new Error("Usage: debug rust");
   const info = await desktopRuntimeInfo(target);
   return [
@@ -214,7 +214,7 @@ async function handleDebugRust(args: string[], target: CamberQATarget): Promise<
   ].join("\n");
 }
 
-async function handleProfileGo(args: string[], target: CamberQATarget): Promise<string> {
+async function handleProfileGo(args: string[], target: AmberQATarget): Promise<string> {
   const { kind, seconds, output } = parseProfileGoArgs(args);
   const logFile = target.findLatestHelperLog();
   if (!logFile) {
@@ -237,7 +237,7 @@ async function handleProfileGo(args: string[], target: CamberQATarget): Promise<
   return lines.join("\n");
 }
 
-async function handleProfileRust(args: string[], target: CamberQATarget): Promise<string> {
+async function handleProfileRust(args: string[], target: AmberQATarget): Promise<string> {
   const { seconds, output, format } = parseProfileRustArgs(args);
   const info = await desktopRuntimeInfo(target);
   if (!info.rustProfilingEnabled) {
@@ -257,7 +257,7 @@ async function handleProfileRust(args: string[], target: CamberQATarget): Promis
   return lines.join("\n");
 }
 
-async function desktopRuntimeInfo(target: CamberQATarget): Promise<DesktopRuntimeInfo> {
+async function desktopRuntimeInfo(target: AmberQATarget): Promise<DesktopRuntimeInfo> {
   if (isDesktopRuntimeInfoTarget(target)) {
     return await target.getDesktopRuntimeInfo();
   }
@@ -265,18 +265,18 @@ async function desktopRuntimeInfo(target: CamberQATarget): Promise<DesktopRuntim
   return JSON.parse(await bridgeTarget.runBridgeCommand("camberqaRuntimeInfo", []));
 }
 
-function requireDesktopBridgeTarget(target: CamberQATarget): DesktopBridgeTarget {
+function requireDesktopBridgeTarget(target: AmberQATarget): DesktopBridgeTarget {
   if (!isDesktopBridgeTarget(target)) {
     throw new Error("Rust diagnostics require a desktop target. Re-run with --desktop.");
   }
   return target;
 }
 
-function isDesktopBridgeTarget(target: CamberQATarget): target is DesktopBridgeTarget {
+function isDesktopBridgeTarget(target: AmberQATarget): target is DesktopBridgeTarget {
   return target.kind === "desktop" && "runBridgeCommand" in target;
 }
 
-function isDesktopRuntimeInfoTarget(target: CamberQATarget): target is DesktopRuntimeInfoTarget {
+function isDesktopRuntimeInfoTarget(target: AmberQATarget): target is DesktopRuntimeInfoTarget {
   return target.kind === "desktop" && "getDesktopRuntimeInfo" in target;
 }
 

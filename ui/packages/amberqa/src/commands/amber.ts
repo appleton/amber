@@ -2,17 +2,17 @@
  * Amber domain-specific commands.
  *
  * Always target the Amber sidebar regardless of the current panel selection
- * (set via selectPanel). Use `getCamberRawFrame` / `getCamberWebviewFrame`
+ * (set via selectPanel). Use `getAmberRawFrame` / `getAmberWebviewFrame`
  * for that — never the panel-aware `getRawFrame` / `getWebviewFrame`. Commands
  * that interact with VS Code chrome (command palette, quick-input) use `page`.
  */
 
 import { DEBUG_RPC_EVENTS, requestDebugRPCInWindow } from "@camber/assistant/debug-rpc";
 import { ACP_DEBUG_RPC_METHODS } from "@camber/assistant/debug-rpc/acp";
-import type { CamberQATarget } from "../targets/types.js";
+import type { AmberQATarget } from "../targets/types.js";
 import { sleep, stripQuotes } from "../utils.js";
 
-export const CAMBER_COMMANDS = new Set([
+export const AMBER_COMMANDS = new Set([
   "sendMessage",
   "openCommandMenu",
   "assertMessage",
@@ -51,10 +51,10 @@ export const CAMBER_COMMANDS = new Set([
   "openWorktree",
 ]);
 
-export async function handleCamberCommand(
+export async function handleAmberCommand(
   command: string,
   args: string[],
-  mgr: CamberQATarget,
+  mgr: AmberQATarget,
 ): Promise<string> {
   switch (command) {
     case "sendMessage":
@@ -130,15 +130,15 @@ export async function handleCamberCommand(
     case "openWorktree":
       return handleOpenWorktree(args, mgr);
     default:
-      throw new Error(`Unknown camber command: ${command}`);
+      throw new Error(`Unknown Amber command: ${command}`);
   }
 }
 
-async function handleSendMessage(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleSendMessage(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: sendMessage "text"');
 
   const text = stripQuotes(args);
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
 
   const input = frame.locator("#prompt-editor");
   await input.fill(text, { timeout: 5000 });
@@ -162,19 +162,19 @@ async function handleSendMessage(args: string[], mgr: CamberQATarget): Promise<s
   return `Sent: "${text}"`;
 }
 
-async function handleOpenCommandMenu(mgr: CamberQATarget): Promise<string> {
-  const frame = mgr.getCamberWebviewFrame();
+async function handleOpenCommandMenu(mgr: AmberQATarget): Promise<string> {
+  const frame = mgr.getAmberWebviewFrame();
   const promptMenuButton = frame.locator("[data-prompt-trigger]").first();
   await promptMenuButton.click({ timeout: 5000 });
   await sleep(400);
   return "Command menu opened";
 }
 
-async function handleAssertMessage(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleAssertMessage(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: assertMessage "text"');
 
   const text = stripQuotes(args);
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
 
   const message = frame.getByText(text, { exact: false });
   const deadline = Date.now() + 10_000;
@@ -191,12 +191,12 @@ async function handleAssertMessage(args: string[], mgr: CamberQATarget): Promise
   throw new Error(`Message "${text}" not found within 10s`);
 }
 
-async function handleWaitForMessageCount(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleWaitForMessageCount(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error("Usage: waitForMessageCount <count> [timeout]");
 
   const expectedCount = parseInt(args[0], 10);
   const timeout = parseInt(args[1] || "30000", 10);
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const deadline = Date.now() + timeout;
@@ -207,7 +207,7 @@ async function handleWaitForMessageCount(args: string[], mgr: CamberQATarget): P
     });
     if (count >= expectedCount) {
       // Wait for streaming to finish before returning
-      const frame = mgr.getCamberWebviewFrame();
+      const frame = mgr.getAmberWebviewFrame();
       const stopButton = frame.locator('[data-testid="prompt-submit-button"][aria-label="Stop"]');
       while (Date.now() < deadline) {
         const streaming = await stopButton.isVisible().catch(() => false);
@@ -227,8 +227,8 @@ async function handleWaitForMessageCount(args: string[], mgr: CamberQATarget): P
   );
 }
 
-async function handleGetLastResponse(mgr: CamberQATarget): Promise<string> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function handleGetLastResponse(mgr: AmberQATarget): Promise<string> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const text = await rawFrame.evaluate(() => {
@@ -244,8 +244,8 @@ async function handleGetLastResponse(mgr: CamberQATarget): Promise<string> {
   return text;
 }
 
-async function handleNewConversation(args: string[], mgr: CamberQATarget): Promise<string> {
-  const frame = mgr.getCamberWebviewFrame();
+async function handleNewConversation(args: string[], mgr: AmberQATarget): Promise<string> {
+  const frame = mgr.getAmberWebviewFrame();
 
   // Desktop: the chat-header "New conversation" button only renders when the
   // sidebar is collapsed. The user-driven path is the project- or worktree-
@@ -282,12 +282,12 @@ async function handleNewConversation(args: string[], mgr: CamberQATarget): Promi
   return `Started new conversation in ${kind}: ${scopeName}`;
 }
 
-async function handleArchiveConversation(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleArchiveConversation(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) {
     throw new Error('Usage: archiveConversation "title-substring"');
   }
   const target = stripQuotes(args);
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const archiveAriaLabel = await rawFrame.evaluate((target) => {
@@ -315,7 +315,7 @@ async function handleArchiveConversation(args: string[], mgr: CamberQATarget): P
     );
   }
 
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   const archiveButton = frame.getByRole("button", { name: archiveAriaLabel, exact: true });
   await archiveButton.scrollIntoViewIfNeeded({ timeout: 5000 });
   await archiveButton.hover({ timeout: 5000, force: true });
@@ -326,8 +326,8 @@ async function handleArchiveConversation(args: string[], mgr: CamberQATarget): P
   return `Archived: ${archivedTitle}`;
 }
 
-async function handleIsStreaming(mgr: CamberQATarget): Promise<string> {
-  const frame = mgr.getCamberWebviewFrame();
+async function handleIsStreaming(mgr: AmberQATarget): Promise<string> {
+  const frame = mgr.getAmberWebviewFrame();
   const visible = await frame
     .locator('[data-testid="prompt-submit-button"][aria-label="Stop"]')
     .isVisible()
@@ -335,8 +335,8 @@ async function handleIsStreaming(mgr: CamberQATarget): Promise<string> {
   return visible ? "true" : "false";
 }
 
-async function handleStopGeneration(mgr: CamberQATarget): Promise<string> {
-  const frame = mgr.getCamberWebviewFrame();
+async function handleStopGeneration(mgr: AmberQATarget): Promise<string> {
+  const frame = mgr.getAmberWebviewFrame();
   const stop = frame.locator('[data-testid="prompt-submit-button"][aria-label="Stop"]');
   if (!(await stop.isVisible().catch(() => false))) {
     throw new Error("Not currently streaming");
@@ -345,9 +345,9 @@ async function handleStopGeneration(mgr: CamberQATarget): Promise<string> {
   return "Generation stopped";
 }
 
-async function handleApproveAction(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleApproveAction(args: string[], mgr: AmberQATarget): Promise<string> {
   const mode = (args[0] || "once").replace(/^"(.*)"$/, "$1");
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
 
   switch (mode) {
     case "once":
@@ -367,9 +367,9 @@ async function handleApproveAction(args: string[], mgr: CamberQATarget): Promise
   }
 }
 
-async function handleWaitForApproval(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleWaitForApproval(args: string[], mgr: AmberQATarget): Promise<string> {
   const timeout = parseInt(args[0] || "30000", 10);
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   await frame
     .locator('[data-testid="approve-tool-button"]')
     .first()
@@ -377,8 +377,8 @@ async function handleWaitForApproval(args: string[], mgr: CamberQATarget): Promi
   return "Approval dialog visible";
 }
 
-async function handleGetApprovalInfo(mgr: CamberQATarget): Promise<string> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function handleGetApprovalInfo(mgr: AmberQATarget): Promise<string> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const info = await rawFrame.evaluate(() => {
@@ -402,8 +402,8 @@ interface ConversationEntry {
   worktree?: string;
 }
 
-async function collectConversationEntries(mgr: CamberQATarget): Promise<ConversationEntry[]> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function collectConversationEntries(mgr: AmberQATarget): Promise<ConversationEntry[]> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
   const kind = mgr.kind;
 
@@ -538,12 +538,12 @@ function formatConversationList(entries: ConversationEntry[], _kind: "desktop"):
   return lines.join("\n");
 }
 
-async function handleListConversations(mgr: CamberQATarget): Promise<string> {
+async function handleListConversations(mgr: AmberQATarget): Promise<string> {
   const entries = await collectConversationEntries(mgr);
   return formatConversationList(entries, mgr.kind);
 }
 
-async function handleSelectConversation(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleSelectConversation(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) {
     throw new Error('Usage: selectConversation "title-substring" or selectConversation --index N');
   }
@@ -574,7 +574,7 @@ async function handleSelectConversation(args: string[], mgr: CamberQATarget): Pr
     target = matches[0];
   }
 
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   const ariaLabel = `${target.title} - ${target.agent}`;
   const button = frame.getByRole("button", { name: ariaLabel, exact: true });
   await button.click({ timeout: 5000 });
@@ -582,8 +582,8 @@ async function handleSelectConversation(args: string[], mgr: CamberQATarget): Pr
   return `Switched to conversation: ${target.title}`;
 }
 
-async function handleGetMessageCount(mgr: CamberQATarget): Promise<string> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function handleGetMessageCount(mgr: AmberQATarget): Promise<string> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const count = await rawFrame.evaluate(() => {
@@ -592,11 +592,11 @@ async function handleGetMessageCount(mgr: CamberQATarget): Promise<string> {
   return String(count);
 }
 
-async function handleSelectCommand(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleSelectCommand(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: selectCommand "name"');
 
   const name = stripQuotes(args);
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   // Open command menu
@@ -625,7 +625,7 @@ async function handleSelectCommand(args: string[], mgr: CamberQATarget): Promise
   await sleep(500);
 
   // Dismiss any lingering suggestions overlay
-  const editor = mgr.getCamberWebviewFrame().locator("#prompt-editor");
+  const editor = mgr.getAmberWebviewFrame().locator("#prompt-editor");
   const expanded = await editor.getAttribute("aria-expanded").catch(() => null);
   if (expanded === "true") {
     await editor.press("Escape");
@@ -635,15 +635,15 @@ async function handleSelectCommand(args: string[], mgr: CamberQATarget): Promise
   return `Selected command: ${result.slice(3)}`;
 }
 
-async function handleGetCurrentConversation(mgr: CamberQATarget): Promise<string> {
+async function handleGetCurrentConversation(mgr: AmberQATarget): Promise<string> {
   const entries = await collectConversationEntries(mgr);
   const current = entries.find((e) => e.selected);
   if (!current) return "(no conversation is currently selected)";
   return current.agent ? `${current.title} (${current.agent})` : current.title;
 }
 
-async function handleGetACPDump(args: string[], mgr: CamberQATarget): Promise<string> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function handleGetACPDump(args: string[], mgr: AmberQATarget): Promise<string> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const json = await rawFrame.evaluate(requestDebugRPCInWindow<string>, {
@@ -661,10 +661,10 @@ async function handleGetACPDump(args: string[], mgr: CamberQATarget): Promise<st
   return json;
 }
 
-async function handleLoadACPDump(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleLoadACPDump(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: loadACPDump "path-or-json"');
 
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const source = stripQuotes(args);
@@ -682,10 +682,10 @@ async function handleLoadACPDump(args: string[], mgr: CamberQATarget): Promise<s
   return "ACP dump loaded";
 }
 
-async function handleRestartACPServer(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleRestartACPServer(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: restartACPServer "agent-server"');
   const agentServer = stripQuotes(args);
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   await rawFrame.evaluate(requestDebugRPCInWindow, {
@@ -700,8 +700,8 @@ async function handleRestartHelper(): Promise<string> {
   throw new Error("restartHelper requires the desktop bridge");
 }
 
-function historyBackButton(mgr: CamberQATarget) {
-  const frame = mgr.getCamberWebviewFrame();
+function historyBackButton(mgr: AmberQATarget) {
+  const frame = mgr.getAmberWebviewFrame();
   if (mgr.kind === "desktop") {
     return frame
       .getByRole("navigation", { name: "Settings sections" })
@@ -710,8 +710,8 @@ function historyBackButton(mgr: CamberQATarget) {
   return frame.getByRole("button", { name: /^Back to (projects|conversations)$/ });
 }
 
-async function isHistoryOpen(mgr: CamberQATarget): Promise<boolean> {
-  const frame = mgr.getCamberWebviewFrame();
+async function isHistoryOpen(mgr: AmberQATarget): Promise<boolean> {
+  const frame = mgr.getAmberWebviewFrame();
   const marker =
     mgr.kind === "desktop"
       ? frame.getByRole("textbox", { name: "Search archived chats", exact: true })
@@ -722,8 +722,8 @@ async function isHistoryOpen(mgr: CamberQATarget): Promise<boolean> {
     .catch(() => false);
 }
 
-async function ensureHistoryOpen(mgr: CamberQATarget): Promise<boolean> {
-  const frame = mgr.getCamberWebviewFrame();
+async function ensureHistoryOpen(mgr: AmberQATarget): Promise<boolean> {
+  const frame = mgr.getAmberWebviewFrame();
   if (await isHistoryOpen(mgr)) return false;
   if (mgr.kind === "desktop") {
     const settingsNav = frame.getByRole("navigation", { name: "Settings sections" });
@@ -745,12 +745,12 @@ async function ensureHistoryOpen(mgr: CamberQATarget): Promise<boolean> {
   return true;
 }
 
-async function handleOpenHistory(mgr: CamberQATarget): Promise<string> {
+async function handleOpenHistory(mgr: AmberQATarget): Promise<string> {
   const opened = await ensureHistoryOpen(mgr);
   return opened ? "History opened" : "History already open";
 }
 
-async function handleCloseHistory(mgr: CamberQATarget): Promise<string> {
+async function handleCloseHistory(mgr: AmberQATarget): Promise<string> {
   if (!(await isHistoryOpen(mgr))) {
     return "History was not open";
   }
@@ -761,7 +761,7 @@ async function handleCloseHistory(mgr: CamberQATarget): Promise<string> {
 
 async function clickHistoryAction(
   args: string[],
-  mgr: CamberQATarget,
+  mgr: AmberQATarget,
   action: "Delete" | "Restore",
 ): Promise<string> {
   if (args.length === 0) {
@@ -770,7 +770,7 @@ async function clickHistoryAction(
   const target = stripQuotes(args);
   await ensureHistoryOpen(mgr);
 
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const prefix = `${action} `;
@@ -817,7 +817,7 @@ async function clickHistoryAction(
     );
   }
 
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   const button = frame.getByRole("button", { name: lookup.ariaLabel, exact: true });
   await button.click({ timeout: 5000 });
   await sleep(500);
@@ -825,15 +825,15 @@ async function clickHistoryAction(
   return `${action === "Delete" ? "Deleted" : "Restored"}: ${conversationTitle}`;
 }
 
-async function handleDeleteConversation(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleDeleteConversation(args: string[], mgr: AmberQATarget): Promise<string> {
   return clickHistoryAction(args, mgr, "Delete");
 }
 
-async function handleRestoreConversation(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleRestoreConversation(args: string[], mgr: AmberQATarget): Promise<string> {
   return clickHistoryAction(args, mgr, "Restore");
 }
 
-function requireDesktop(mgr: CamberQATarget, command: string): void {
+function requireDesktop(mgr: AmberQATarget, command: string): void {
   if (mgr.kind !== "desktop") {
     throw new Error(`${command} is desktop-only (current target is ${mgr.kind})`);
   }
@@ -846,8 +846,8 @@ interface ProjectInfo {
   worktrees: Array<{ name: string; path: string }>;
 }
 
-async function collectProjects(mgr: CamberQATarget): Promise<ProjectInfo[]> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function collectProjects(mgr: AmberQATarget): Promise<ProjectInfo[]> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
   return await rawFrame.evaluate(() => {
     const projects: Array<{
@@ -908,7 +908,7 @@ function findProject(projects: ProjectInfo[], needle: string): ProjectInfo {
   return matches[0];
 }
 
-async function handleListProjects(mgr: CamberQATarget): Promise<string> {
+async function handleListProjects(mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "listProjects");
   const projects = await collectProjects(mgr);
   if (projects.length === 0) return "(no projects)";
@@ -920,7 +920,7 @@ async function handleListProjects(mgr: CamberQATarget): Promise<string> {
     .join("\n");
 }
 
-async function handleListWorktrees(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleListWorktrees(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "listWorktrees");
   const projects = await collectProjects(mgr);
   let filtered = projects;
@@ -941,12 +941,12 @@ async function handleListWorktrees(args: string[], mgr: CamberQATarget): Promise
   return lines.length > 0 ? lines.join("\n") : "(no projects)";
 }
 
-async function handleOpenProject(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleOpenProject(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "openProject");
   if (args.length === 0) throw new Error('Usage: openProject "name-substring"');
   const target = findProject(await collectProjects(mgr), stripQuotes(args));
   if (target.expanded) return `Project already expanded: ${target.name}`;
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   await frame
     .getByRole("button", { name: `Expand ${target.name}`, exact: true })
     .click({ timeout: 5000 });
@@ -954,7 +954,7 @@ async function handleOpenProject(args: string[], mgr: CamberQATarget): Promise<s
   return `Expanded project: ${target.name}`;
 }
 
-async function handleCloseProject(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleCloseProject(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "closeProject");
   if (args.length === 0) throw new Error('Usage: closeProject "name-substring"');
   const target = findProject(await collectProjects(mgr), stripQuotes(args));
@@ -965,7 +965,7 @@ async function handleCloseProject(args: string[], mgr: CamberQATarget): Promise<
   // template, the only way to collapse is via setProjectCollapsed which the project
   // header doesn't directly call. To stay UI-driven, click the project header — if it
   // doesn't collapse, surface the limitation.
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   await frame
     .getByRole("button", { name: target.name, exact: true })
     .first()
@@ -981,11 +981,11 @@ async function handleCloseProject(args: string[], mgr: CamberQATarget): Promise<
   return `Collapsed project: ${target.name}`;
 }
 
-async function handleRemoveProject(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleRemoveProject(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "removeProject");
   if (args.length === 0) throw new Error('Usage: removeProject "name-substring"');
   const target = findProject(await collectProjects(mgr), stripQuotes(args));
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   // Make sure the kebab is visible. When project collapsed it's hover-only — expand first.
   if (!target.expanded) {
     await frame
@@ -1005,7 +1005,7 @@ async function handleRemoveProject(args: string[], mgr: CamberQATarget): Promise
   return `Removed project: ${target.name}`;
 }
 
-async function handleCreateWorktree(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleCreateWorktree(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "createWorktree");
   const projects = await collectProjects(mgr);
   let target: ProjectInfo;
@@ -1021,7 +1021,7 @@ async function handleCreateWorktree(args: string[], mgr: CamberQATarget): Promis
       `Multiple projects available — specify --project NAME. Available: ${projects.map((p) => p.name).join(", ")}`,
     );
   }
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   if (!target.expanded) {
     await frame
       .getByRole("button", { name: `Expand ${target.name}`, exact: true })
@@ -1082,11 +1082,11 @@ function findWorktree(projects: ProjectInfo[], needle: string): WorktreeMatch {
   return matches[0];
 }
 
-async function handleRemoveWorktree(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleRemoveWorktree(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "removeWorktree");
   if (args.length === 0) throw new Error('Usage: removeWorktree "name-substring"');
   const target = findWorktree(await collectProjects(mgr), stripQuotes(args));
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   if (!target.project.expanded) {
     await frame
       .getByRole("button", { name: `Expand ${target.project.name}`, exact: true })
@@ -1104,11 +1104,11 @@ async function handleRemoveWorktree(args: string[], mgr: CamberQATarget): Promis
   return `Removed workspace: ${target.name} (project: ${target.project.name})`;
 }
 
-async function handleOpenWorktree(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleOpenWorktree(args: string[], mgr: AmberQATarget): Promise<string> {
   requireDesktop(mgr, "openWorktree");
   if (args.length === 0) throw new Error('Usage: openWorktree "name-substring"');
   const target = findWorktree(await collectProjects(mgr), stripQuotes(args));
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   if (!target.project.expanded) {
     await frame
       .getByRole("button", { name: `Expand ${target.project.name}`, exact: true })
@@ -1122,8 +1122,8 @@ async function handleOpenWorktree(args: string[], mgr: CamberQATarget): Promise<
   return `Opened workspace: ${target.name} (project: ${target.project.name})`;
 }
 
-async function handleGetConfigs(mgr: CamberQATarget): Promise<string> {
-  const rawFrame = mgr.getCamberRawFrame();
+async function handleGetConfigs(mgr: AmberQATarget): Promise<string> {
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const rows = await rawFrame.evaluate(() => {
@@ -1153,7 +1153,7 @@ async function handleGetConfigs(mgr: CamberQATarget): Promise<string> {
   return rows.map((r) => `${r.name}: ${r.value}`).join("\n");
 }
 
-async function handleSetConfig(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleSetConfig(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length < 2) {
     throw new Error("Usage: setConfig <name> <value>   e.g. setConfig mode plan");
   }
@@ -1161,7 +1161,7 @@ async function handleSetConfig(args: string[], mgr: CamberQATarget): Promise<str
   const name = rawName.replace(/^"(.*)"$/, "$1");
   const value = stripQuotes(rest);
 
-  const rawFrame = mgr.getCamberRawFrame();
+  const rawFrame = mgr.getAmberRawFrame();
   if (!rawFrame) throw new Error("Raw frame not available");
 
   const triggerIndex = await rawFrame.evaluate((nameNeedle) => {
@@ -1186,7 +1186,7 @@ async function handleSetConfig(args: string[], mgr: CamberQATarget): Promise<str
     throw new Error(`"${name}" matches multiple config options — be more specific`);
   }
 
-  const frame = mgr.getCamberWebviewFrame();
+  const frame = mgr.getAmberWebviewFrame();
   await rawFrame.evaluate((idx) => {
     const labels = Array.from(document.querySelectorAll<HTMLSpanElement>("span")).filter((span) =>
       /^[A-Za-z][\w ]*:$/.test(span.textContent?.trim() ?? ""),
@@ -1223,7 +1223,7 @@ async function handleSetConfig(args: string[], mgr: CamberQATarget): Promise<str
   return `Set ${name} → ${matches[0].text}`;
 }
 
-async function handleHelperLogs(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleHelperLogs(args: string[], mgr: AmberQATarget): Promise<string> {
   const tailLines = parseInt(args[0] || "500", 10);
 
   const logFile = mgr.findLatestHelperLog();

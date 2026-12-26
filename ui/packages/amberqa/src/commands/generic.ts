@@ -3,13 +3,13 @@
  */
 
 import { handleSnapshot } from "../snapshot.js";
-import type { CamberQATarget } from "../targets/types.js";
+import type { AmberQATarget } from "../targets/types.js";
 import { stripQuotes } from "../utils.js";
 
 export async function handleGenericCommand(
   command: string,
   args: string[],
-  mgr: CamberQATarget,
+  mgr: AmberQATarget,
 ): Promise<string> {
   switch (command) {
     case "snapshot":
@@ -37,7 +37,7 @@ export async function handleGenericCommand(
   }
 }
 
-async function handleClick(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleClick(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error("Usage: click @ref or click <selector>");
 
   const resolved = mgr.resolveRef(args[0]);
@@ -50,7 +50,7 @@ async function handleClick(args: string[], mgr: CamberQATarget): Promise<string>
   return `Clicked ${args[0]}`;
 }
 
-async function handleFill(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleFill(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length < 2) throw new Error('Usage: fill @ref "text"');
 
   const value = stripQuotes(args.slice(1));
@@ -64,7 +64,7 @@ async function handleFill(args: string[], mgr: CamberQATarget): Promise<string> 
   return `Filled ${args[0]} with "${value}"`;
 }
 
-async function handleType(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleType(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: type "text"');
 
   const text = stripQuotes(args);
@@ -73,7 +73,7 @@ async function handleType(args: string[], mgr: CamberQATarget): Promise<string> 
   return `Typed "${text}"`;
 }
 
-async function handlePress(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handlePress(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: press "Key"');
 
   const key = stripQuotes([args[0]]);
@@ -82,7 +82,7 @@ async function handlePress(args: string[], mgr: CamberQATarget): Promise<string>
   return `Pressed ${key}`;
 }
 
-async function handleScroll(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleScroll(args: string[], mgr: AmberQATarget): Promise<string> {
   const direction = args[0] || "down";
   const amount = parseInt(args[1] || "300", 10);
   const delta = direction === "up" ? -amount : amount;
@@ -100,7 +100,7 @@ async function handleScroll(args: string[], mgr: CamberQATarget): Promise<string
   return `Scrolled ${direction} ${amount}px`;
 }
 
-async function handleWait(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleWait(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: wait "selector" [timeout]');
 
   const selector = stripQuotes([args[0]]);
@@ -111,8 +111,8 @@ async function handleWait(args: string[], mgr: CamberQATarget): Promise<string> 
   return `Element "${selector}" is visible`;
 }
 
-async function handleScreenshot(args: string[], mgr: CamberQATarget): Promise<string> {
-  let outputPath = "/tmp/camberqa-screenshot.png";
+async function handleScreenshot(args: string[], mgr: AmberQATarget): Promise<string> {
+  let outputPath = "/tmp/amberqa-screenshot.png";
   let webviewOnly = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -146,7 +146,7 @@ async function handleScreenshot(args: string[], mgr: CamberQATarget): Promise<st
   return `Screenshot saved to ${outputPath}`;
 }
 
-async function handleHover(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleHover(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error("Usage: hover @ref or hover <selector>");
 
   const resolved = mgr.resolveRef(args[0]);
@@ -159,11 +159,11 @@ async function handleHover(args: string[], mgr: CamberQATarget): Promise<string>
   return `Hovered ${args[0]}`;
 }
 
-async function handleScreenshotElement(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleScreenshotElement(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error("Usage: screenshotElement @ref [-p padding] [-o path]");
 
   let ref = "";
-  let outputPath = "/tmp/camberqa-element.png";
+  let outputPath = "/tmp/amberqa-element.png";
   let padding = 10;
 
   for (let i = 0; i < args.length; i++) {

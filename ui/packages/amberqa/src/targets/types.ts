@@ -43,7 +43,7 @@ export interface WebIssue {
   };
 }
 
-export interface CamberQATarget {
+export interface AmberQATarget {
   readonly kind: "desktop";
 
   launch(opts?: any): Promise<void>;
@@ -57,8 +57,8 @@ export interface CamberQATarget {
   getPage(): Page;
   getWebviewFrame(): FrameLocator;
   getRawFrame(): Frame | null;
-  getCamberWebviewFrame(): FrameLocator;
-  getCamberRawFrame(): Frame | null;
+  getAmberWebviewFrame(): FrameLocator;
+  getAmberRawFrame(): Frame | null;
   discoverPanels(): Promise<PanelInfo[]>;
   selectPanel(name: string): Promise<void>;
   getCurrentPanelName(): string;

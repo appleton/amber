@@ -2,12 +2,12 @@
  * Read commands — extract content from the webview frame.
  */
 
-import type { CamberQATarget, WebIssue } from "../targets/types.js";
+import type { AmberQATarget, WebIssue } from "../targets/types.js";
 
 export async function handleReadCommand(
   command: string,
   args: string[],
-  mgr: CamberQATarget,
+  mgr: AmberQATarget,
 ): Promise<string> {
   switch (command) {
     case "text":
@@ -25,7 +25,7 @@ export async function handleReadCommand(
   }
 }
 
-async function handleText(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleText(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length > 0 && args[0].startsWith("@")) {
     const resolved = mgr.resolveRef(args[0]);
     if ("locator" in resolved) {
@@ -47,7 +47,7 @@ async function handleText(args: string[], mgr: CamberQATarget): Promise<string> 
   return text || "(empty)";
 }
 
-async function handleHtml(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleHtml(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length > 0 && args[0].startsWith("@")) {
     const resolved = mgr.resolveRef(args[0]);
     if ("locator" in resolved) {
@@ -66,7 +66,7 @@ async function handleHtml(args: string[], mgr: CamberQATarget): Promise<string> 
   return await frame.locator(selector).innerHTML({ timeout: 5000 });
 }
 
-async function handleComponent(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleComponent(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error("Usage: component @ref [--components-only] [-d depth]");
 
   let ref = "";
@@ -182,7 +182,7 @@ async function handleComponent(args: string[], mgr: CamberQATarget): Promise<str
   return prefix + lines.join("\n");
 }
 
-async function handleJs(args: string[], mgr: CamberQATarget): Promise<string> {
+async function handleJs(args: string[], mgr: AmberQATarget): Promise<string> {
   if (args.length === 0) throw new Error('Usage: js "expression"');
 
   const expression = args.join(" ").replace(/^"(.*)"$/, "$1");
@@ -198,7 +198,7 @@ async function handleJs(args: string[], mgr: CamberQATarget): Promise<string> {
   );
 }
 
-function handleWebErrors(args: string[], mgr: CamberQATarget): string {
+function handleWebErrors(args: string[], mgr: AmberQATarget): string {
   let includeAll = false;
   let clear = false;
   let limit = 50;

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { startCamberQABridge } from "./camberqaBridge";
+import { startAmberQABridge } from "./amberqaBridge";
 
 vi.mock("@camber/features/acp", () => ({ appState: {} }));
 
@@ -33,7 +33,7 @@ it("runs dump, load and restart commands against the mounted debug API", async (
     load: vi.fn(),
     restartServer: vi.fn(),
   };
-  const onACPDebugReady = startCamberQABridge();
+  const onACPDebugReady = startAmberQABridge();
   onACPDebugReady(debug);
   await vi.waitFor(() => expect(results.size).toBe(3));
   expect(results.get("1")).toEqual({ ok: true, body: "captured" });

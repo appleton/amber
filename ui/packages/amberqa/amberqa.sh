@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 🧵 CamberQA CLI — delegates to tsx for Node.js + TypeScript execution
+# 🧵 AmberQA CLI — delegates to tsx for Node.js + TypeScript execution
 set -euo pipefail
 
 SELF="$0"
@@ -7,12 +7,15 @@ if [ -L "$SELF" ]; then SELF="$(readlink "$SELF")"; fi
 PACKAGE_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 
 find_repo_package_dir() {
-  local dir="$1"
+  local dir="$1" package
   while [ "$dir" != "/" ]; do
-    if [ -f "$dir/ui/packages/camberqa/src/cli.ts" ]; then
-      printf '%s\n' "$dir/ui/packages/camberqa"
-      return 0
-    fi
+    # Use the caller's version even in worktrees from before the rename.
+    for package in amberqa camberqa; do
+      if [ -f "$dir/ui/packages/$package/src/cli.ts" ]; then
+        printf '%s\n' "$dir/ui/packages/$package"
+        return 0
+      fi
+    done
     dir="$(dirname "$dir")"
   done
   return 1

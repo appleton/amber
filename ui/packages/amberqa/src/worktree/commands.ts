@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { manageStopWithOptions } from "../manage/client.js";
 import { isProcessAlive, listStates, logPath, readState } from "../manage/state.js";
-import { portsForSlot, targetCamberQAPort } from "./shared.js";
+import { portsForSlot, targetAmberQAPort } from "./shared.js";
 import {
   claimOrReuseSlot,
   detectGitWorktreeInfo,
@@ -29,7 +29,7 @@ function resolveTsx(cwd: string): string {
   const pnpmTsx = path.join(cwd, "node_modules", ".pnpm", "node_modules", ".bin", "tsx");
   if (fs.existsSync(pnpmTsx)) return pnpmTsx;
 
-  // Try camberqa's own node_modules first
+  // Try amberqa's own node_modules first
   const localTsx = path.join(PACKAGE_DIR, "node_modules", ".bin", "tsx");
   if (fs.existsSync(localTsx)) return localTsx;
 
@@ -113,7 +113,7 @@ async function ensurePortFree(port: number, label: string): Promise<void> {
   if (!free) {
     console.error(
       `[worktree] Port ${port} (${label}) is already in use, but no managed process is tracked for it.\n` +
-        `[worktree] This is likely a leftover from a previous worktree. Inspect with 'camberqa manage list' or 'lsof -i :${port}', stop it ('camberqa manage stop <id>'), then retry.`,
+        `[worktree] This is likely a leftover from a previous worktree. Inspect with 'amberqa manage list' or 'lsof -i :${port}', stop it ('amberqa manage stop <id>'), then retry.`,
     );
     process.exit(1);
   }
@@ -330,7 +330,7 @@ async function worktreeUp(args: string[], target: "desktop" = "desktop"): Promis
       : `[worktree] Claimed slot ${slot} for ${id}`,
   );
   console.log(
-    `[worktree] Ports — Desktop Vite: ${ports.desktopVite}, Mobile Vite: ${ports.mobileVite}, API: 8889, Desktop CamberQA: ${ports.desktopCamberQA}, Remote: ${ports.remote}`,
+    `[worktree] Ports — Desktop Vite: ${ports.desktopVite}, Mobile Vite: ${ports.mobileVite}, API: 8889, Desktop AmberQA: ${ports.desktopCamberQA}, Remote: ${ports.remote}`,
   );
   if (opts.agentMode) {
     console.log(`[worktree] Amber agent mode: ${opts.agentMode}`);
@@ -338,11 +338,11 @@ async function worktreeUp(args: string[], target: "desktop" = "desktop"): Promis
 
   const isMain = isMainWorkspace(id);
   const selectedVitePort = ports.desktopVite;
-  const selectedCamberQAPort = targetCamberQAPort(slot, target);
+  const selectedAmberQAPort = targetAmberQAPort(slot, target);
   const env: Record<string, string> = {
     VITE_DEV_PORT: String(selectedVitePort),
-    CAMBERQA_PORT: String(selectedCamberQAPort),
-    CAMBERQA_PORT_START: String(selectedCamberQAPort),
+    CAMBERQA_PORT: String(selectedAmberQAPort),
+    CAMBERQA_PORT_START: String(selectedAmberQAPort),
     CAMBER_WORKTREE_SLOT: String(slot),
     CAMBER_WORKTREE_ID: isMain ? id : (opts.worktreeName ?? id),
   };
@@ -351,7 +351,7 @@ async function worktreeUp(args: string[], target: "desktop" = "desktop"): Promis
   const serverName = `desktop-s${slot}`;
   if (!isManagedAlive(serverName)) {
     try {
-      fs.unlinkSync(`/tmp/camberqa-server-${selectedCamberQAPort}.json`);
+      fs.unlinkSync(`/tmp/camberqa-server-${selectedAmberQAPort}.json`);
     } catch {}
   }
 
@@ -372,7 +372,7 @@ async function desktopUp(
   const ports = portsForSlot(slot);
   const desktopViteName = `desktop-vite-s${slot}`;
   const desktopName = `desktop-s${slot}`;
-  const camberqaTsx = resolveTsx(worktreeRoot);
+  const amberqaTsx = resolveTsx(worktreeRoot);
   cleanupDesktopOrphans(slot);
 
   // Pin the per-slot remote-access env explicitly: shells spawned by another
@@ -439,11 +439,11 @@ async function desktopUp(
   if (isManagedAlive(desktopName)) {
     console.log(`[worktree] ${desktopName} already running — reusing it.`);
   } else {
-    await ensurePortFree(ports.desktopCamberQA, "Desktop CamberQA");
+    await ensurePortFree(ports.desktopCamberQA, "Desktop AmberQA");
     startManagedProcess(
       desktopName,
       [
-        camberqaTsx,
+        amberqaTsx,
         path.join(PACKAGE_DIR, "src/server.ts"),
         "--target",
         "desktop",
@@ -543,7 +543,7 @@ async function worktreeDown(target: "desktop", args: string[]): Promise<void> {
     // fast instead of finding a dead server's state.
     for (const t of targets) {
       try {
-        fs.unlinkSync(`/tmp/camberqa-server-${targetCamberQAPort(slot, t)}.json`);
+        fs.unlinkSync(`/tmp/camberqa-server-${targetAmberQAPort(slot, t)}.json`);
       } catch {}
     }
   }
@@ -586,7 +586,7 @@ async function worktreeStatus(): Promise<void> {
   if (!envFile && !detected) {
     console.log("Not in a worktree (main workspace, slot 0)");
     console.log(
-      `Ports — Desktop Vite: 5177, Mobile Vite: 5179, API: 8889, Desktop CamberQA: 9505, Remote: 8737`,
+      `Ports — Desktop Vite: 5177, Mobile Vite: 5179, API: 8889, Desktop AmberQA: 9505, Remote: 8737`,
     );
   } else if (envFile) {
     const env: WorktreeEnv = JSON.parse(fs.readFileSync(envFile, "utf-8"));
@@ -595,14 +595,14 @@ async function worktreeStatus(): Promise<void> {
     const owner = slotOwnerId(env.slot);
     if (owner !== null && owner !== env.id) {
       console.log(
-        `⚠ Stale: slot ${env.slot} now belongs to "${owner}". Re-run 'camberqa desktop up' here.`,
+        `⚠ Stale: slot ${env.slot} now belongs to "${owner}". Re-run 'amberqa desktop up' here.`,
       );
     }
     console.log(`Profile: ${env.profile}`);
     // Older .worktree-env.json files predate the remote/mobileVite ports.
     const slotPorts = portsForSlot(env.slot);
     console.log(
-      `Ports — Desktop Vite: ${env.ports.desktopVite}, Mobile Vite: ${env.ports.mobileVite ?? slotPorts.mobileVite}, API: 8889, Desktop CamberQA: ${env.ports.desktopCamberQA}, Remote: ${env.ports.remote ?? slotPorts.remote}`,
+      `Ports — Desktop Vite: ${env.ports.desktopVite}, Mobile Vite: ${env.ports.mobileVite ?? slotPorts.mobileVite}, API: 8889, Desktop AmberQA: ${env.ports.desktopCamberQA}, Remote: ${env.ports.remote ?? slotPorts.remote}`,
     );
     console.log(`Agent mode override: ${env.agentMode ?? "none"}`);
   }
@@ -618,7 +618,7 @@ async function worktreeStatus(): Promise<void> {
       const ports = portsForSlot(s.slot);
       const status = s.alive ? "alive" : "dead";
       console.log(
-        `  Slot ${s.slot}: ${s.id} (PID ${s.pid}, ${status}) — VSCodeVite:${ports.vite} DesktopVite:${ports.desktopVite} MobileVite:${ports.mobileVite} API:8889 VSCodeCamberQA:${ports.camberqa} DesktopCamberQA:${ports.desktopCamberQA} Remote:${ports.remote}`,
+        `  Slot ${s.slot}: ${s.id} (PID ${s.pid}, ${status}) — VSCodeVite:${ports.vite} DesktopVite:${ports.desktopVite} MobileVite:${ports.mobileVite} API:8889 VSCodeAmberQA:${ports.camberqa} DesktopAmberQA:${ports.desktopCamberQA} Remote:${ports.remote}`,
       );
     }
   }
@@ -674,7 +674,7 @@ export async function handleTargetCommand(target: "desktop", args: string[]): Pr
       worktreeEnvCmd();
       break;
     default:
-      console.log(`Usage: camberqa ${target} <up|down|status|env>
+      console.log(`Usage: amberqa ${target} <up|down|status|env>
 
   up [--fast]${target === "desktop" ? " [--acp|--lsp]" : " [--color HEX] [--worktree-name NAME]"}
                                             Start ${target} services for this worktree

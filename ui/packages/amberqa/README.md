@@ -1,6 +1,6 @@
-# `@camber/camberqa`
+# `@camber/amberqa`
 
-CamberQA is Playwright-based UI automation for Amber development.
+AmberQA is Playwright-based UI automation for Amber development.
 It connects to the desktop app so tests and agents can inspect, click, type,
 and screenshot application flows.
 
@@ -9,37 +9,37 @@ and screenshot application flows.
 From the repository root:
 
 ```sh
-pnpm -F @camber/camberqa start
+pnpm -F @camber/amberqa start
 ```
 
 Then run:
 
 ```sh
-camberqa --help
+amberqa --help
 ```
 
-Use CamberQA for desktop assistant UI QA, especially when reproducing and
+Use AmberQA for desktop assistant UI QA, especially when reproducing and
 verifying ACP interaction bugs.
 
-Use `camberqa webErrors` to inspect recent browser console errors and uncaught
+Use `amberqa webErrors` to inspect recent browser console errors and uncaught
 page errors from the active target. Add `--all` to include non-error console
 entries, `--limit N` to cap output, and `--clear` to reset the buffer.
 
 ## Debug And Profile
 
-CamberQA exposes language-focused diagnostics for the helper and desktop shell:
+AmberQA exposes language-focused diagnostics for the helper and desktop shell:
 
 ```sh
-camberqa debug go [--port PORT]
-camberqa profile go <cpu|heap|goroutine|trace> [--seconds N] [-o PATH]
-camberqa --desktop debug rust
-camberqa --desktop profile rust cpu [--seconds N] [-o PATH] [--format pprof|svg]
+amberqa debug go [--port PORT]
+amberqa profile go <cpu|heap|goroutine|trace> [--seconds N] [-o PATH]
+amberqa --desktop debug rust
+amberqa --desktop profile rust cpu [--seconds N] [-o PATH] [--format pprof|svg]
 ```
 
 - Go commands target `amber-helper`. `debug go` restarts the desktop helper
   under headless Delve and prints a `dlv connect` command. `profile go` reads
   the helper pprof address from helper logs and writes profiles under
-  `/tmp/camberqa-profiles` by default.
+  `/tmp/amberqa-profiles` by default.
 - Rust commands target the desktop Tauri shell. `debug rust` prints the shell
   PID and LLDB attach commands. `profile rust cpu` is wired to the dev-only
   `camberqa-profiling` Cargo feature, but currently fails fast as unavailable
@@ -53,9 +53,9 @@ their own helper with synthetic state.
 
 ```sh
 export GOCACHE=/tmp/camber-gocache
-node ui/packages/camberqa/scripts/owned-parity/cases/headless.mjs
-node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
-node ui/packages/camberqa/scripts/owned-parity/releaseSmoke.mjs
+node ui/packages/amberqa/scripts/owned-parity/cases/headless.mjs
+node --test ui/packages/amberqa/scripts/owned-parity/cases/suite.test.mjs
+node ui/packages/amberqa/scripts/owned-parity/releaseSmoke.mjs
 ```
 
 The fixture suite drives v2 commands and subscriptions over stdio and

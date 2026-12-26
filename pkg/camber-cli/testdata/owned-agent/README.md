@@ -43,7 +43,7 @@ responses stay out of the counter.
 ## Scripted ACP cases
 
 Pass `--scenario FILE` with a fresh private counter and the case JSON from
-`ui/packages/camberqa/scripts/owned-parity/cases/`. The fixture reads the
+`ui/packages/amberqa/scripts/owned-parity/cases/`. The fixture reads the
 `expectedACP` array, which specifies every inbound request or notification
 in order. Include `initialize` on every expected process start. The counter
 also serves as the cursor for the next process, so preserve it across an exit

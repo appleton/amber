@@ -11,14 +11,14 @@ function git(cwd: string, args: string[]): string {
 
 describe("detectGitWorktreeInfo", () => {
   test.each(["amber", "camber"])("derives a linked worktree id from a %s branch", (prefix) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camberqa-worktree-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "amberqa-worktree-"));
     const repo = path.join(dir, "repo");
     const worktree = path.join(dir, "worktree");
 
     fs.mkdirSync(repo);
     git(repo, ["init"]);
-    git(repo, ["config", "user.email", "camberqa@example.com"]);
-    git(repo, ["config", "user.name", "CamberQA Test"]);
+    git(repo, ["config", "user.email", "amberqa@example.com"]);
+    git(repo, ["config", "user.name", "AmberQA Test"]);
     git(repo, ["config", "commit.gpgsign", "false"]);
     fs.writeFileSync(path.join(repo, "README.md"), "test\n");
     git(repo, ["add", "README.md"]);
@@ -33,14 +33,14 @@ describe("detectGitWorktreeInfo", () => {
   });
 
   test("finds git worktree root from CAMBERQA_CALLER_CWD", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camberqa-caller-worktree-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "amberqa-caller-worktree-"));
     const repo = path.join(dir, "repo");
     const worktree = path.join(dir, "worktree");
 
     fs.mkdirSync(repo);
     git(repo, ["init"]);
-    git(repo, ["config", "user.email", "camberqa@example.com"]);
-    git(repo, ["config", "user.name", "CamberQA Test"]);
+    git(repo, ["config", "user.email", "amberqa@example.com"]);
+    git(repo, ["config", "user.name", "AmberQA Test"]);
     git(repo, ["config", "commit.gpgsign", "false"]);
     fs.writeFileSync(path.join(repo, "README.md"), "test\n");
     git(repo, ["add", "README.md"]);

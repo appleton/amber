@@ -1,5 +1,5 @@
 /**
- * Shared utilities for camberqa commands.
+ * Shared utilities for amberqa commands.
  */
 
 import type { Page } from "playwright";

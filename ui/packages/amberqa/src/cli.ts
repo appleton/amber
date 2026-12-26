@@ -1,5 +1,5 @@
 /**
- * CamberQA CLI — thin wrapper that talks to the persistent server.
+ * AmberQA CLI — thin wrapper that talks to the persistent server.
  *
  * The server must already be running (started by the user via `pnpm start`).
  */
@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { manageList, manageLogs, manageRestart, manageStop } from "./manage/client.js";
 import { runWrapper } from "./manage/wrapper.js";
-import { portsForSlot, targetCamberQAPort } from "./worktree/shared.js";
+import { portsForSlot, targetAmberQAPort } from "./worktree/shared.js";
 import {
   detectGitWorktreeInfo,
   findSlotForWorktreeId,
@@ -63,7 +63,7 @@ function isProcessAlive(pid: number): boolean {
 }
 
 async function getServerNotRunningMessage(): Promise<string> {
-  return "[camberqa] Server is not running. Start the desktop app with 'camberqa desktop up' in another terminal.";
+  return "[amberqa] Server is not running. Start the desktop app with 'amberqa desktop up' in another terminal.";
 }
 
 async function requireServer(): Promise<ServerState> {
@@ -159,7 +159,7 @@ async function requestCommand(
     throw new Error(text);
   } catch (err: any) {
     if (err.name === "AbortError") {
-      throw new Error(`[camberqa] Command timed out after ${timeout / 1000}s`);
+      throw new Error(`[amberqa] Command timed out after ${timeout / 1000}s`);
     }
     if (
       err.code === "ECONNREFUSED" ||
@@ -236,8 +236,8 @@ function consumeTargetFlag(args: string[]): { target?: "desktop"; args: string[]
 
 async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
   // CAMBERQA_STATE_FILE is the explicit per-invocation override (it is what
-  // `camberqa desktop env` prints). CAMBERQA_PORT alone is NOT an
-  // override inside a worktree: shells spawned from a camberqa-launched app
+  // `amberqa desktop env` prints). CAMBERQA_PORT alone is NOT an
+  // override inside a worktree: shells spawned from an amberqa-launched app
   // inherit it, and it points at the instance that spawned the shell — which
   // may be a different worktree entirely.
   if (!target && process.env.CAMBERQA_STATE_FILE) return;
@@ -252,7 +252,7 @@ async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
     const owner = slotOwnerId(env.slot);
     if (owner !== null && owner !== env.id) {
       console.error(
-        `[camberqa] Ignoring stale .worktree-env.json — slot ${env.slot} now belongs to "${owner}".`,
+        `[amberqa] Ignoring stale .worktree-env.json — slot ${env.slot} now belongs to "${owner}".`,
       );
       const envFile = findWorktreeEnvFile(startDir);
       if (envFile) {
@@ -282,7 +282,7 @@ async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
     const slot = findSlotForWorktreeId(gitInfo.id);
     if (slot === null) {
       throw new Error(
-        `No running camberqa services for worktree "${gitInfo.id}"${inherited}. Start them with 'camberqa desktop up'.`,
+        `No running amberqa services for worktree "${gitInfo.id}"${inherited}. Start them with 'amberqa desktop up'.`,
       );
     }
     env = {
@@ -295,7 +295,7 @@ async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
   }
 
   const candidates: Array<{ target: "desktop"; port: number }> = [
-    { target: "desktop", port: targetCamberQAPort(env.slot, "desktop") },
+    { target: "desktop", port: targetAmberQAPort(env.slot, "desktop") },
   ];
 
   let selected = target ? candidates.find((candidate) => candidate.target === target) : undefined;
@@ -308,7 +308,7 @@ async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
     }
     if (healthy.length > 1) {
       throw new Error(
-        `[camberqa] Multiple targets are running for this worktree. Re-run with --desktop.`,
+        `[amberqa] Multiple targets are running for this worktree. Re-run with --desktop.`,
       );
     }
     selected = healthy[0] ?? candidates[0];
@@ -352,11 +352,11 @@ async function main() {
     } else if (sub === "run") {
       await runWrapper(subArgs.slice(1));
     } else {
-      console.log(`Usage: camberqa manage run [--name <id>] <command...>
-       camberqa manage list
-       camberqa manage restart <id>
-       camberqa manage stop <id|pattern>
-       camberqa manage logs <id> [--tail N]`);
+      console.log(`Usage: amberqa manage run [--name <id>] <command...>
+       amberqa manage list
+       amberqa manage restart <id>
+       amberqa manage stop <id|pattern>
+       amberqa manage logs <id> [--tail N]`);
     }
     return;
   }
@@ -368,9 +368,9 @@ async function main() {
   }
 
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
-    console.log(`🧵 camberqa — Amber QA tool
+    console.log(`🧵 amberqa — Amber QA tool
 
-Usage: camberqa <command> [args...] [-- <command2> [args...] ...]
+Usage: amberqa <command> [args...] [-- <command2> [args...] ...]
 
 Target lifecycle:
   desktop up [--color HEX] [--worktree-name NAME] [--fast]
@@ -439,7 +439,7 @@ Debug / ACP:
   restartHelper | helperLogs [lines=500]
 
 Meta:
-  status | focusCamber | quit
+  status | focusAmber | quit
 
 Process management:
   manage run [--name <id>] <command...>
@@ -471,11 +471,12 @@ Refs:
 
   const state = await requireServer();
   for (const cmd of commands) {
-    await sendCommand(state, cmd.command, cmd.args);
+    // Existing QA servers use the original command name on the wire.
+    await sendCommand(state, cmd.command === "focusAmber" ? "focusCamber" : cmd.command, cmd.args);
   }
 }
 
 main().catch((err) => {
-  console.error(`[camberqa] ${err.message}`);
+  console.error(`[amberqa] ${err.message}`);
   process.exit(1);
 });

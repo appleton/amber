@@ -43,8 +43,8 @@ ACP client. Desktop, phone and CLI consume its conversation state.
 | Helper remote access server | `pkg/camber-helper/internal/handler/remoteaccess/` |
 | Host/webview RPC | `ui/packages/rpc/README.md` |
 | Helper API bindings | `ui/packages/helperapi/README.md` |
-| UI automation | `ui/packages/camberqa/README.md` |
-| Working with coding agents (camberqa, worktrees) | `docs/coding-with-agents.md` |
+| UI automation | `ui/packages/amberqa/README.md` |
+| Working with coding agents (amberqa, worktrees) | `docs/coding-with-agents.md` |
 
 ## Build and test
 
@@ -59,7 +59,7 @@ Common entry points:
 - Desktop unit tests: `pnpm -F @camber/desktop-assistant test:unit`
 - Desktop assistant: `pnpm -F @camber/desktop-assistant check:types`
 
-For UI changes, verify in the running app with camberqa. Attach before/after
+For UI changes, verify in the running app with amberqa. Attach before/after
 screenshots directly to the PR with `gh pr create --attach` or
 `gh pr edit --attach`. Never commit QA screenshots or push evidence branches.
 See the examples in

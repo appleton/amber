@@ -1,5 +1,5 @@
 ---
-name: camberqa
+name: amberqa
 version: 0.2.0
 description: |
   🧵 Interact with Amber desktop app webviews via Playwright.
@@ -12,61 +12,60 @@ allowed-tools:
 
 ---
 
-# 🧵 CamberQA: App QA + Process Manager
+# 🧵 AmberQA: App QA + Process Manager
 
 Interacts with Amber desktop app webviews via Playwright. The user starts
-a target with `camberqa desktop up`; commands then execute in ~100ms.
+a target with `amberqa desktop up`; commands then execute in ~100ms.
 
 Also includes a **process manager** for long-running services. Any command wrapped with
-`camberqa manage run` can be listed, restarted, and have its logs inspected — enabling
+`amberqa manage run` can be listed, restarted, and have its logs inspected — enabling
 autonomous agents to recover crashed services without user intervention.
 
-## When To Use CamberQA
+## When To Use AmberQA
 
-- Use camberqa by default for **all product feature and bug work** to validate behavior in the real extension UI.
+- Use amberqa by default for **all product feature and bug work** to validate behavior in the real extension UI.
 - For bug fixes, treat screenshots as mandatory evidence:
-  1. Reproduce in camberqa and take a **before** screenshot.
+  1. Reproduce in amberqa and take a **before** screenshot.
   2. Apply the fix.
   3. Reproduce again and take an **after** screenshot.
   4. When opening or updating a PR, attach both screenshots with `gh pr create --attach` or `gh pr edit --attach`. Never commit QA screenshots or push evidence branches.
-- Prefer `camberqa component @ref` over source grep when tracing UI ownership. It shows the Svelte component chain and file paths for an element selected from `snapshot`.
+- Prefer `amberqa component @ref` over source grep when tracing UI ownership. It shows the Svelte component chain and file paths for an element selected from `snapshot`.
 
 ## Commonly Managed Services
 
 | ID | Command | Description |
 |----|---------|-------------|
-| `desktop-s<slot>` | `camberqa desktop up` (auto-managed) | The camberqa desktop app target. Restartable via `camberqa manage restart desktop-s<slot>`. |
-| _(varies)_ | `camberqa manage run pnpm storybook` | Storybook dev server, or any other long-running dev service. |
+| `desktop-s<slot>` | `amberqa desktop up` (auto-managed) | The amberqa desktop app target. Restartable via `amberqa manage restart desktop-s<slot>`. |
+| _(varies)_ | `amberqa manage run pnpm storybook` | Storybook dev server, or any other long-running dev service. |
 
 ## Setup
 
-The `camberqa` CLI must be on PATH. **If `command -v camberqa` fails**, run the installer first:
+The `amberqa` CLI must be on PATH. **If `command -v amberqa` fails**, run the installer first:
 
 ```bash
-"$(git rev-parse --show-toplevel)/ui/packages/camberqa/install.sh"
+"$(git rev-parse --show-toplevel)/ui/packages/amberqa/install.sh"
 ```
 
 The server must be running. **When any command fails:**
 
-1. Run `camberqa status`. Its output tells you exactly what's wrong and what to do.
+1. Run `amberqa status`. Its output tells you exactly what's wrong and what to do.
 2. **Relay the output verbatim to the user.** The error messages already contain the correct commands to run. Do NOT paraphrase, summarize, or invent your own setup instructions — they will be wrong. Copy-paste the error output as-is.
 
 **You cannot start the server yourself.** These are long-running processes that the user manages.
 
 ## Worktree Context
 
-- In worktree flows, agents usually already have a running camberqa target with worktree-scoped ports and service IDs.
+- In worktree flows, agents usually already have a running amberqa target with worktree-scoped ports and service IDs.
 - Check your current slot/ports with:
-  - `camberqa worktree status`
-  - `camberqa worktree env`
-  set to `acp`; `--lsp` sets it to `classic`. Omitting both preserves the copied
-- `camberqa desktop up --color "#1f6feb" --worktree-name agent-name` starts a
+  - `amberqa desktop status`
+  - `amberqa desktop env`
+- `amberqa desktop up --color "#1f6feb" --worktree-name agent-name` starts a
   Tauri desktop app instance with a distinct title, bundle identifier, dev port,
-  camberqa port, and visible color marker.
+  amberqa port, and visible color marker.
 - Generic commands such as `snapshot`, `screenshot`, `click`, `fill`, `text`, and
   `js` auto-select the only running target. Use `--desktop` to select it explicitly.
-- If camberqa renders garbled log output instead of the extension UI, restart the managed camberqa process:
-  1. `camberqa manage list`
+- If amberqa renders garbled log output instead of the extension UI, restart the managed amberqa process:
+  1. `amberqa manage list`
 
 ## Quick Start
 
@@ -74,11 +73,11 @@ Commands auto-recover the webview if it's closed — no need to check `status` f
 Chain multiple commands with `--`:
 
 ```bash
-camberqa sendMessage "Hello world" -- waitForMessageCount 1 30000 -- getLastResponse
-camberqa snapshot                    # accessibility tree with @refs
-camberqa --desktop snapshot          # choose target when multiple are running
-camberqa click @e3                   # click element
-camberqa screenshot -o /tmp/camberqa.png
+amberqa sendMessage "Hello world" -- waitForMessageCount 1 30000 -- getLastResponse
+amberqa snapshot                    # accessibility tree with @refs
+amberqa --desktop snapshot          # choose target when multiple are running
+amberqa click @e3                   # click element
+amberqa screenshot -o /tmp/amberqa.png
 ```
 
 ## Command Reference
@@ -89,7 +88,7 @@ camberqa screenshot -o /tmp/camberqa.png
 | `desktop up [--id <id>] [--fast] [--api-url URL] [--color HEX] [--worktree-name NAME]` | Start the desktop target for this worktree |
 | `desktop down [--all]` | Stop that target's services for this worktree (`--all` stops both); the slot is released once nothing is left running |
 | `status` | Is the selected target running? Webview ready? |
-| `focusCamber` | Open the Amber sidebar |
+| `focusAmber` | Open the Amber sidebar |
 | `quit` | Shut down server |
 
 ### Snapshot
@@ -123,7 +122,7 @@ camberqa screenshot -o /tmp/camberqa.png
 | Command | Description |
 |---------|-------------|
 | `debug go [--port PORT]` | Restart the desktop `amber-helper` under headless Delve and print `dlv connect` attach guidance. |
-| `profile go <cpu\|heap\|goroutine\|trace> [--seconds N] [-o PATH]` | Capture helper pprof output. Defaults to `/tmp/camberqa-profiles`. |
+| `profile go <cpu\|heap\|goroutine\|trace> [--seconds N] [-o PATH]` | Capture helper pprof output. Defaults to `/tmp/amberqa-profiles`. |
 | `debug rust` | Print the desktop Tauri shell PID, executable path, and LLDB attach commands. Requires a desktop target. |
 | `profile rust cpu [--seconds N] [-o PATH] [--format pprof\|svg]` | Report Rust profiling availability. The pprof bridge currently fails fast as unavailable while it is being stabilized. Requires a desktop target. |
 
@@ -146,9 +145,9 @@ Amber-specific commands always target the sidebar.
 
 ```bash
 # Capture the diff view that opens when the agent edits a file
-camberqa listPanels
-camberqa selectPanel "Review Changes" -- snapshot -- screenshot --webview -o /tmp/diff.png
-camberqa selectPanel "Amber" -- sendMessage "next prompt"
+amberqa listPanels
+amberqa selectPanel "Review Changes" -- snapshot -- screenshot --webview -o /tmp/diff.png
+amberqa selectPanel "Amber" -- sendMessage "next prompt"
 ```
 
 ### Amber
@@ -207,9 +206,9 @@ These commands target the desktop sidebar tree (Project › Worktree › Convers
 ### Refs
 After `snapshot`, use `@e1`, `@e2`... as selectors:
 ```bash
-camberqa snapshot       # shows @e1 [button] "Send", @e2 [textbox] "Message"...
-camberqa click @e1         # click the Send button
-camberqa fill @e2 "hello"  # fill the Message textbox
+amberqa snapshot       # shows @e1 [button] "Send", @e2 [textbox] "Message"...
+amberqa click @e1         # click the Send button
+amberqa fill @e2 "hello"  # fill the Message textbox
 ```
 
 ## Flags

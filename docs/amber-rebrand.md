@@ -28,8 +28,10 @@ while the repository is still named `camber`, set
   preferences. OAuth clients with a registered `camber://oauth/callback` and
   existing `camber://` context resources keep those addresses.
 - The Go module path `github.com/appleton/camber`, private package scope
-  `@camber`, `pkg/camber-helper`, `camberqa`, and `CAMBER_*` environment variables
-  are stable developer and runtime interfaces.
+  `@camber`, `pkg/camber-helper`, and `CAMBER_*` environment variables remain stable.
+- The QA tool and skill are now `amberqa`. [Rerun the installer](coding-with-agents.md#install-amberqa)
+  to update existing links. AmberQA keeps the `CAMBERQA_*` environment variables,
+  bridge messages, and state paths so it can still reach running sessions.
 - Original Poolside copyright notices, LICENSE, NOTICE, and origin attribution.
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model
   IDs (`poolside/Laguna-*`), download URLs, provider account descriptions, and the `POOLSIDE_STANDALONE_*` /

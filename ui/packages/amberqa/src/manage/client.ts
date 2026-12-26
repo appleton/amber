@@ -105,21 +105,21 @@ export async function manageList(): Promise<void> {
 
 export async function manageRestart(id: string): Promise<void> {
   if (!id) {
-    console.error("Usage: camberqa manage restart <id>");
+    console.error("Usage: amberqa manage restart <id>");
     process.exit(1);
   }
 
   const states = listStates();
   const state = states.find((s) => s.id === id);
   if (!state) {
-    console.error(`[camberqa] No managed process with id "${id}".`);
-    console.error(`[camberqa] Run 'camberqa manage list' to see available processes.`);
+    console.error(`[amberqa] No managed process with id "${id}".`);
+    console.error(`[amberqa] Run 'amberqa manage list' to see available processes.`);
     process.exit(1);
   }
 
   if (!isProcessAlive(state.pid)) {
     removeState(id);
-    console.error(`[camberqa] Wrapper for "${id}" is no longer running (stale state cleaned up).`);
+    console.error(`[amberqa] Wrapper for "${id}" is no longer running (stale state cleaned up).`);
     process.exit(1);
   }
 
@@ -127,14 +127,14 @@ export async function manageRestart(id: string): Promise<void> {
     const resp = await sendSocketCommand(state.socketPath, "restart");
     if (resp.ok) {
       console.log(
-        `[camberqa] Restarted "${id}" (new child PID: ${resp.childPid}, restarts: ${resp.restartCount})`,
+        `[amberqa] Restarted "${id}" (new child PID: ${resp.childPid}, restarts: ${resp.restartCount})`,
       );
     } else {
-      console.error(`[camberqa] Restart failed: ${resp.error}`);
+      console.error(`[amberqa] Restart failed: ${resp.error}`);
       process.exit(1);
     }
   } catch (err: any) {
-    console.error(`[camberqa] Failed to restart "${id}": ${err.message}`);
+    console.error(`[amberqa] Failed to restart "${id}": ${err.message}`);
     process.exit(1);
   }
 }
@@ -183,7 +183,7 @@ export async function manageStopWithOptions(
   const tolerateErrors = options.tolerateErrors ?? false;
 
   if (!id) {
-    console.error("Usage: camberqa manage stop <id>");
+    console.error("Usage: amberqa manage stop <id>");
     process.exit(1);
   }
 
@@ -191,17 +191,17 @@ export async function manageStopWithOptions(
   const targets = resolveManagedStopTargets(id, states);
   if (targets.length === 0) {
     if (tolerateMissing) {
-      console.log(`[camberqa] "${id}" is already stopped (no managed state).`);
+      console.log(`[amberqa] "${id}" is already stopped (no managed state).`);
       return;
     }
     const noun = hasWildcard(id) ? "matching id" : "id";
-    console.error(`[camberqa] No managed process with ${noun} "${id}".`);
+    console.error(`[amberqa] No managed process with ${noun} "${id}".`);
     process.exit(1);
   }
 
   if (hasWildcard(id)) {
     console.log(
-      `[camberqa] Stopping ${targets.length} managed process${
+      `[amberqa] Stopping ${targets.length} managed process${
         targets.length === 1 ? "" : "es"
       } matching "${id}": ${targets.map((s) => s.id).join(", ")}`,
     );
@@ -221,47 +221,47 @@ async function stopManagedProcess(
 
   if (!isProcessAlive(state.pid)) {
     removeState(id);
-    console.log(`[camberqa] "${id}" was already dead (stale state cleaned up).`);
+    console.log(`[amberqa] "${id}" was already dead (stale state cleaned up).`);
     return;
   }
 
   try {
     const resp = await sendSocketCommand(state.socketPath, "stop");
     if (resp.ok) {
-      console.log(`[camberqa] Stopped "${id}".`);
+      console.log(`[amberqa] Stopped "${id}".`);
     } else {
       if (tolerateErrors) {
-        console.warn(`[camberqa] Failed to stop "${id}" (wrapper returned error): ${resp.error}`);
+        console.warn(`[amberqa] Failed to stop "${id}" (wrapper returned error): ${resp.error}`);
         return;
       }
-      console.error(`[camberqa] Stop failed: ${resp.error}`);
+      console.error(`[amberqa] Stop failed: ${resp.error}`);
       process.exit(1);
     }
   } catch (err: any) {
     if (tolerateErrors) {
       if (err?.message === "Wrapper process is not running") {
         removeState(id);
-        console.log(`[camberqa] "${id}" wrapper was not running (stale state cleaned up).`);
+        console.log(`[amberqa] "${id}" wrapper was not running (stale state cleaned up).`);
       } else {
-        console.warn(`[camberqa] Failed to stop "${id}" (continuing): ${err.message}`);
+        console.warn(`[amberqa] Failed to stop "${id}" (continuing): ${err.message}`);
       }
       return;
     }
-    console.error(`[camberqa] Failed to stop "${id}": ${err.message}`);
+    console.error(`[amberqa] Failed to stop "${id}": ${err.message}`);
     process.exit(1);
   }
 }
 
 export async function manageLogs(id: string, tail: number = 100): Promise<void> {
   if (!id) {
-    console.error("Usage: camberqa manage logs <id> [--tail N]");
+    console.error("Usage: amberqa manage logs <id> [--tail N]");
     process.exit(1);
   }
 
   const states = listStates();
   const state = states.find((s) => s.id === id);
   if (!state) {
-    console.error(`[camberqa] No managed process with id "${id}".`);
+    console.error(`[amberqa] No managed process with id "${id}".`);
     process.exit(1);
   }
 
@@ -270,6 +270,6 @@ export async function manageLogs(id: string, tail: number = 100): Promise<void> 
     process.stdout.write(content);
     if (!content.endsWith("\n")) process.stdout.write("\n");
   } else {
-    console.log(`[camberqa] No logs for "${id}" yet.`);
+    console.log(`[amberqa] No logs for "${id}" yet.`);
   }
 }

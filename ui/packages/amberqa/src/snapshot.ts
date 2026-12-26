@@ -7,7 +7,7 @@
 
 import * as Diff from "diff";
 import type { Locator } from "playwright";
-import type { CamberQATarget } from "./targets/types.js";
+import type { AmberQATarget } from "./targets/types.js";
 
 const INTERACTIVE_ROLES = new Set([
   "button",
@@ -92,7 +92,7 @@ function parseLine(line: string): ParsedNode | null {
   };
 }
 
-export async function handleSnapshot(args: string[], mgr: CamberQATarget): Promise<string> {
+export async function handleSnapshot(args: string[], mgr: AmberQATarget): Promise<string> {
   const opts = parseSnapshotArgs(args);
 
   let ariaText: string | null = null;
@@ -105,7 +105,7 @@ export async function handleSnapshot(args: string[], mgr: CamberQATarget): Promi
         : rawFrame.locator("body");
       ariaText = await rootLocator.ariaSnapshot({ timeout: 10_000 });
     } catch (err: any) {
-      console.warn(`[camberqa] ariaSnapshot failed on raw frame: ${err.message}`);
+      console.warn(`[amberqa] ariaSnapshot failed on raw frame: ${err.message}`);
     }
   }
 
@@ -117,7 +117,7 @@ export async function handleSnapshot(args: string[], mgr: CamberQATarget): Promi
         : webviewFrame.locator("body");
       ariaText = await rootLocator.ariaSnapshot({ timeout: 10_000 });
     } catch (err: any) {
-      console.warn(`[camberqa] ariaSnapshot fallback also failed: ${err.message}`);
+      console.warn(`[amberqa] ariaSnapshot fallback also failed: ${err.message}`);
     }
   }
 

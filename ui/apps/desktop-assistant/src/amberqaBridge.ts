@@ -75,7 +75,7 @@ type ACPDebugCommands = Pick<ACPDebugAPI, "dumpJSON" | "load" | "restartServer">
 
 let debugAPI: ACPDebugCommands | undefined;
 
-export function startCamberQABridge() {
+export function startAmberQABridge() {
   debugAPI = undefined;
   const onACPDebugReady = (debug: ACPDebugCommands) => {
     debugAPI = debug;
@@ -136,7 +136,7 @@ async function poll(bridgeUrl: string, token: string): Promise<void> {
       const item = (await resp.json()) as BridgeCommand;
       void executeAndReport(bridgeUrl, token, item);
     } catch (error) {
-      console.debug("camberqa bridge polling failed", error);
+      console.debug("amberqa bridge polling failed", error);
       await sleep(1000);
     }
   }
@@ -156,7 +156,7 @@ async function executeAndReport(bridgeUrl: string, token: string, item: BridgeCo
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ id: item.id, ...result }),
-  }).catch((error) => console.debug("camberqa bridge result failed", error));
+  }).catch((error) => console.debug("amberqa bridge result failed", error));
 }
 
 async function executeCommand(command: string, args: string[]): Promise<string> {
@@ -1649,7 +1649,7 @@ function parseSnapshotArgs(args: string[]): SnapshotOptions {
 }
 
 function parseScreenshotArgs(args: string[]): ScreenshotOptions {
-  let output = "/tmp/camberqa-desktop.png";
+  let output = "/tmp/amberqa-desktop.png";
   let webviewOnly = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -1779,7 +1779,7 @@ function parseElementScreenshotArgs(args: string[]): {
   padding: number;
 } {
   let refOrSelector = "";
-  let output = "/tmp/camberqa-element.png";
+  let output = "/tmp/amberqa-element.png";
   let padding = 10;
 
   for (let i = 0; i < args.length; i++) {

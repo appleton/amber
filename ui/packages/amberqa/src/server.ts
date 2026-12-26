@@ -1,5 +1,5 @@
 /**
- * CamberQA server — persistent VS Code + Playwright daemon.
+ * AmberQA server — persistent VS Code + Playwright daemon.
  *
  * Started by the user via `pnpm start`. Launches its own Vite dev server,
  * then launches VS Code with the Amber extension. Exposes commands over HTTP.
@@ -10,13 +10,13 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import { CAMBER_COMMANDS, handleCamberCommand } from "./commands/camber.js";
+import { AMBER_COMMANDS, handleAmberCommand } from "./commands/amber.js";
 import { handleDiagnosticsCommand } from "./commands/diagnostics.js";
 import { handleGenericCommand } from "./commands/generic.js";
 import { handlePanelCommand } from "./commands/panels.js";
 import { handleReadCommand } from "./commands/read.js";
 import { DesktopTarget } from "./targets/desktop.js";
-import type { CamberQATarget, WindowBounds } from "./targets/types.js";
+import type { AmberQATarget, WindowBounds } from "./targets/types.js";
 import { CAMBER_DEV_PORT, stripQuotes } from "./utils.js";
 
 const AUTH_TOKEN = crypto.randomUUID();
@@ -45,7 +45,7 @@ const idleCheckInterval =
   IDLE_TIMEOUT_MS > 0
     ? setInterval(() => {
         if (Date.now() - lastActivity > IDLE_TIMEOUT_MS) {
-          console.log(`[camberqa] Idle for ${IDLE_TIMEOUT_MS / 1000}s, shutting down`);
+          console.log(`[amberqa] Idle for ${IDLE_TIMEOUT_MS / 1000}s, shutting down`);
           shutdown();
         }
       }, 60_000)
@@ -120,10 +120,10 @@ const DESKTOP_BRIDGE_COMMANDS = new Set([
   "camberqaProfileRustCpu",
 ]);
 
-let target: CamberQATarget = new DesktopTarget();
+let target: AmberQATarget = new DesktopTarget();
 let isShuttingDown = false;
 
-function isDesktopBridgeTarget(candidate: CamberQATarget): candidate is CamberQATarget & {
+function isDesktopBridgeTarget(candidate: AmberQATarget): candidate is AmberQATarget & {
   runBridgeCommand(command: string, args: string[]): Promise<string>;
   nextBridgeCommand(): Promise<{ id: string; command: string; args: string[] } | null>;
   completeBridgeCommand(id: string, result: { ok: boolean; body?: string; error?: string }): void;
@@ -136,7 +136,7 @@ function isDesktopBridgeTarget(candidate: CamberQATarget): candidate is CamberQA
   );
 }
 
-function isDesktopRuntimeInfoTarget(candidate: CamberQATarget): candidate is CamberQATarget & {
+function isDesktopRuntimeInfoTarget(candidate: AmberQATarget): candidate is AmberQATarget & {
   getDesktopRuntimeInfo(): Promise<unknown>;
 } {
   return candidate.kind === "desktop" && "getDesktopRuntimeInfo" in candidate;
@@ -262,15 +262,15 @@ async function handleCommand(
       const fixes: string[] = [];
       if (devStatus === "not running") {
         fixes.push(
-          "Dev server is not running. Start it in a separate terminal:\n  pnpm turbo dev -F camber-assistant",
+          "Dev server is not running. Start it in a separate terminal:\n  amberqa desktop up",
         );
       }
       if (!alive) {
         fixes.push(
-          `${target.kind === "desktop" ? "Desktop" : "VS Code"} is not running. Restart camberqa in a separate terminal:\n  camberqa ${target.kind} up`,
+          `${target.kind === "desktop" ? "Desktop" : "VS Code"} is not running. Restart amberqa in a separate terminal:\n  amberqa ${target.kind} up`,
         );
       } else if (!webviewReady) {
-        fixes.push("Webview is not open. Try running: focusCamber");
+        fixes.push("Webview is not open. Try running: amberqa focusAmber");
       }
       if (fixes.length > 0) {
         lines.push("", "To fix:");
@@ -306,19 +306,19 @@ async function handleCommand(
       result = await handleGenericCommand(command, args, target);
     } else if (READ_COMMANDS.has(command)) {
       result = await handleReadCommand(command, args, target);
-    } else if (CAMBER_COMMANDS.has(command)) {
-      result = await handleCamberCommand(command, args, target);
+    } else if (AMBER_COMMANDS.has(command)) {
+      result = await handleAmberCommand(command, args, target);
     } else {
       const all = [
         "status",
-        "focusCamber",
+        "focusAmber",
         "quit",
         ...INTERNAL_COMMANDS,
         ...DIAGNOSTIC_COMMANDS,
         ...GENERIC_COMMANDS,
         ...READ_COMMANDS,
         ...PANEL_COMMANDS,
-        ...CAMBER_COMMANDS,
+        ...AMBER_COMMANDS,
       ];
       return {
         status: 400,
@@ -344,7 +344,7 @@ async function shutdown() {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
-  console.log("[camberqa] Shutting down...");
+  console.log("[amberqa] Shutting down...");
   if (idleCheckInterval) clearInterval(idleCheckInterval);
 
   await target.close();
@@ -380,14 +380,14 @@ async function findPort(): Promise<number> {
 
   if (CAMBERQA_PORT) {
     if (await tryPort(CAMBERQA_PORT)) return CAMBERQA_PORT;
-    throw new Error(`[camberqa] Port ${CAMBERQA_PORT} is in use`);
+    throw new Error(`[amberqa] Port ${CAMBERQA_PORT} is in use`);
   }
 
   const start = parseInt(process.env.CAMBERQA_PORT_START || "9500", 10);
   for (let port = start; port < start + 10; port++) {
     if (await tryPort(port)) return port;
   }
-  throw new Error(`[camberqa] No available port in range ${start}-${start + 9}`);
+  throw new Error(`[amberqa] No available port in range ${start}-${start + 9}`);
 }
 
 async function launchTarget() {
@@ -551,12 +551,12 @@ async function start() {
         mode: 0o600,
       });
 
-      console.log(`[camberqa] Server running on http://127.0.0.1:${port} (PID: ${process.pid})`);
-      console.log(`[camberqa] State file: ${STATE_FILE}`);
+      console.log(`[amberqa] Server running on http://127.0.0.1:${port} (PID: ${process.pid})`);
+      console.log(`[amberqa] State file: ${STATE_FILE}`);
       if (IDLE_TIMEOUT_MS > 0) {
-        console.log(`[camberqa] Idle timeout: ${IDLE_TIMEOUT_MS / 1000}s`);
+        console.log(`[amberqa] Idle timeout: ${IDLE_TIMEOUT_MS / 1000}s`);
       } else {
-        console.log(`[camberqa] Idle timeout: disabled`);
+        console.log(`[amberqa] Idle timeout: disabled`);
       }
       resolve();
     });
@@ -565,11 +565,11 @@ async function start() {
 
 start()
   .then(async () => {
-    console.log("[camberqa] Launching target...");
+    console.log("[amberqa] Launching target...");
     await launchTarget();
-    console.log("[camberqa] Target launched and webview ready.");
+    console.log("[amberqa] Target launched and webview ready.");
   })
   .catch((err) => {
-    console.error(`[camberqa] Failed to start: ${err.message}`);
+    console.error(`[amberqa] Failed to start: ${err.message}`);
     process.exit(1);
   });

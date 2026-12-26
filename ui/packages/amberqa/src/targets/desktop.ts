@@ -40,13 +40,13 @@ export class DesktopTarget {
     const svelteConfigDist = path.join(repoRoot, "ui/config/svelte/dist/index.js");
     if (!fs.existsSync(viteConfigDist) || !fs.existsSync(svelteConfigDist)) {
       console.log(
-        "[camberqa] Desktop dependencies not built — running pnpm turbo build -F @camber/desktop-assistant^...",
+        "[amberqa] Desktop dependencies not built — running pnpm turbo build -F @camber/desktop-assistant^...",
       );
       execFileSync("pnpm", ["turbo", "build", "-F", "@camber/desktop-assistant^..."], {
         cwd: repoRoot,
         stdio: "inherit",
       });
-      console.log("[camberqa] Desktop dependencies built successfully.");
+      console.log("[amberqa] Desktop dependencies built successfully.");
     }
 
     // Spawning the `tauri` script below skips the `dev` script's
@@ -58,7 +58,7 @@ export class DesktopTarget {
       execFileSync("pnpm", ["download:binaries"], { cwd: appDir, stdio: "inherit" });
     } catch {
       console.warn(
-        "[camberqa] download:binaries failed — continuing with the binaries already in src-tauri/binaries.",
+        "[amberqa] download:binaries failed — continuing with the binaries already in src-tauri/binaries.",
       );
     }
 
@@ -123,7 +123,7 @@ export class DesktopTarget {
             minHeight: 600,
             // WKWebView (macOS 14+) fully suspends JS in occluded windows by
             // default, which kills the bridge's fetch-poll loop whenever the
-            // camberqa window sits behind another window. Automation must
+            // amberqa window sits behind another window. Automation must
             // keep working while hidden.
             backgroundThrottling: "disabled",
           },
@@ -198,7 +198,7 @@ export class DesktopTarget {
   }
 
   async reacquireAfterReload(): Promise<void> {
-    throw new Error("Desktop target does not support reload through camberqa yet.");
+    throw new Error("Desktop target does not support reload through amberqa yet.");
   }
 
   async getWindowInfo(): Promise<WindowInfo> {
@@ -221,11 +221,11 @@ export class DesktopTarget {
     return null;
   }
 
-  getCamberWebviewFrame(): FrameLocator {
+  getAmberWebviewFrame(): FrameLocator {
     return this.getWebviewFrame();
   }
 
-  getCamberRawFrame(): Frame | null {
+  getAmberRawFrame(): Frame | null {
     return this.getRawFrame();
   }
 

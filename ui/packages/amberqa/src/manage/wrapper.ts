@@ -41,7 +41,7 @@ function parseWrapperArgs(args: string[]): WrapperOptions {
   const command = args.slice(commandStart);
 
   if (command.length === 0) {
-    throw new Error("Usage: camberqa manage [--name <id>] [--cwd <dir>] <command...>");
+    throw new Error("Usage: amberqa manage run [--name <id>] [--cwd <dir>] <command...>");
   }
 
   return { name, command, cwd: cwd || process.env.CAMBERQA_CALLER_CWD || process.cwd() };
@@ -87,11 +87,9 @@ export async function runWrapper(args: string[]): Promise<void> {
   const existing = readState(id);
   if (existing && isProcessAlive(existing.pid)) {
     console.error(
-      `[camberqa] Process "${id}" is already managed (PID ${existing.pid}, child PID ${existing.childPid}).`,
+      `[amberqa] Process "${id}" is already managed (PID ${existing.pid}, child PID ${existing.childPid}).`,
     );
-    console.error(
-      `[camberqa] Use 'camberqa manage restart ${id}' or 'camberqa manage stop ${id}'.`,
-    );
+    console.error(`[amberqa] Use 'amberqa manage restart ${id}' or 'amberqa manage stop ${id}'.`);
     process.exit(1);
   }
 
@@ -130,7 +128,7 @@ export async function runWrapper(args: string[]): Promise<void> {
       // Child exited on its own — clean up and exit wrapper
       cleanup();
       const reason = signal ? `signal ${signal}` : `code ${code}`;
-      console.error(`\n[camberqa] Process "${id}" exited (${reason})`);
+      console.error(`\n[amberqa] Process "${id}" exited (${reason})`);
       process.exit(code ?? 1);
     });
 
