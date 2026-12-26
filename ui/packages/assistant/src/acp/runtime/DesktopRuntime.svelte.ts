@@ -605,7 +605,11 @@ export class DesktopRuntime {
   }
 
   get workspaceLayoutKey() {
-    return desktopWorkspaceLayoutKey(this.#host.hostId, this.workspacePath);
+    return desktopWorkspaceLayoutKey(
+      this.#host.hostId,
+      this.workspacePath,
+      this.activeConversationId,
+    );
   }
 
   get terminalWorktreePath() {
@@ -632,7 +636,7 @@ export class DesktopRuntime {
   // Only reuse an open tab. Closing the last chat must still produce a fresh draft.
   workspaceDraftId(path: string) {
     if (!this.splitsCache) return;
-    const key = desktopWorkspaceLayoutKey(this.#host.hostId, path);
+    const key = desktopWorkspaceLayoutKey(this.#host.hostId, path, this.activeConversationId);
     const layout = this.splitsCache.get(key) ?? readStoredDesktopLayout(key);
     if (!layout) return;
     for (const tab of Object.values(layout.descriptors)) {

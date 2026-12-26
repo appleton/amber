@@ -5,6 +5,7 @@ import {
   ACPLocalHistoryRepositoryWriter,
   ACPProjectRepositoryWriter,
   DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
+  desktopWorkspaceLayoutKey,
   initializeACPHostRpc,
   setACPAgentRegistryContext,
   setACPConnectionPoolContext,
@@ -1854,6 +1855,51 @@ describe("DesktopPanel integration", () => {
     expect(screen.getByRole("button", { name: "Main checkout" })).not.toHaveAttribute(
       "aria-current",
     );
+  });
+
+  it("keeps tabs and panel visibility separate for each standalone chat", async () => {
+    const repositories = new TestRepositories({
+      projects: [project("/tmp/project-a")],
+      conversations: [
+        conversationSummary("one", "/state/chats/one", "First chat", { workspacePath: "CHAT" }),
+        conversationSummary("two", "/state/chats/two", "Second chat", { workspacePath: "CHAT" }),
+      ],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+      desktopFileViewerPanel: FileEditorMock,
+    });
+    const chats = within(await screen.findByLabelText("Chats"));
+    const selectChat = async (name: string) => {
+      await fireEvent.click(chats.getByText(name));
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true"),
+      );
+    };
+    const openFile = async (name: string) => {
+      const path = "/tmp/" + name;
+      window.dispatchEvent(new CustomEvent("camber:desktop-open-file-tab", { detail: { path } }));
+      await screen.findByRole("tab", { name });
+    };
+
+    await selectChat("First chat");
+    await openFile("first.ts");
+    await fireEvent.click(screen.getByRole("button", { name: "Show secondary sidebar" }));
+    await selectChat("Second chat");
+    expect(screen.getByRole("button", { name: "Show secondary sidebar" })).toBeInTheDocument();
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "CHAT", "one"))
+        ?.rightSidebarVisible,
+    ).toBe(true);
+    expect(screen.queryByRole("tab", { name: "First chat" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "first.ts" })).toBeNull();
+    await openFile("second.ts");
+    await selectChat("First chat");
+    expect(screen.getByRole("button", { name: "Hide secondary sidebar" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "first.ts" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Second chat" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "second.ts" })).toBeNull();
   });
 
   it("restores the last panel from the workspace heading and focuses a clicked chat", async () => {

@@ -26,8 +26,27 @@ describe("desktop layout persistence", () => {
     window.localStorage.clear();
   });
 
+  it("restores standalone layouts only for the same host and chat", () => {
+    const key = desktopWorkspaceLayoutKey("build", "CHAT", "one");
+    const entry = createEntry(key);
+    entry.descriptors[entry.mainController.allTabIds[0]!] = { kind: "chat", conversationId: "one" };
+    const layout = captureDesktopSplitsLayout(entry, {
+      rightSidebarVisible: true,
+      bottomPanelVisible: false,
+    })!;
+    writeStoredDesktopLayout(key, layout);
+
+    expect(readStoredDesktopLayout(key)).toMatchObject({ rightSidebarVisible: true });
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "CHAT", "one")),
+    ).toBeUndefined();
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("build", "CHAT", "two")),
+    ).toBeUndefined();
+  });
+
   it("keeps chat identities and focus per host and workspace, with a single anonymous chat in templates", () => {
-    const key = desktopWorkspaceLayoutKey("local", "/repo");
+    const key = desktopWorkspaceLayoutKey("local", "/repo", "one");
     const entry = createEntry(key);
     const first = entry.mainController.allTabIds[0]!;
     const second = entry.mainController.createTab("Second")!;
@@ -36,13 +55,19 @@ describe("desktop layout persistence", () => {
     entry.lastFocusedTab = entry.lastChatTab = second;
     const options = { rightSidebarVisible: false, bottomPanelVisible: false };
     writeStoredDesktopLayout(key, captureDesktopSplitsLayout(entry, options)!);
-    expect(readStoredDesktopLayout(key)).toMatchObject({
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "/repo", "two")),
+    ).toMatchObject({
       descriptors: entry.descriptors,
       lastChatTab: second,
       lastFocusedTab: second,
     });
-    expect(readStoredDesktopLayout(desktopWorkspaceLayoutKey("other", "/repo"))).toBeUndefined();
-    expect(readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "/other"))).toBeUndefined();
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("other", "/repo", "one")),
+    ).toBeUndefined();
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "/other", "one")),
+    ).toBeUndefined();
     const template = captureDesktopSplitsLayout(entry, {
       ...options,
       excludeConversationSpecificTabs: true,
