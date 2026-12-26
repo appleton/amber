@@ -457,18 +457,20 @@ export class ACPConversationRepositoryWriter {
   private applySessionOverrides(sessions: ACPConversationSummary[]): ACPConversationSummary[] {
     return sessions.map((session) => {
       const reset = this.clearedDraftTitles.get(session.id);
-      if (
-        session.sessionId &&
-        (!reset ||
-          reset.sessionId !== session.sessionId ||
-          reset.expectedTitle !== session.title ||
-          session.nickname)
-      ) {
+      const draftPromptPresent = this.draftPromptPresence.get(session.id);
+      // The helper can bind the session before it projects the first user message.
+      // Keep the submitted preview across that intermediate navigation snapshot.
+      const keepOverride = reset
+        ? reset.sessionId === session.sessionId && reset.expectedTitle === session.title
+        : draftPromptPresent === false &&
+          (!session.title ||
+            session.title === "New conversation" ||
+            session.title === "Untitled Conversation");
+      if (session.sessionId && (session.nickname || !keepOverride)) {
         this.clearedDraftTitles.delete(session.id);
         this.titleOverrides.delete(session.id);
       }
       const title = this.titleOverrides.get(session.id);
-      const draftPromptPresent = this.draftPromptPresence.get(session.id);
       const withDraftPromptPresence =
         draftPromptPresent === undefined ? session : { ...session, draftPromptPresent };
       return title && !session.nickname

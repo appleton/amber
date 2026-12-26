@@ -386,6 +386,27 @@ describe("ACPConversationRepositoryWriter", () => {
 
 describe("conversation draft projection", () => {
   const create = () => new ACPConversationRepositoryWriter();
+  it("keeps the submitted title while the first session binds before its title arrives", () => {
+    const repo = create();
+    const draft = { ...navConversation("draft", DEFAULT_AGENT_SERVER), title: "New conversation" };
+    repo.replaceConversations([draft]);
+    repo.setDraftTitle(draft.id, "Fix the flaky test");
+    repo.setDraftPromptPresence(draft.id, false);
+
+    const bound = { ...draft, sessionId: "session" };
+    repo.replaceConversations([bound]);
+    expect(repo.sessions[0]).toMatchObject({
+      sessionId: "session",
+      title: "Fix the flaky test",
+      draftPromptPresent: false,
+    });
+
+    repo.replaceConversations([{ ...bound, title: "Investigate test failures" }]);
+    expect(repo.sessions[0]?.title).toBe("Investigate test failures");
+    repo.replaceConversations([bound]);
+    expect(repo.sessions[0]?.title).toBe("New conversation");
+  });
+
   it("previews a draft title from typed text and falls back to 'New conversation' when empty", () => {
     const repo = create();
     repo.replaceConversations([

@@ -292,6 +292,19 @@ describe("ACP Prompt submission", () => {
     expect(mocks.chatSession.send).not.toHaveBeenCalled();
   });
 
+  it("previews the submitted project prompt even before the draft debounce fires", async () => {
+    render(Prompt, { props: { draftKey: "quick-submit" } });
+    await fireEvent.input(screen.getByTestId("prompt-input"), {
+      target: { value: "Pasted prompt" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(mocks.conversations.setDraftTitle).toHaveBeenCalledWith(
+      "conversation-1",
+      "Pasted prompt",
+    );
+  });
+
   it("enables native prompt suggestions for an aliased Claude agent", async () => {
     mocks.chatSession.activeAgentServer = "my-claude";
     mocks.registry.getAgent.mockReturnValue({ id: "claude-acp", name: "Claude" });
@@ -351,6 +364,8 @@ describe("ACP Prompt submission", () => {
 
     expect(mocks.conversations.setDraftTitle).not.toHaveBeenCalled();
     expect(mocks.conversations.setDraftPromptPresence).toHaveBeenCalledWith("conversation-1", true);
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(mocks.conversations.setDraftTitle).not.toHaveBeenCalled();
   });
 
   it("enqueues and interrupts an active turn when submitting with Command+Enter", async () => {

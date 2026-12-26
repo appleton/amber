@@ -147,7 +147,7 @@
           titleClass,
         ]}
       >
-        {#if showDraftIcon}
+        {#if showDraftIcon && !desktop}
           <Icon name="pencil" size={12} class="shrink-0" role="img" aria-label="Unsent draft" />
         {/if}
         <span
@@ -159,6 +159,17 @@
           <span class="block w-max" bind:contentRect={text}>{title}</span>
         </span>
       </span>
+      {#if desktop && showDraftIcon}
+        <!-- The pencil and button gap take the same space as the working indicator. -->
+        <span
+          class={[
+            "text-psx-foreground-secondary flex w-4 shrink-0 justify-center",
+            !hasStatus && "group-focus-within:hidden group-hover:hidden",
+          ]}
+        >
+          <Icon name="pencil" size={12} role="img" aria-label="Unsent draft" />
+        </span>
+      {/if}
     </button>
 
     <!-- The archive button replaces any status in the same space. Idle titles use the full row. -->

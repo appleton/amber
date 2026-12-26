@@ -262,9 +262,9 @@
     clearDraftSidebarPreview();
     const conversationId = chatSession.pendingConversationId ?? chatSession.conversationId;
     if (conversationId) {
-      // Chats use the latest submitted user message as their sidebar label.
-      // Apply it synchronously so a quick paste-and-send cannot skip the update.
-      if (chatSession.isChat) {
+      // Projects preview the first prompt, Chats the latest. A quick paste-and-send
+      // can beat the debounced preview, so use the final text on submission.
+      if (chatSession.pendingConversationId || chatSession.isChat) {
         conversations.setDraftTitle(conversationId, value);
       }
       // The editor clears after submit starts, when isSending suppresses draft updates.
