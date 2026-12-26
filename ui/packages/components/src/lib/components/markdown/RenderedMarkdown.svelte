@@ -164,6 +164,28 @@
     return roots.length ? toAbsolutePosixPath(path, roots) : undefined;
   }
 
+  function mountLocalImage(
+    element: HTMLElement,
+    fileLink?: { absolutePath: string; line?: number; column?: number },
+  ) {
+    const target = imageReferences.get(element.dataset.localImage ?? "");
+    const path = target && desktopFilePath(target);
+    if (!path) return false;
+    const alt = element.textContent ?? "";
+    const linked = !fileLink && !!element.closest("a");
+    element.removeAttribute("data-local-image");
+    element.replaceChildren();
+    mountedComponents.set(
+      element,
+      mount(InlineFileImage, {
+        target: element,
+        props: { path, alt, host, linked, fileLink },
+        context,
+      }),
+    );
+    return true;
+  }
+
   // Detect file-path references in the rendered markdown and replace them with
   // FileChip components. Handles two DOM shapes:
   //   - <code>foo/bar.ts</code>: replace the whole element
@@ -227,6 +249,18 @@
         (await fileExistsCache.resolve(hit.path, workspaces));
       if (signal.aborted) return;
       if (!absolutePath) continue;
+
+      // A thumbnail is the link's label. Read only the registered image,
+      // but open the outer file destination, including its source location.
+      const image = hit.element.querySelector<HTMLElement>("[data-local-image]");
+      if (
+        image &&
+        hit.element.childNodes.length === 1 &&
+        mountLocalImage(image, { absolutePath, line: hit.line, column: hit.column })
+      ) {
+        hit.element.replaceWith(image);
+        continue;
+      }
 
       const fileLink = createFileLinkElement(
         hit.path,
@@ -599,19 +633,7 @@
 
       if (imageReferences.size) {
         for (const element of node.querySelectorAll<HTMLElement>("[data-local-image]")) {
-          const target = imageReferences.get(element.dataset.localImage ?? "");
-          const path = target && desktopFilePath(target);
-          if (!path) continue;
-          const alt = element.textContent ?? "";
-          element.replaceChildren();
-          mountedComponents.set(
-            element,
-            mount(InlineFileImage, {
-              target: element,
-              props: { path, alt, host, linked: !!element.closest("a") },
-              context,
-            }),
-          );
+          mountLocalImage(element);
         }
       }
 

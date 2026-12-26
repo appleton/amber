@@ -46,6 +46,45 @@ it.each([
   expect(host.openFile).toHaveBeenCalledWith(path);
 });
 
+it("renders a local thumbnail and opens the enclosing file link", async () => {
+  const host = setup();
+  render(MarkdownBlock, {
+    content: "[![Preview](thumb.png)](file:///tmp/Full%20size.png)",
+    host,
+    allowVisualizations: true,
+  });
+  const image = await screen.findByRole("img", { name: "Preview" });
+  expect(host.getImageFileData).toHaveBeenCalledExactlyOnceWith("/repo/thumb.png", true);
+  await fireEvent.click(image);
+  expect(host.openFile).toHaveBeenCalledExactlyOnceWith("/tmp/Full size.png", undefined, undefined);
+});
+
+it("keeps the destination and line when a linked thumbnail cannot load", async () => {
+  const host = setup();
+  host.getImageFileData.mockResolvedValueOnce(undefined);
+  render(MarkdownBlock, {
+    content: "[![Preview](/tmp/missing.png)](src/main.ts#L12C3)",
+    host,
+    allowVisualizations: true,
+  });
+  await fireEvent.click(await screen.findByRole("button", { name: "Open file Preview" }));
+  expect(host.openFile).toHaveBeenCalledWith("/repo/src/main.ts", 12, 3, {
+    preferredEditor: false,
+  });
+});
+
+it("leaves links to web pages around local thumbnails intact", async () => {
+  const host = setup();
+  render(MarkdownBlock, {
+    content: "[![Preview](/tmp/thumb.png)](https://example.org/)",
+    host,
+    allowVisualizations: true,
+  });
+  const image = await screen.findByRole("img", { name: "Preview" });
+  expect(image.closest("a")).toHaveAttribute("href", "https://example.org/");
+  expect(host.openFile).not.toHaveBeenCalled();
+});
+
 it("preserves web images and never reads raw HTML, forged markers, remote file URLs or code", async () => {
   const host = setup();
   const content = [
