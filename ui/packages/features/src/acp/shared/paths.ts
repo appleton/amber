@@ -129,7 +129,7 @@ function fileUriToPath(value: string): string | undefined {
   }
 }
 
-function shortenHomePath(path: string, homeDirectory: string | undefined): string {
+export function shortenHomePath(path: string, homeDirectory: string | undefined): string {
   const normalizedHome = homeDirectory ? toPosixPath(homeDirectory).replace(/\/+$/, "") : "";
   if (!normalizedHome || (path !== normalizedHome && !path.startsWith(`${normalizedHome}/`))) {
     return path;

@@ -384,6 +384,75 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
   });
 
+  it("returns from a third tab to the running chat that opened it", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const view = render(Harness, { props: { events: claudeEvents("in_progress"), splitsCache } });
+    const open = (path: string) =>
+      window.dispatchEvent(new CustomEvent("camber:desktop-open-file-tab", { detail: { path } }));
+    open("/workspace/one.png");
+    await screen.findByRole("tab", { name: "one.png" });
+    const chat = screen.getByRole("tab", { name: "New conversation" });
+    await fireEvent.click(chat);
+    open("/workspace/two.png");
+    await screen.findByRole("tab", { name: "two.png" });
+    await view.rerender({ events: claudeEvents("in_progress", true) });
+    await fireEvent.click(screen.getByRole("button", { name: "Close two.png" }));
+    expect(chat).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "true");
+  });
+
+  it("keeps the previously visible file selected when a chat closes and its successor syncs", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const onActiveConversationIdChange = vi.fn();
+    const view = render(Harness, {
+      props: { events: [], splitsCache, onActiveConversationIdChange },
+    });
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
+    );
+    const image = await screen.findByRole("tab", { name: "image.png" });
+    await view.rerender({ activeConversationId: "second" });
+    expect(image).toHaveAttribute("aria-selected", "false");
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),
+    );
+    await waitFor(() =>
+      expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("conversation-test"),
+    );
+    await view.rerender({ activeConversationId: "conversation-test" });
+    expect(image).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(screen.getByText("/workspace/image.png")).toHaveFocus());
+    await view.rerender({ conversationFocusToken: 1 });
+    expect(image).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("keeps the image selected across workspace refreshes until the chat is explicitly requested", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const workspace = { layoutKey: "conversation-test" };
+    const view = render(Harness, { props: { events: [], splitsCache, workspace } });
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
+    );
+    const image = await screen.findByRole("tab", { name: "image.png" });
+    expect(image).toHaveAttribute("aria-selected", "true");
+
+    for (const events of [
+      claudeEvents("in_progress"),
+      claudeEvents("in_progress", true),
+      claudeEvents("completed"),
+    ]) {
+      await view.rerender({ workspace: { ...workspace }, events });
+      expect(image).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "false");
+    }
+
+    await view.rerender({ conversationFocusToken: 1 });
+    expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   it("returns keyboard focus to the file viewer after switching conversations", async () => {
     const previous = get(appState);
     try {
@@ -399,9 +468,9 @@ describe("DesktopSplitsPane subagent tabs", () => {
       const viewer = await screen.findByText("/workspace/main.ts");
       viewer.focus();
       expect(viewer).toHaveFocus();
-      await view.rerender({ layoutKey: "another-conversation" });
+      await view.rerender({ workspace: { layoutKey: "another-conversation" } });
       await waitFor(() => expect(screen.queryByText("/workspace/main.ts")).toBeNull());
-      await view.rerender({ layoutKey: "conversation-test" });
+      await view.rerender({ workspace: { layoutKey: "conversation-test" } });
       await waitFor(() => expect(screen.getByText("/workspace/main.ts")).toHaveFocus());
     } finally {
       appState.set(previous);

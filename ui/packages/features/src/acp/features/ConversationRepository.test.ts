@@ -72,8 +72,8 @@ describe("ACPConversationRepositoryWriter", () => {
     expect(repo.getSession("bound")?.title).toBe("Renamed by user");
   });
 
-  it("keeps a bound remote chat title when its editor clears after submission", () => {
-    const repo = new ACPConversationRepositoryWriter(undefined, { isRemote: () => true });
+  it("keeps the saved chat title when its editor clears after binding", () => {
+    const repo = new ACPConversationRepositoryWriter();
     const bound = {
       ...navConversation("chat", "fixture", "session"),
       workspacePath: "CHAT",
@@ -81,6 +81,7 @@ describe("ACPConversationRepositoryWriter", () => {
     };
     repo.replaceConversations([bound]);
     repo.setDraftTitle("chat", "");
+    expect(repo.sessions[0]?.title).toBe("First prompt");
     repo.replaceConversations([bound]);
     expect(repo.sessions[0]?.title).toBe("First prompt");
     expect(repo.draftTitleReset("chat")).toBeUndefined();

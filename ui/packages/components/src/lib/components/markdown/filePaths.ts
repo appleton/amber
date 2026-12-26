@@ -101,12 +101,13 @@ export function isFilePath(text: string): boolean {
 
 /** Normalize local link destinations before sanitization removes their href. */
 export function localFileLinkTarget(href: string): string | undefined {
-  // Only local file URLs and absolute sandbox paths can name local files.
-  const target = href.replace(/^(?:file:\/\/(?:localhost)?|sandbox:)(?=\/)/i, "");
+  const target = href.replace(/^(?:file:(?:\/\/(?:localhost)?)?|sandbox:)(?=\/)/i, "");
   const [path, fragment] = target.split("#", 2);
-  const decoded = decodeFilePathTarget(path);
+  const decoded = decodeFilePathTarget(path.split("?", 1)[0]);
   if (
-    !isFilePath(decoded.replaceAll(" ", "%20")) ||
+    (!isFilePath(decoded.replaceAll(" ", "%20")) &&
+      !decoded.startsWith("~/") &&
+      !/^[\w.-]+(?:\/[\w. -]+)*$/.test(decoded)) ||
     /^[/\\]{2}|[\u0000-\u001f\u007f]/.test(decoded)
   )
     return;

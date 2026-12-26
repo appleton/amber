@@ -98,7 +98,7 @@ func (d *OwnedSettings) currentGoal(ctx context.Context, t settingTarget) (owned
 			case "sessionBound":
 				state = ownedGoalState{}
 			case "userMessage":
-				if t.view.AgentServer == "claude-acp" {
+				if t.view.AgentServer == "claude-acp" || t.view.AgentServer == "claude-native" {
 					var user methods.ConversationUserMessage
 					if json.Unmarshal(e.Data, &user) == nil {
 						fields := strings.Fields(user.Text)

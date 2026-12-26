@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { appState, isSplitACPHost } from "./hostAdapter";
 import { rpc, type RPCClient } from "./hostRpc";
 
-export const ASSISTANT_CONFIG_DISPLAY_PATH = "~/.config/camber/assistant.json";
+export const ASSISTANT_CONFIG_DISPLAY_PATH = "~/.config/amber/assistant-v2.json";
 
 type DesktopSettings = { fileOpenerId?: string };
 type DesktopConfigRPC = RPCClient & {

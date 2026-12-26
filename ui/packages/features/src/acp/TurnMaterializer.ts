@@ -385,7 +385,7 @@ export class TurnMaterializer {
       if (message.eventKind === "agent_message") {
         const notice = codexNotice(message, this.agentServer);
         if (notice) {
-          this._events.push(notice);
+          if (notice !== "ignore") this._events.push(notice);
           this.resetContinuation();
           return;
         }

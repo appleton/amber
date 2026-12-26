@@ -65,6 +65,7 @@ describe("registerSyncEffects", () => {
     expect(repositories.acpAgentServers.refresh).toHaveBeenCalledTimes(2);
     expect(repositories.acpAgentServers.refresh).toHaveBeenLastCalledWith({ background: true });
     expect(repositories.acpAgentUpdates.refresh).toHaveBeenCalledTimes(2);
+    expect(repositories.acpAgentUpdates.checkNativeProviders).toHaveBeenCalledTimes(2);
     view.unmount();
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     expect(repositories.acpRegistry.load).toHaveBeenCalledTimes(2);
@@ -81,9 +82,7 @@ function makeRepositories() {
       refresh: vi.fn().mockResolvedValue(undefined),
       configureSessionRepo: vi.fn(),
     },
-    acpAgentUpdates: {
-      refresh: vi.fn(),
-    },
+    acpAgentUpdates: { checkNativeProviders: vi.fn(), refresh: vi.fn() },
     acpLocalHistoryRepo: {
       setListSource: vi.fn(),
     },

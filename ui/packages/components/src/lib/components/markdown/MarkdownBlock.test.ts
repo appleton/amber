@@ -89,7 +89,7 @@ describe("MarkdownBlock", () => {
     const link = await screen.findByRole("button", { name: "Open file docs/review.md" });
     await userEvent.click(link);
 
-    expect(checkFileExists).toHaveBeenCalledWith("/repo/docs/review.md");
+    expect(checkFileExists).not.toHaveBeenCalled();
     expect(openFile).toHaveBeenCalledWith("/repo/docs/review.md", undefined, undefined, {
       preferredEditor: false,
     });

@@ -66,7 +66,12 @@
   import { isToolCall, type ToolCall } from "../../types";
   import StreamingIndicator from "../ui/StreamingIndicator.svelte";
   import AssistantLiveRegion from "../ui/AssistantLiveRegion.svelte";
-  import { agentBrandTint, agentIconUrl, agentPickerIconProps } from "./menus/config/agentConfig";
+  import {
+    agentBrand,
+    agentBrandTint,
+    agentIconUrl,
+    agentPickerIconProps,
+  } from "./menus/config/agentConfig";
   import ElicitationPrompt from "./elicitation/ElicitationPrompt.svelte";
   import { getElicitationContext } from "../../../elicitation";
   import AssistantTerminalPanel from "../AssistantTerminalPanel.svelte";
@@ -76,6 +81,7 @@
     acpWorkspaceFolders,
   } from "../../workspaceScope";
   import { resolveAgentServers } from "../../agentServers";
+  import { agentConfigKey } from "../../nativeProviders";
   import Icon from "@camber/components/icon";
   import { InfoMessageType } from "@camber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
@@ -213,13 +219,22 @@
       ? conversations.sessions.find((row) => row.id === activeConversationId)
       : undefined,
   );
+  // An open failure may be the only row in a conversation. Keep it in
+  // the transcript, without treating an unrelated agent exit as a failed draft.
+  const hasTranscriptError = $derived.by(
+    () =>
+      !readOnlyPreview &&
+      (!!chatSession.promptError || chatSession.sessionLoadState.status === "failure"),
+  );
   // A bound sidebar entry can be selected before its first slice arrives.
   // Paint its worktree footer during that interval as well as during replay.
   const hasReviewTranscript = $derived.by(
     () =>
       chatSession.events.length > 0 ||
       !!preview ||
-      (!!selectedSummary?.sessionId && !openingSession?.initialWindowPublished),
+      (!hasTranscriptError &&
+        !!selectedSummary?.sessionId &&
+        !openingSession?.initialWindowPublished),
   );
   let showGitChangesSummary = $derived.by(
     () => supportsReviewBar && hasReviewTranscript && gitChanges.isRepo,
@@ -703,7 +718,7 @@
   // ends (historyReloadPending): it simply shows its live updates.
   let isNewConversation = $derived(
     !isBlockingSessionLoading &&
-      !sessionLoadFailed &&
+      !hasTranscriptError &&
       !pendingRemotePrompt &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
@@ -963,6 +978,12 @@
     if (!host || !identity || !id) return;
     let active = true;
     let frame = 0;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    const mountLiveRows = () => {
+      clearTimeout(fallback);
+      cancelAnimationFrame(frame);
+      if (active) buildLive = true;
+    };
     const show = (view?: ViewportPreview) => {
       const current = acp.previewIdentity?.(id);
       if (
@@ -976,12 +997,13 @@
       if (view.anchorOnly) return;
       preview = view;
       buildLive = false;
+      // WebKit can suspend animation frames in an occluded window. The
+      // retained transcript is inert, so never gate live links on paint alone.
+      fallback = setTimeout(mountLiveRows, 250);
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           // Let WebKit present this frame before mounting the live row tree.
-          setTimeout(() => {
-            if (active) buildLive = true;
-          }, 0);
+          setTimeout(mountLiveRows, 0);
         });
       });
     };
@@ -994,6 +1016,7 @@
     else untrack(() => show(result));
     return () => {
       active = false;
+      clearTimeout(fallback);
       cancelAnimationFrame(frame);
     };
   });
@@ -1945,8 +1968,10 @@
     method: ACPAuthMethodTerminal,
     agentServer: string,
   ): { command: string; env?: Record<string, string> } | null {
-    const configured = resolveAgentServers($appState.userSettings.acpAgentServers)[agentServer];
-    const command = configured?.command || method.command;
+    const servers = resolveAgentServers($appState.userSettings.acpAgentServers);
+    const configured = servers[agentConfigKey(agentServer, servers)];
+    const command =
+      configured?.type === "native" ? method.command : configured?.command || method.command;
     if (!command) return null;
 
     const args = configured?.command
@@ -2093,7 +2118,7 @@
                 <span>Loading conversation…</span>
               {/if}
             </div>
-          {:else if pendingRemotePrompt || chatSession.events.length > 0 || (!readOnlyPreview && (sessionLoadFailed || chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
+          {:else if pendingRemotePrompt || chatSession.events.length > 0 || hasTranscriptError || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
             <div
               data-chat-transcript-content
               bind:this={transcriptContent}
@@ -2105,6 +2130,7 @@
               data-view-id={chatSession.conversationId}
               class={[
                 "relative mx-auto flex w-full flex-col gap-2.5",
+                hasTranscriptError && !chatSession.events.length && "min-h-full justify-end",
                 !promptKey &&
                   !scrollDetached &&
                   acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
@@ -2507,7 +2533,7 @@
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
                   agentServer={chatSession.activeAgentServer}
-                  agent={registry.getAgent(chatSession.activeAgentServer) ?? null}
+                  agent={agentBrand(registry, chatSession.activeAgentServer) ?? null}
                   methods={acp.agents.authMethodsForAgent(chatSession.activeAgentServer)}
                   inProgress={acp.agents.authInProgressForAgent(chatSession.activeAgentServer)}
                   pendingTerminalAuthMethodId={pendingTerminalAuthMethodByAgent[

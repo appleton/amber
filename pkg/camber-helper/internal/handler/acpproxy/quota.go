@@ -24,13 +24,16 @@ func (h *Handler) ReadQuota(ctx context.Context, params *methods.ACPAgentServerP
 	output := &methods.ACPReadQuotaOutput{Buckets: []methods.ACPQuotaBucket{}}
 	var agentNames, probeArgs []string
 	var read func(*quotaPipe, *methods.ACPReadQuotaOutput) error
+	var provider string
 	switch serverName {
-	case "claude-acp":
+	case "claude-acp", "claude-native":
+		provider = "claude"
 		agentNames = []string{claudeAgentPackageName}
 		probeArgs = []string{"--cli", "--print", "--input-format", "stream-json", "--output-format", "stream-json",
 			"--verbose", "--no-session-persistence", "--safe-mode", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`}
 		read = readClaudeQuota
-	case "codex-acp":
+	case "codex-acp", "codex-native":
+		provider = "codex"
 		agentNames = []string{"@agentclientprotocol/codex-acp", "@zed-industries/codex-acp"}
 		probeArgs = []string{"cli", "app-server"}
 		read = readCodexQuota
@@ -43,7 +46,12 @@ func (h *Handler) ReadQuota(ctx context.Context, params *methods.ACPAgentServerP
 	}
 	binary, args, env, dir, _, ok := proc.commandSnapshot(agentNames...)
 	if !ok {
-		return output, nil
+		binary, env, dir, ok = proc.nativeSnapshot(provider)
+		if !ok {
+			return output, nil
+		}
+		// Native CLIs have no adapter passthrough prefix.
+		probeArgs = probeArgs[1:]
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)

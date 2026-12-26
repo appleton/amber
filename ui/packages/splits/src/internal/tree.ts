@@ -130,11 +130,21 @@ export function selectedTab(pane: PaneState): Tab | undefined {
   return pane.tabs.find((tab) => tab.id === pane.selectedTabId);
 }
 
+// Visit history belongs to the live pane, not its persisted layout. Keep
+// only inactive tabs, most recently visible first.
+const previousTabs = new WeakMap<PaneState, TabID[]>();
+
 export function selectTab(pane: PaneState, tabId: TabID): boolean {
   if (!pane.tabs.some((tab) => tab.id === tabId)) {
     return false;
   }
 
+  if (pane.selectedTabId === tabId) return true;
+  const history = previousTabs.get(pane) ?? [];
+  const index = history.indexOf(tabId);
+  if (index !== -1) history.splice(index, 1);
+  if (pane.selectedTabId) history.unshift(pane.selectedTabId);
+  previousTabs.set(pane, history);
   pane.selectedTabId = tabId;
   return true;
 }
@@ -148,7 +158,7 @@ export function insertTab(pane: PaneState, tab: Tab, index?: number, select = tr
   }
 
   if (select) {
-    pane.selectedTabId = tab.id;
+    selectTab(pane, tab.id);
   }
 }
 
@@ -161,8 +171,12 @@ export function removeTab(pane: PaneState, tabId: TabID): Tab | undefined {
 
   const [tab] = pane.tabs.splice(index, 1);
 
+  const history = previousTabs.get(pane);
   if (pane.selectedTabId === tabId) {
-    pane.selectedTabId = pane.tabs[index - 1]?.id ?? pane.tabs[0]?.id;
+    pane.selectedTabId = history?.shift() ?? pane.tabs[index - 1]?.id ?? pane.tabs[0]?.id;
+  } else if (history) {
+    const previous = history.indexOf(tabId);
+    if (previous !== -1) history.splice(previous, 1);
   }
 
   return tab;

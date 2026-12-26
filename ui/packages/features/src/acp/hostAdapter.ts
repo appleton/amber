@@ -35,6 +35,7 @@ export interface Environment {
   assistantVersion: string;
   operatingSystem?: string;
   desktopInstance?: DesktopInstanceInfo;
+  nativeProvidersEnabled?: boolean;
   desktopFileOpenerId?: string;
   desktopCodeFontFamily?: string;
   desktopCodeFontSize?: number;

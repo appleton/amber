@@ -74,6 +74,7 @@ func (a *AgentServers) SetDefaultAgentServer(ctx context.Context, params *method
 			return false, nil
 		}
 		if name != "" {
+			name = set.AgentServers.ConfigKey(name)
 			if _, exists := set.AgentServers[name]; !exists {
 				return false, pkgerrors.Errorf("agent %q is not configured", name)
 			}
@@ -114,6 +115,7 @@ func (a *AgentServers) SetAgentDefaultConfigOption(ctx context.Context, params *
 	}
 	name := acpproxy.NormalizeAgentServerName(strings.TrimSpace(params.AgentServer))
 	return a.edit(ctx, g, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) (bool, error) {
+		name = set.AgentServers.ConfigKey(name)
 		cfg, exists := set.AgentServers[name]
 		if !exists {
 			return false, nil
@@ -170,6 +172,8 @@ func (a *AgentServers) InstallAgentServer(ctx context.Context, params *methods.A
 	var cfg methods.ACPAgentServerConfig
 	if params.Config != nil {
 		cfg = *params.Config
+	} else if name == "claude-native" || name == "codex-native" {
+		return methods.AppInstallAgentServerOutput{}, pkgerrors.New("local providers are detected automatically after CLI installation")
 	} else {
 		if a.store.ResolveRegistry == nil {
 			return methods.AppInstallAgentServerOutput{}, pkgerrors.New("the ACP registry is not available in this helper")
@@ -294,6 +298,9 @@ func (a *AgentServers) RemoveAgentServer(ctx context.Context, params *methods.Ap
 	removed, err := a.edit(ctx, g, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) (bool, error) {
 		if _, exists := set.AgentServers[name]; !exists {
 			return false, pkgerrors.Errorf("agent %q is not configured", name)
+		}
+		if set.AgentServers[name].Type == "native" {
+			return false, pkgerrors.New("local providers are managed automatically based on CLI availability")
 		}
 		delete(set.AgentServers, name)
 		return true, nil

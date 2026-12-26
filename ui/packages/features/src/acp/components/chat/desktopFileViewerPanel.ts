@@ -28,6 +28,7 @@ export interface DesktopFileEditSession {
 
 export interface DesktopFileViewerPanelProps {
   path: string;
+  previewHtml?: boolean;
   cwd?: string;
   line?: number;
   column?: number;

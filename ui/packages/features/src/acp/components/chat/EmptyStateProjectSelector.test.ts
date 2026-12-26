@@ -106,6 +106,7 @@ describe("EmptyStateProjectSelector", () => {
 
       expect(createSession).toHaveBeenCalledExactlyOnceWith("/repo/b", "poolside", "draft-1", {
         isChat: false,
+        moveDraft: true,
       });
     });
 
@@ -140,6 +141,7 @@ describe("EmptyStateProjectSelector", () => {
 
       expect(createSession).toHaveBeenCalledExactlyOnceWith("/repo/b", "poolside", "draft-1", {
         isChat: false,
+        moveDraft: true,
       });
       expect(onAddProject).not.toHaveBeenCalled();
 

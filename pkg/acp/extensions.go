@@ -4,6 +4,13 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
+// NativeSessionUnavailable is reserved for a local driver that knows the
+// prompt was never dispatched. The helper may resume and send it once.
+const NativeSessionUnavailable = -32050
+
+// NativePromptFailed carries an error that does not establish non-delivery.
+const NativePromptFailed = -32051
+
 // Extension method names
 const (
 	ExtensionMethodElicitation string = "_poolside/elicitation"

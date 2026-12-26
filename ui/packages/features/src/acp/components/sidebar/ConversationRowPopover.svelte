@@ -150,8 +150,11 @@
   onpointerleave={() => reviewKey && sidebar.leaveConversationPreview(reviewKey)}
   onpointerdown={() => reviewKey && sidebar.cancelConversationPreviewOpen(reviewKey)}
   class={[
-    "outline-hidden group relative flex w-full min-w-0 items-center rounded-[6px]",
-    !compact && "hover:bg-psx-menu-hover-background",
+    "outline-hidden group relative flex min-w-0 items-center rounded-[6px]",
+    desktop && compact ? "-mx-1 -my-0.5 px-1 py-0.5" : "w-full",
+    desktop
+      ? "hover:bg-psx-foreground-primary/10"
+      : !compact && "hover:bg-psx-menu-hover-background",
     showHostIcon && disabled && "opacity-50",
     selected && desktop && !compact ? "desktop-sidebar-row-selected" : "",
     "text-psx-foreground-primary",

@@ -150,7 +150,7 @@
           {/if}
         </span>
         {#if editingBranch}
-          <span class="flex min-w-0 flex-1 font-mono text-[12px]">
+          <span class="flex min-w-0 flex-1">
             <RenamableLabel
               value={editingBranch}
               ariaLabel="Rename branch"
@@ -159,7 +159,7 @@
             />
           </span>
         {:else}
-          <span class="truncate font-mono text-[12px]">{workspaceLabel}</span>
+          <span class="truncate">{workspaceLabel}</span>
         {/if}
         {#if host}
           {@const icon = host.icon ?? HOST_DEFAULT_ICON}

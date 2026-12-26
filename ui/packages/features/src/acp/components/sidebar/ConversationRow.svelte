@@ -141,7 +141,7 @@
       <span
         class={[
           "flex min-w-0 flex-1 items-center gap-1",
-          compact ? "text-[12px]/[16px]" : desktop ? "text-[13px]/[16px]" : "text-sm",
+          desktop ? "text-[13px]/[16px]" : "text-sm",
           working && !waitingForUser && !desktop && !titleClass && "font-semibold",
           isDraft && "text-psx-foreground-secondary",
           titleClass,

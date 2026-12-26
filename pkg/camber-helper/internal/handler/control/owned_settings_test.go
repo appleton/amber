@@ -469,6 +469,69 @@ func TestOwnedSettingsDraftConfiguration(t *testing.T) {
 	assert.Equal(t, "plan", choices.Mode)
 }
 
+func TestDraftEffortFollowsSelectedModel(t *testing.T) {
+	var response methods.ACPNewSessionOutput
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"sessionId":"target",
+		"configOptions":[
+			{"id":"model","name":"Model","category":"model","type":"select","currentValue":"gpt-6-luna","options":[
+				{"value":"gpt-6-luna","name":"GPT-6 Luna"},
+				{"value":"gpt-6.3-astra","name":"GPT-6.3 Astra","_meta":{"camber/modelEffort":{
+					"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select",
+					"currentValue":"high","options":[{"value":"high","name":"High"},{"value":"ultra","name":"Ultra"}]
+				}}},
+				{"value":"none","name":"No effort","_meta":{"camber/modelEffort":null}}
+			]},
+			{"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select",
+			 "currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"}]}
+		]
+	}`), &response))
+	view := View{}
+	view.ConfigOptions, view.Modes = captureConfig(&response)
+	var d OwnedSessions
+	require.NoError(t, d.prepareDraftConfig(&view, &response, map[string]string{"model": "gpt-6.3-astra", "reasoning_effort": "ultra"}, Args{}))
+	saved, _, err := savedConfiguration(view.Metadata)
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-6.3-astra", saved.Config["model"])
+	assert.Equal(t, "ultra", saved.Config["reasoning_effort"])
+
+	defaults := map[string]string{"model": "gpt-6.3-astra", "reasoning_effort": "medium"}
+	assert.Equal(t, "high", draftTestValues(response.ConfigOptions, defaults, nil)["reasoning_effort"])
+	assert.Equal(t, "ultra", draftTestValues(response.ConfigOptions, defaults, map[string]any{"reasoning_effort": "ultra"})["reasoning_effort"])
+	assert.NotContains(t, draftTestValues(response.ConfigOptions, defaults, map[string]any{"model": "none"}), "reasoning_effort")
+	assert.Equal(t, "medium", draftTestValues(response.ConfigOptions, defaults, map[string]any{"model": "gpt-6-luna"})["reasoning_effort"])
+	assert.Equal(t, "medium", draftTestValues(response.ConfigOptions, nil, nil)["reasoning_effort"])
+}
+
+func TestDraftSpeedFollowsSelectedModel(t *testing.T) {
+	var response methods.ACPNewSessionOutput
+	require.NoError(t, json.Unmarshal([]byte(`{"sessionId":"target","configOptions":[
+		{"id":"model","name":"Model","type":"select","category":"model","currentValue":"a","options":[
+			{"value":"a","name":"A","_meta":{"camber/modelSpeed":null}},
+			{"value":"b","name":"B","_meta":{"camber/modelSpeed":{
+				"id":"fast-mode","name":"Speed","type":"select","category":"speed","currentValue":"off",
+				"options":[{"value":"off","name":"Standard"},{"value":"on","name":"Fast"}]
+			}}}
+		]}
+	]}`), &response))
+	defaults := map[string]string{"model": "b", "fast-mode": "on"}
+	var d OwnedSessions
+	view := View{}
+	view.ConfigOptions, view.Modes = captureConfig(&response)
+	require.NoError(t, d.prepareDraftConfig(&view, &response, defaults, Args{}))
+	saved, _, err := savedConfiguration(view.Metadata)
+	require.NoError(t, err)
+	assert.Equal(t, "b", saved.Config["model"])
+	assert.Equal(t, "on", saved.Config["fast-mode"])
+	assert.Equal(t, "off", draftTestValues(response.ConfigOptions, defaults, map[string]any{"fast-mode": "off"})["fast-mode"])
+	assert.Equal(t, "off", draftTestValues(response.ConfigOptions, map[string]string{"model": "b", "fast-mode": "ultrafast"}, nil)["fast-mode"])
+
+	// Switching back must drop the previous model's speed option.
+	switched := draftModelOptions(response.ConfigOptions, defaults, nil)
+	switched[0].Select.CurrentValue = "b"
+	assert.NotContains(t, draftTestValues(switched, defaults, map[string]any{"model": "a"}), "fast-mode")
+}
+
 func TestOwnedSettingsLiveCommands(t *testing.T) {
 	d, _, _ := settingsFixture(t)
 	ctx := t.Context()

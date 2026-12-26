@@ -20,6 +20,8 @@ import {
   exitModeForModes,
   findCollaborationModeConfigOption,
   findModeConfigOption,
+  mergeConfigSelections,
+  optionHasValue,
   planValueForConfigOption,
   shouldPersistConfigSelection,
   syncModeFromConfigOptions,
@@ -124,18 +126,18 @@ export class OwnedChatSession implements PublicSession {
   private configRequest = 0;
   private failedDraft: string | null = null;
   private echoes = $state.raw<UserMessage[]>([]);
-  private mergeFailedPrompt = false;
   private retryUnsent: (() => Promise<string | null>) | null = null;
 
-  private uncertain: (() => Promise<void>) | null = null;
+  private uncertain: { id: string; finish: () => Promise<void> } | null = null;
   private attempts = new Map<string, { turn: string | null; ended: boolean; queued: boolean }>();
   private intent: ConversationOpen["intent"];
   private retryingOpen = $state(false);
   private busyRetry?: ReturnType<typeof setTimeout>;
   private expectedAgent?: string;
+  private expectedCwd?: string;
   constructor(
     readonly services: SessionServices,
-    input: ConversationOpen & { expectedDraftAgentServer?: string },
+    input: ConversationOpen,
     isChat = false,
   ) {
     this.conversationId = input.conversationId;
@@ -144,6 +146,7 @@ export class OwnedChatSession implements PublicSession {
     this.draftCwd = input.cwd ?? "/";
     this.isChat = isChat;
     this.expectedAgent = input.expectedDraftAgentServer;
+    this.expectedCwd = input.expectedDraftCwd;
     this.stream = new SessionStream(
       services.port,
       input.conversationId,
@@ -159,7 +162,6 @@ export class OwnedChatSession implements PublicSession {
         // Same-store replay must still correlate pending commands with their rows.
         if (storeChanged) {
           this.echoes = [];
-          this.mergeFailedPrompt = false;
           this.retryUnsent = null;
           this.uncertain = null;
           this.localTurn = null;
@@ -251,6 +253,16 @@ export class OwnedChatSession implements PublicSession {
         ("messageId" in row.data && row.data.messageId === lastEcho.messageId));
     model.reduce(row, live && !this.staging, confirmsEcho ? this.echoes : undefined, !live);
     if (confirmsEcho) this.echoes = [];
+    if (
+      live &&
+      this.retryUnsent &&
+      (row.kind === "turnStarted" ||
+        row.kind === "sessionBound" ||
+        previousTarget !== model.pendingHandoff?.targetAgentServer)
+    ) {
+      this.retryUnsent = null;
+      this.echoes = [];
+    }
 
     if (row.kind === "sessionState") {
       this.suspended = row.data.loadState === "idle";
@@ -414,22 +426,26 @@ export class OwnedChatSession implements PublicSession {
     };
     if (draft) {
       params.agentServer = this.draftAgent;
-      if (this.expectedAgent && !this.precedingOpenFailed)
-        params.expectedDraftAgentServer = this.expectedAgent;
-      else {
+      if (!this.expectedAgent || this.precedingOpenFailed) {
         params.cwd = this.draftCwd;
         Object.assign(params, draftScope(get(this.services.appState), this.cwd, this.isChat));
+      }
+      if (!this.precedingOpenFailed) {
+        if (this.expectedAgent) params.expectedDraftAgentServer = this.expectedAgent;
+        if (this.expectedCwd) params.expectedDraftCwd = this.expectedCwd;
       }
     }
     const reply = await this.services.port.methods.open(params).catch(async (error) => {
       // A lost response may have left the old draft in storage. Creation is
-      // guarded by the helper, then switching compares the original agent.
+      // guarded by the helper, then switching compares the original agent or directory.
       if (
         !this.precedingOpenFailed ||
-        !this.expectedAgent ||
+        (!this.expectedAgent && !this.expectedCwd) ||
         ownedErrorReason(error) !== "ID_CONFLICT"
       )
         throw error;
+      if (this.expectedCwd)
+        return this.services.port.methods.open({ ...params, expectedDraftCwd: this.expectedCwd });
       return this.services.port.methods.open({
         conversationId: this.conversationId,
         intent: "draft",
@@ -439,6 +455,7 @@ export class OwnedChatSession implements PublicSession {
     });
     this.precedingOpenFailed = false;
     this.expectedAgent = undefined;
+    this.expectedCwd = undefined;
     if (this.closed) throw new Error("Session closed");
     if (draft)
       await this.services.debug?.prepareConversation(this.agentServer, this.conversationId);
@@ -490,6 +507,21 @@ export class OwnedChatSession implements PublicSession {
   }
   get persistenceStarted() {
     return this.persisted || !!this.openTask;
+  }
+  // A failed save may already have committed. Preserve that distinction
+  // from a draft that has never been sent to the helper.
+  draftSaveResult(): Promise<boolean> | undefined {
+    if (this.openTask)
+      return this.openTask.then(
+        () => true,
+        () => false,
+      );
+    if (this.persisted) return Promise.resolve(true);
+    if (this.openError || this.retryingOpen) return Promise.resolve(false);
+  }
+  copyDraftSelectionsFrom(previous: OwnedChatSession) {
+    for (const [key, value] of previous.selected) this.selected.set(key, value);
+    this.selectedMode = previous.selectedMode;
   }
   persistPendingConversation() {
     if (this.persistenceStarted) return;
@@ -772,26 +804,39 @@ export class OwnedChatSession implements PublicSession {
     if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
-    const failed = this.promptError;
-    const merging =
-      !routed && this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
-    this.mergeFailedPrompt = false;
-    if (merging) {
-      text = failed.prompt ? failed.prompt + "\n\n" + text : text;
-      content = [...(failed.content ?? []), ...content];
-    }
-    const cmd = routed
-      ? { conversationId: this.conversationId, commandId: routed.commandId }
-      : this.command();
-    this.echoes = [
-      ...(merging ? this.echoes : []),
-      { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
-    ];
+    const store = this.services.port.storeId;
+    const leg = this.model.binding?.legId;
+    const target = this.pendingHandoff?.targetAgentServer;
+    const checkDestination = () => {
+      if (
+        store !== this.services.port.storeId ||
+        leg !== this.model.binding?.legId ||
+        target !== this.pendingHandoff?.targetAgentServer
+      )
+        throw new Error("Conversation changed. Send a new message to continue.");
+    };
     const send = async (): Promise<string | null> => {
+      // A definitive rejection can have a durable error receipt and an
+      // expired upload. An explicit resend starts a fresh command for the
+      // same content. Unknown delivery still replays the original receipt.
+      const cmd = routed
+        ? { conversationId: this.conversationId, commandId: routed.commandId }
+        : this.command();
+      this.echoes = [
+        { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
+      ];
+      // A new explicit prompt supersedes the previous prompt's retry.
+      // Its delayed receipt must never be replayed for the new echo.
+      if (this.uncertain) {
+        this.attempts.delete(this.uncertain.id);
+        this.uncertain = null;
+      }
+      let submitted = false;
+      this.failedDraft = null;
       this.isSending = true;
       this.setup = draft;
       this.retryUnsent = null;
-      let submitted = false;
+
       this.model.promptError = null;
       this.model.promptSuggestion = null;
       try {
@@ -812,6 +857,7 @@ export class OwnedChatSession implements PublicSession {
           }
           return this.conversationId;
         }
+        checkDestination();
         const first = draft
           ? await firstPrompt(
               this.services,
@@ -828,6 +874,7 @@ export class OwnedChatSession implements PublicSession {
           first.content,
           this.services.appState,
         );
+        checkDestination();
         const args = {
           ...cmd,
           ...payload,
@@ -852,9 +899,13 @@ export class OwnedChatSession implements PublicSession {
         };
         this.setup = false;
         submitted = true;
-        await this.sendPrepared(args, first.content, !routed);
-        this.failedDraft = null;
-        this.mergeFailedPrompt = !!this.model.promptError && !this.model.interrupted;
+        await this.sendPrepared(args, first.content, !routed, (id) => {
+          // This can be the first reply or a rejection discovered while
+          // recovering a lost reply. Both belong to this prompt alone.
+          if (!this.echoes.some((e) => e.messageId === id)) return;
+          if (draft) this.failedDraft = id;
+          else this.retryUnsent = send;
+        });
         return routed ? this.conversationId : draft ? this.sessionId : null;
       } catch (error) {
         if (routed && ownedErrorReason(error) === "AGENT_REJECTED") {
@@ -866,9 +917,7 @@ export class OwnedChatSession implements PublicSession {
           this.model.promptError = null;
           return null;
         }
-        this.mergeFailedPrompt = !this.uncertain;
         if (!submitted) this.retryUnsent = send;
-        else if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
         this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
         return null;
       } finally {
@@ -883,6 +932,7 @@ export class OwnedChatSession implements PublicSession {
     args: Parameters<typeof sessionMethods.sendBlocks>[0],
     content: Parameters<typeof prepareContent>[2],
     settle: boolean,
+    onRejected?: (id: string) => void,
   ) {
     return this.promptAttempt(
       args.commandId,
@@ -905,9 +955,11 @@ export class OwnedChatSession implements PublicSession {
               { ...args, uploadHandle: undefined, ...upload, commandId },
               content,
               settle,
+              onRejected,
             );
           }
         : undefined,
+      onRejected,
     );
   }
 
@@ -916,6 +968,7 @@ export class OwnedChatSession implements PublicSession {
     call: () => Promise<ConversationAck>,
     settle: boolean,
     renewUpload?: () => Promise<void>,
+    onRejected?: (id: string) => void,
   ) {
     const attempt = { turn: null as string | null, ended: false, queued: false };
     this.attempts.set(id, attempt);
@@ -940,7 +993,7 @@ export class OwnedChatSession implements PublicSession {
         else await ack;
       } catch (error) {
         if (isRpcReply(error) && ownedErrorReason(error) !== "DELIVERY_UNKNOWN") {
-          if (this.uncertain === finish) {
+          if (this.uncertain?.finish === finish) {
             this.attempts.delete(id);
             this.uncertain = null;
             if (
@@ -951,19 +1004,23 @@ export class OwnedChatSession implements PublicSession {
             ) {
               // The helper checked the command receipt before looking up the
               // endpoint-owned upload. Only now is a new command safe.
-              this.uncertain = async () => {
-                if (store !== this.services.port.storeId)
-                  throw new Error("Conversation store changed");
-                await renewUpload();
+              this.uncertain = {
+                id,
+                finish: async () => {
+                  if (store !== this.services.port.storeId)
+                    throw new Error("Conversation store changed");
+                  await renewUpload();
+                },
               };
-              await this.uncertain();
+              await this.uncertain.finish();
               return;
             }
           }
+          if (!attempt.turn && !attempt.queued) onRejected?.(id);
           throw error;
         }
         if (!attempt.turn && !attempt.queued) {
-          this.uncertain = finish;
+          this.uncertain = { id, finish };
           throw error;
         }
       } finally {
@@ -973,17 +1030,17 @@ export class OwnedChatSession implements PublicSession {
         await this.stream.waitFor(settled);
         if (!attempt.ended) {
           attempt.turn = null;
-          this.uncertain = finish;
+          this.uncertain = { id, finish };
           throw new Error("Conversation history changed before the turn settled");
         }
       }
       this.attempts.delete(id);
-      if (this.uncertain === finish) this.uncertain = null;
+      if (this.uncertain?.finish === finish) this.uncertain = null;
     };
     try {
       await finish();
     } catch (error) {
-      if (this.uncertain !== finish) this.attempts.delete(id);
+      if (this.uncertain?.finish !== finish) this.attempts.delete(id);
       throw error;
     }
     return attempt;
@@ -1145,8 +1202,14 @@ export class OwnedChatSession implements PublicSession {
     }
     await this.writable(true);
     if (this.uncertain) {
-      await this.uncertain();
-      this.model.promptError = null;
+      const previous = this.model.promptError;
+      try {
+        await this.uncertain.finish();
+        if (this.model.promptError === previous) this.model.promptError = null;
+      } catch (error) {
+        if (!previous || this.model.promptError !== previous) throw error;
+        this.model.promptError = { ...previous, error: normalizeACPError(error) };
+      }
       return;
     }
     const failedTurnId = this.model.failedTurnId;
@@ -1159,7 +1222,7 @@ export class OwnedChatSession implements PublicSession {
     const params = {
       ...cmd,
       intent,
-      ...(failedTurnId ? { failedTurnId } : { draftAttemptId: draftAttemptId! }),
+      ...(draftAttemptId ? { draftAttemptId } : { failedTurnId: failedTurnId! }),
     };
     await this.promptAttempt(
       cmd.commandId,
@@ -1178,16 +1241,13 @@ export class OwnedChatSession implements PublicSession {
   }
 
   private draftConfigOptions(options: PublicSession["configOptions"]) {
-    let opts = applyDefaultConfigOptions(
+    const defaults = this.services.agents.defaultConfigOptionsFor(this.agentServer);
+    const model = this.selected.get("model");
+    const opts = applyDefaultConfigOptions(
       options,
-      this.services.agents.defaultConfigOptionsFor(this.agentServer),
+      typeof model === "string" ? { ...defaults, model } : defaults,
     );
-    for (const [id, v] of this.selected)
-      opts =
-        typeof v === "boolean"
-          ? updateBooleanConfigOptionValue(opts, id, v)
-          : updateConfigOptionValue(opts, id, v);
-    return opts;
+    return mergeConfigSelections(opts, this.selected);
   }
   applyCache() {
     if (this.model.binding) return;
@@ -1272,6 +1332,24 @@ export class OwnedChatSession implements PublicSession {
         this.services.agents.recordUserModeSelection(this.agentServer, String(value));
       if (optionId) {
         this.selected.set(optionId, value);
+        if (optionId === "model" && typeof value === "string") {
+          const defaults = this.services.agents.defaultConfigOptionsFor(this.agentServer);
+          const options = applyDefaultConfigOptions(this.configOptions, {
+            model: value,
+            effort: defaults.effort ?? "",
+            reasoning_effort: defaults.reasoning_effort ?? "",
+          });
+          for (const id of ["effort", "reasoning_effort"]) {
+            const selection = this.selected.get(id);
+            if (
+              typeof selection === "string" &&
+              !options.some((o) => o.id === id && optionHasValue(o, selection))
+            )
+              this.selected.delete(id);
+          }
+          this.model.configOptions = mergeConfigSelections(options, this.selected);
+          return;
+        }
         this.model.configOptions =
           typeof value === "boolean"
             ? updateBooleanConfigOptionValue(this.configOptions, optionId, value)

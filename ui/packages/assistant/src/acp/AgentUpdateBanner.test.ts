@@ -7,6 +7,35 @@ import {
 import Harness from "./AgentUpdateBanner.test.svelte";
 
 describe("AgentUpdateBanner", () => {
+  it.each(["update", "guide"])(
+    "routes native %s actions without an adapter install",
+    async (action) => {
+      const updates = updateRepository();
+      const offer = {
+        action,
+        provider: "codex",
+        currentVersion: "0.179.0",
+        version: "0.180.0",
+        agentServer: "codex-native",
+      };
+      updates.nativeFor = () => ({
+        agentServer: offer.agentServer,
+        agent: { name: "Codex", version: offer.version },
+        kind: action,
+        offer,
+      });
+      updates.nativeBlocked = () => false;
+      updates.applyNative = vi.fn(async () => {});
+      render(Harness, { props: { updates } });
+      expect(screen.getByText(/0.179.0 → 0.180.0/)).toBeVisible();
+      await fireEvent.click(
+        screen.getByRole("button", { name: action === "guide" ? "Update guide" : "Update agent" }),
+      );
+      expect(updates.applyNative).toHaveBeenCalledExactlyOnceWith(offer);
+      expect(updates.update).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows a later release even after the previous update was dismissed", async () => {
     const updates = new ACPAgentUpdateRepository({} as ACPAgentUpdateRepositoryOptions);
     const update = updateRepository().updateFor("poolside")!;
@@ -16,6 +45,20 @@ describe("AgentUpdateBanner", () => {
     expect(screen.queryByRole("button", { name: "Update agent" })).toBeNull();
     updates.updates = [{ ...update, agent: { ...update.agent, version: "1.0.14" } }];
     expect(await screen.findByRole("button", { name: "Update agent" })).toBeVisible();
+  });
+
+  it("explains why updating is disabled until another agent finishes", async () => {
+    const updates = new ACPAgentUpdateRepository({} as ACPAgentUpdateRepositoryOptions);
+    updates.updates = [updateRepository().updateFor("poolside")!];
+    updates.busyAgentServer = "another-agent";
+    render(Harness, { props: { updates } });
+    expect(screen.getByText("Agent is updating")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update agent" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
+
+    updates.busyAgentServer = null;
+    expect(await screen.findByText("Update available for the Amber agent")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update agent" })).toBeEnabled();
   });
 
   it("offers a restart for an update that is already installed", async () => {
@@ -57,6 +100,7 @@ describe("AgentUpdateBanner", () => {
 
 function updateRepository(kind = "update"): ACPAgentUpdateRepository {
   const repository = {
+    nativeFor: vi.fn(),
     busyAgentServer: null,
     error: null as string | null,
     updateFor: vi.fn(() => ({

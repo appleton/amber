@@ -25,7 +25,11 @@ export interface Host {
   getCodeSymbols: (path?: string) => Promise<CodeSymbolResponse>;
   getFileContents(path: string): Promise<AttachedFile | undefined>;
   getFileIconDefinition(iconName: string): Promise<string | undefined>;
-  getImageFileData(path: string): Promise<ImageFileData | undefined>;
+  getImageFileData(
+    path: string,
+    root?: string,
+    inlinePreview?: boolean,
+  ): Promise<ImageFileData | undefined>;
   getPromptContext: () => Promise<PromptContextFacet[]>;
   getUrlContents(url: string): Promise<AttachedUrl | undefined>;
   // jsonrpc performs a jsonrpc request to the camber Helper over jsonrpc,
@@ -151,7 +155,8 @@ export type AttachedUrl = {
 };
 
 export interface ACPAgentServerConfig {
-  type?: "custom" | "registry";
+  native_preview_alias?: boolean;
+  type?: "custom" | "registry" | "native";
   command?: string;
   args?: string[];
   env?: Record<string, string>;

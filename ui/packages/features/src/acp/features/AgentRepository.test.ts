@@ -397,6 +397,25 @@ describe("ACPAgentRepository", () => {
     return store;
   }
 
+  it("shares stars with a merged preview chat until a separate profile owns the key", async () => {
+    const store = await mockPinnedStore({
+      "claude-acp": { type: "native", command: "claude", native_preview_alias: true },
+    });
+    const repo = new ACPAgentRepository();
+    repo.syncDefaultConfigOptions(store.stored);
+    await repo.setPinnedDefaultConfigOption("claude-native", "model", "opus");
+    expect(repo.isPinnedConfigOption("claude-acp", "model")).toBe(true);
+    expect(repo.defaultConfigOptionsFor("claude-native").model).toBe("opus");
+    await repo.unpinDefaultConfigOption("claude-native", "model");
+    expect(repo.isPinnedConfigOption("claude-acp", "model")).toBe(false);
+    store.stored["claude-native"] = { type: "native", command: "claude" };
+    repo.syncDefaultConfigOptions(store.stored);
+    await repo.setPinnedDefaultConfigOption("claude-native", "model", "sonnet");
+    expect(repo.defaultConfigOptionsFor("claude-native").model).toBe("sonnet");
+    expect(repo.defaultConfigOptionsFor("claude-acp").model).toBe("opus");
+    expect(repo.isPinnedConfigOption("claude-acp", "model")).toBe(false);
+  });
+
   it("pins a config option: one queued write carries the default value and the pin", async () => {
     const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
     const store = await mockPinnedStore({

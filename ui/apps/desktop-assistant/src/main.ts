@@ -314,7 +314,7 @@ async function watchDesktopWindowCorners(): Promise<void> {
 
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
-  const desktopInstance = camberqaDesktopInstance();
+  const desktopInstance = import.meta.env.DEV ? camberqaDesktopInstance() : undefined;
   const onACPDebugReady = import.meta.env.DEV
     ? (await import("./camberqaBridge")).startCamberQABridge()
     : undefined;
@@ -393,6 +393,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       assistantVersion,
       assistantProduct: "desktop-assistant",
       desktopInstance,
+      nativeProvidersEnabled: desktopSettings.nativeProvidersEnabled,
       desktopFileOpenerId: desktopSettings.fileOpenerId,
       desktopCodeFontFamily: desktopSettings.codeFontFamily,
       desktopCodeFontSize: desktopSettings.codeFontSize,

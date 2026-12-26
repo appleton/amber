@@ -56,10 +56,10 @@ func (d *OwnedSettings) setAuthRequired(state *OwnedAgentSnapshot) {
 		var method *acpsdk.AuthMethodTerminalInline
 		var instructions string
 		switch state.Info.Name {
-		case "@agentclientprotocol/claude-agent-acp", "claude-acp", "claude-code-acp":
+		case "amber-claude", "@agentclientprotocol/claude-agent-acp", "claude-acp", "claude-code-acp":
 			instructions = "Open the link from the login terminal on this Mac. If Claude gives you a code, paste it back into that terminal and press Return."
 			method = &acpsdk.AuthMethodTerminalInline{Id: "camber-claude-account", Name: "Sign in to Claude", Type: "terminal", Args: []string{"auth", "login"}, Meta: map[string]any{"command": "claude"}}
-		case "@agentclientprotocol/codex-acp", "@zed-industries/codex-acp", "codex-acp":
+		case "amber-codex", "@agentclientprotocol/codex-acp", "@zed-industries/codex-acp", "codex-acp":
 			instructions = "ChatGPT browser login uses a callback on the server. Open the verification link from the login terminal on this Mac and enter the displayed device code on the provider page."
 			hint = ""
 			if d.keychainHint != "" {

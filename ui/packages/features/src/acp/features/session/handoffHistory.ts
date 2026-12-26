@@ -32,21 +32,20 @@ export function materializeConversationHistory(history: unknown): MaterializedCo
 
     const localTurns = validTurns(leg.turns, leg.events.length);
 
-    const eventOffset = events.length;
+    // Stored turn ranges include any startup diagnostics from older previews.
+    // Map both boundaries so filtering a row cannot shift the following turn.
+    const boundaries = [events.length];
     for (const event of leg.events) {
-      events.push(
-        event.eventKind === "agent_message"
-          ? (codexNotice(event, leg.agentServer) ?? event)
-          : event,
-      );
+      const notice =
+        event.eventKind === "agent_message" ? codexNotice(event, leg.agentServer) : undefined;
+      if (notice !== "ignore") events.push(notice ?? event);
+      boundaries.push(events.length);
     }
-    turns.push(
-      ...localTurns.map((turn) => ({
-        ...turn,
-        startIndex: turn.startIndex + eventOffset,
-        endIndex: turn.endIndex + eventOffset,
-      })),
-    );
+    for (const turn of localTurns) {
+      const startIndex = boundaries[turn.startIndex]!;
+      const endIndex = boundaries[turn.endIndex + 1]! - 1;
+      if (endIndex >= startIndex) turns.push({ ...turn, startIndex, endIndex });
+    }
     events.push({
       eventKind: "handoff",
       sourceAgentServer: leg.agentServer,

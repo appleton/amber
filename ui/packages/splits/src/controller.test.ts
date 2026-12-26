@@ -115,6 +115,58 @@ describe("SplitsController", () => {
     ]);
   });
 
+  it("returns to the last visible tab on repeated closes regardless of tab order", () => {
+    const controller = new SplitsController({ newTabPosition: "end" });
+    const pane = controller.focusedPaneId!;
+    const first = controller.allTabIds[0]!;
+    const second = controller.createTab("Second")!;
+    controller.selectTab(first);
+    const third = controller.createTab("Third")!;
+    controller.selectTab(third);
+    expect(controller.allTabIds).toEqual([first, second, third]);
+    controller.closeTab(third);
+    expect(controller.selectedTab(pane)?.id).toBe(first);
+    controller.closeTab(first);
+    expect(controller.selectedTab(pane)?.id).toBe(second);
+  });
+
+  it("remembers keyboard selection across reordering and closing a background tab", () => {
+    const controller = new SplitsController({ newTabPosition: "end" });
+    const pane = controller.focusedPaneId!;
+    const first = controller.allTabIds[0]!;
+    const second = controller.createTab("Second")!;
+    const third = controller.createTab("Third")!;
+    controller.selectNextTab();
+    expect(controller.selectedTab(pane)?.id).toBe(first);
+    const fourth = controller.createTab("Fourth")!;
+    controller.selectTab(second);
+    controller.moveTab(second, pane, pane, 0);
+    controller.closeTab(third);
+    expect(controller.selectedTab(pane)?.id).toBe(second);
+    controller.closeTab(second);
+    expect(controller.selectedTab(pane)?.id).toBe(fourth);
+    controller.closeTab(fourth);
+    expect(controller.selectedTab(pane)?.id).toBe(first);
+  });
+
+  it("keeps independent history when tabs move between panes", () => {
+    const controller = new SplitsController({ newTabPosition: "end" });
+    const main = controller.focusedPaneId!;
+    const first = controller.allTabIds[0]!;
+    controller.createTab("Second");
+    controller.selectTab(first);
+    const moved = controller.createTab("Third")!;
+    const split = controller.splitPane("horizontal")!;
+    const original = controller.selectedTab(split)!.id;
+    controller.createTab("Fifth", { inPane: split });
+    controller.selectTab(original);
+    controller.moveTab(moved, main, split);
+    expect(controller.selectedTab(main)?.id).toBe(first);
+    controller.closeTab(moved);
+    expect(controller.selectedTab(split)?.id).toBe(original);
+    expect(controller.focusedPaneId).toBe(split);
+  });
+
   it("selects previous and next tabs across split panes at pane edges", () => {
     const controller = new SplitsController();
     const firstPane = controller.focusedPaneId!;

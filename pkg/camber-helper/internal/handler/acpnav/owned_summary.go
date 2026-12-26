@@ -263,6 +263,7 @@ type ownedProjectionFrame struct {
 
 type ownedProjectionUpdate struct {
 	SessionUpdate, ToolCallID, MessageID string
+	CurrentModeID                        string
 	Title, Kind                          *string
 	RawInput                             json.RawMessage
 	Meta                                 json.RawMessage `json:"_meta"`
@@ -284,6 +285,8 @@ func (t *OwnedTx) projectOwnedFrame(c ownedProjectionConversation, seq int64, ra
 		return nil
 	}
 	switch update.SessionUpdate {
+	case "current_mode_update":
+		return t.projectClaudeMode(update, result)
 	case "session_info_update":
 		if update.Title != nil {
 			return t.projectOwnedTitle(c, strings.TrimSpace(*update.Title), result)
@@ -295,6 +298,31 @@ func (t *OwnedTx) projectOwnedFrame(c ownedProjectionConversation, seq int64, ra
 			return t.projectOwnedTool(c, seq, update, result)
 		}
 	}
+	return nil
+}
+
+// Keep the saved selection in step with Claude entering or leaving Plan
+// mode. Never authorize an elevated mode for future restores from a frame.
+func (t *OwnedTx) projectClaudeMode(update ownedProjectionUpdate, result *methods.ConversationSummaryChanged) error {
+	mode := update.CurrentModeID
+	if mode != "default" && mode != "plan" {
+		return nil
+	}
+	var meta struct {
+		ClaudeCode struct{ PermissionModeChanged bool }
+	}
+	if json.Unmarshal(update.Meta, &meta) != nil || !meta.ClaudeCode.PermissionModeChanged {
+		return nil
+	}
+	var config string
+	err := t.tx.QueryRowContext(t.ctx, `UPDATE conversations SET metadata_json=json_set(
+ coalesce(nullif(metadata_json,''),'{}'),'$.sessionConfig.modeId',?,'$.sessionConfig.selections.mode',?)
+ WHERE id=? RETURNING json_extract(metadata_json,'$.sessionConfig')`, mode, mode, t.id).Scan(&config)
+	if err != nil {
+		return err
+	}
+	result.Metadata = map[string]any{"sessionConfig": json.RawMessage(config)}
+	result.ChangedFields = append(result.ChangedFields, "metadata")
 	return nil
 }
 

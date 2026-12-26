@@ -117,20 +117,30 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     cwd: string,
     agent: string,
     id: string | null = null,
-    options: { isChat?: boolean; isPendingConversationPersisted?: boolean } = {},
+    options: {
+      isChat?: boolean;
+      isPendingConversationPersisted?: boolean;
+      moveDraft?: boolean;
+    } = {},
   ) {
     id ??= newConversationID();
     agent = normalizeAgentServerName(agent);
     const old = this.sessions.get(id);
-    if (old && (old.sessionId || (old.agentServer === agent && old.cwd === (cwd || "/")))) {
+    // Only an explicit picker change can move a draft. Restoring a stale tab
+    // or sidebar row must never overwrite another window's selection.
+    const move = old && options.moveDraft && (old.cwd !== cwd || old.isChat !== options.isChat);
+    if (
+      old &&
+      (old.sessionId || (!move && old.agentServer === agent && old.cwd === (cwd || "/")))
+    ) {
       if (options.isChat !== undefined) old.isChat = options.isChat;
       if (options.isPendingConversationPersisted && !old.sessionId)
         old.persistPendingConversation();
       this.recency.set(id, ++this.sequence);
       return old;
     }
-    const switchAgent = old?.persistenceStarted && old.agentServer !== agent;
-    const previousOpen = switchAgent ? old.open() : null;
+    const switchAgent = old && old.agentServer !== agent;
+    const previousOpen = switchAgent || move ? old.draftSaveResult() : undefined;
     const s = new OwnedChatSession(
       this.services,
       {
@@ -138,18 +148,15 @@ export class OwnedSessionRepository implements PublicSessionRepository {
         intent: "draft",
         agentServer: agent,
         cwd: cwd || "/",
-        ...(switchAgent ? { expectedDraftAgentServer: old.agentServer } : {}),
+        ...(previousOpen && switchAgent ? { expectedDraftAgentServer: old.agentServer } : {}),
+        ...(previousOpen && move ? { expectedDraftCwd: old.cwd } : {}),
       },
       options.isChat ?? old?.isChat,
     );
+    if (move && !switchAgent) s.copyDraftSelectionsFrom(old);
     this.register(s);
     if (previousOpen) {
-      s.predecessor = previousOpen
-        .then(
-          () => true,
-          () => false,
-        )
-        .finally(() => old?.close());
+      s.predecessor = previousOpen.finally(() => old?.close());
       s.persistPendingConversation();
     } else {
       old?.close();

@@ -1,6 +1,9 @@
 package methods
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 const acpNavMethodPrefix = "camber/acpNav/"
 
@@ -25,6 +28,8 @@ const (
 	ACPNavGetConversationHistoryMethod  = acpNavMethodPrefix + "getConversationHistory"
 	ACPNavListAgentServersMethod        = acpNavMethodPrefix + "listAgentServers"
 	ACPNavCheckAgentRuntimesMethod      = acpNavMethodPrefix + "checkAgentRuntimes"
+	ACPNavCheckNativeProvidersMethod    = acpNavMethodPrefix + "checkNativeProviders"
+	ACPNavInstallNativeProviderMethod   = acpNavMethodPrefix + "installNativeProvider"
 	ACPNavInstallAgentServerMethod      = acpNavMethodPrefix + "installAgentServer"
 	ACPNavSetAgentServersMethod         = acpNavMethodPrefix + "setAgentServers"
 	ACPNavGetConfigCacheMethod          = acpNavMethodPrefix + "getConfigCache"
@@ -115,6 +120,8 @@ type ACPNavConversationLiveStatus struct {
 }
 
 type ACPAgentServerConfig struct {
+	// Set by migration only when both provider entries used the same profile.
+	NativePreviewAlias   bool                                        `json:"native_preview_alias,omitempty"`
 	Type                 string                                      `json:"type,omitempty"`
 	Command              string                                      `json:"command,omitempty"`
 	Args                 []string                                    `json:"args,omitempty"`
@@ -136,6 +143,19 @@ type ACPAgentServerBinaryDistribution struct {
 }
 
 type ACPAgentServers map[string]ACPAgentServerConfig
+
+// ConfigKey resolves only an explicitly merged preview profile. Keep the
+// conversation's original key for process, session and transcript identity.
+func (servers ACPAgentServers) ConfigKey(name string) string {
+	if _, exists := servers[name]; !exists && (name == "claude-native" || name == "codex-native") {
+		provider := strings.TrimSuffix(name, "-native")
+		key := provider + "-acp"
+		if cfg := servers[key]; cfg.Type == "native" && cfg.Command == provider && cfg.NativePreviewAlias {
+			return key
+		}
+	}
+	return name
+}
 
 type ACPNavAgentServersState struct {
 	AgentServers       ACPAgentServers `json:"agentServers"`
@@ -327,6 +347,20 @@ type ACPNavAgentRuntimeStatus struct {
 	Available bool `json:"available"`
 	// Path is the resolved executable path when available.
 	Path string `json:"path,omitempty"`
+}
+
+type ACPNavCheckNativeProvidersParams struct{}
+
+type NativeProviderOffer struct {
+	Provider       string `json:"provider"`
+	AgentServer    string `json:"agentServer"`
+	Action         string `json:"action"`
+	CurrentVersion string `json:"currentVersion"`
+	Version        string `json:"version"`
+}
+
+type ACPNavNativeProvidersState struct {
+	Offers []NativeProviderOffer `json:"offers"`
 }
 
 type ACPNavInstallAgentServerParams struct {

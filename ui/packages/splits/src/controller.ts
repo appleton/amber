@@ -1108,19 +1108,7 @@ export class SplitsController {
       direction === 1
         ? this.nextTabTarget(panesWithTabs, currentPaneIndex, currentIndex)
         : this.previousTabTarget(panesWithTabs, currentPaneIndex, currentIndex);
-    if (!target) {
-      return false;
-    }
-
-    const previousPaneId = this.state.focusedPaneId;
-    target.pane.selectedTabId = target.tab.id;
-    this.state.focusedPaneId = target.pane.id;
-    this.emit();
-    this.delegate?.didSelectTab?.(this, cloneTab(target.tab), target.pane.id);
-    if (previousPaneId !== target.pane.id) {
-      this.delegate?.didFocusPane?.(this, target.pane.id);
-    }
-    return true;
+    return target ? this.selectTab(target.tab.id) : false;
   }
 
   private nextTabTarget(

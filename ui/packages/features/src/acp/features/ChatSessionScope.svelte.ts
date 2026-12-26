@@ -399,7 +399,7 @@ export class ACPChatSessionScopeWriter {
   selectPendingProject(path: string) {
     const id = this.pendingConversationId;
     if (id && (path !== this.pendingSessionCwd || this.isChat))
-      this.createSession(path, this.selectedAgentServer, id, { isChat: false });
+      this.createSession(path, this.selectedAgentServer, id, { isChat: false, moveDraft: true });
   }
 
   async selectPendingChat() {
@@ -407,14 +407,14 @@ export class ACPChatSessionScopeWriter {
     if (!id || this.isChat) return;
     const cwd = await createACPChatWorkingDirectory(id, this.host.api.camberAcpNavCreateChat);
     if (this.pendingConversationId === id)
-      this.createSession(cwd, this.selectedAgentServer, id, { isChat: true });
+      this.createSession(cwd, this.selectedAgentServer, id, { isChat: true, moveDraft: true });
   }
 
   createSession(
     cwd: string,
     agentServer = this.activeAgentServer,
     conversationId: string | null = null,
-    options: { isChat?: boolean } = {},
+    options: { isChat?: boolean; moveDraft?: boolean } = {},
   ): string {
     const created = this.repo.createSession(
       cwd,

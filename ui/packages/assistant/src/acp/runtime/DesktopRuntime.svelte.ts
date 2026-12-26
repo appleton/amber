@@ -399,6 +399,9 @@ export class DesktopRuntime {
         const conversationId = (event as CustomEvent<{ conversationId?: string }>).detail
           ?.conversationId;
         if (!conversationId) return;
+        // A notification click or "chat open" can target the active chat
+        // while the user is looking at a file in the same workspace.
+        this.conversationFocusToken++;
         this.openConversation(conversationId);
       };
       const handleDebugDumpLoaded = (event: Event) => {
@@ -675,7 +678,11 @@ export class DesktopRuntime {
     );
   };
 
-  handleNewConversation = async (cwd = this.#newConversationDefaultCwd()) => {
+  handleNewConversation = async (cwd?: string) => {
+    // The desktop fallback cwd can be "/" with no projects. A draft
+    // stored there belongs to neither the Chats list nor a project.
+    if (cwd === undefined && this.#hasNoProjectsOnDesktop) return await this.handleNewChat();
+    cwd ??= this.#newConversationDefaultCwd();
     if (this.#isRemoteChat(cwd)) return await this.handleNewChat();
     return this.#focusWorkspaceDraft(cwd) ?? this.#createNewConversation(cwd);
   };

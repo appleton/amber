@@ -208,6 +208,7 @@
 
   interface FileCreateOptions {
     path: string;
+    previewHtml?: boolean;
     cwd?: string;
     line?: number;
     column?: number;
@@ -412,6 +413,16 @@
         targetEntry.lastClosedTab = closedTab;
       }
       removeDescriptor(targetEntry, tabId);
+      const restored = controller.selectedTab(paneId)?.id;
+      if (
+        restored &&
+        targetEntry.lastFocusedTab === tabId &&
+        controller.focusedPaneId === paneId &&
+        activeDesktopController(targetEntry) === controller &&
+        (descriptor?.kind !== "chat" || targetEntry.descriptors[restored]?.kind !== "chat")
+      ) {
+        requestDesktopTabFocus(targetEntry, controller, paneId, restored);
+      }
       if (descriptor?.kind === "chat" && pendingChatClose !== targetEntry) {
         pendingChatClose = targetEntry;
         // A move between surfaces closes and recreates the tab synchronously.
@@ -436,7 +447,23 @@
                     const owner = controllerForTab(targetEntry, id);
                     return owner?.allPaneIds.some((pane) => owner.selectedTab(pane)?.id === id);
                   });
-            focusWorkspaceTab(targetEntry, selected ?? remaining[0]!);
+            const chatId = selected ?? remaining[0]!;
+            const chat = targetEntry.descriptors[chatId];
+            if (
+              sibling &&
+              !remaining.includes(sibling) &&
+              chat?.kind === "chat" &&
+              chat.conversationId
+            ) {
+              // Keep the workspace's chat binding valid without navigating
+              // away from the file or terminal restored by the close.
+              targetEntry.lastChatTab = chatId;
+              previousConversationId = chat.conversationId;
+              onActiveConversationIdChange?.(chat.conversationId);
+              schedulePersistDesktopLayout();
+            } else {
+              focusWorkspaceTab(targetEntry, chatId);
+            }
           }
         });
       }
@@ -2993,6 +3020,7 @@
     const controller = currentEntry.mainController;
     const options: FileCreateOptions = {
       path,
+      previewHtml: detail?.previewHtml,
       cwd: filesRootPath,
       line: detail?.line,
       column: detail?.column,
@@ -3001,6 +3029,17 @@
 
     const existingTabId = fileTabIdForPath(currentEntry, controller, path);
     if (existingTabId) {
+      // A link to an open document must never replace an editor with unsaved changes.
+      const edit = currentEntry.fileEdits?.get(existingTabId);
+      if (
+        edit?.draft ||
+        edit?.pendingSave ||
+        edit?.neovimID ||
+        edit?.pendingBackend ||
+        edit?.pendingInput
+      ) {
+        options.previewHtml = false;
+      }
       setFileDescriptorForTab(currentEntry, existingTabId, options);
       controller.updateTab(existingTabId, fileViewerTabOptions(path));
       controller.selectTab(existingTabId);
@@ -3059,6 +3098,7 @@
     setDescriptor(targetEntry, tabId, {
       kind: "file",
       path: options.path,
+      previewHtml: options.previewHtml,
       cwd: options.cwd,
       line: options.line,
       column: options.column,
@@ -3720,16 +3760,25 @@
   }
 
   let previousTarget: DesktopSplitsEntry | undefined;
+  let previousConversationId: string | null = null;
   $effect(() => {
     const target = entry;
     const id = activeConversationId;
     const key = layoutKey;
     const token = conversationFocusToken;
-    if (!target || !id || target.cacheKey !== key) return;
+    if (!target || target.cacheKey !== key) return;
+    if (!id) {
+      previousConversationId = null;
+      return;
+    }
     untrack(() => {
       const switched = previousTarget !== target;
       const requested = splitsCache.lastConversationFocusToken !== token;
+      // The workspace key reads the conversation list. Refreshing it during
+      // a turn can rerun this effect while the user is viewing another tab.
+      if (!switched && !requested && previousConversationId === id) return;
       previousTarget = target;
+      previousConversationId = id;
       splitsCache.lastConversationFocusToken = token;
       const tab = chatTabFor(target, id);
       if (
@@ -4491,8 +4540,8 @@
         {promptCommandItems}
         {promptMenus}
         {promptFooterLeading}
-        activeConversationId={descriptor.conversationId ?? null}
-        shortcutsActive={(descriptor.conversationId ?? null) === activeConversationId &&
+        activeConversationId={descriptor?.conversationId ?? null}
+        shortcutsActive={(descriptor?.conversationId ?? null) === activeConversationId &&
           isSelected &&
           isFocusedDesktopPane(surface, paneId)}
         markReadWhenVisible={isSelected &&
@@ -4501,7 +4550,7 @@
         {onNewConversation}
         {workspaceComposer}
         {pickerDraftTargets}
-        promptTarget={(descriptor.conversationId ?? null) === activeConversationId && isSelected}
+        promptTarget={(descriptor?.conversationId ?? null) === activeConversationId && isSelected}
         {workspaceCreation}
         {onAddProject}
         {onShowAgentSettings}
@@ -4553,6 +4602,7 @@
         {@const DesktopFileViewerPanel = desktopFileViewerPanel}
         <DesktopFileViewerPanel
           path={descriptor?.path ?? ""}
+          previewHtml={descriptor?.previewHtml}
           cwd={descriptor?.cwd}
           line={descriptor?.line}
           column={descriptor?.column}

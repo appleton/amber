@@ -30,9 +30,23 @@ source visible with an error, and open streaming fences remain code until closed
 
 Codex `:codex-file-citation{path="..." purpose="source"}` references render as
 inline file chips using the filename as their label and the full path on hover.
-They use the existing host file-opening behavior; desktop PDF links open in the
-system viewer. Missing files retain a readable filename and path tooltip. User
+They use the host file-opening behavior. On macOS, Amber opens PDF links in a
+viewer tab. Missing files retain a readable filename and path tooltip. User
 messages, code examples, and malformed references remain literal.
+
+## Local images in replies
+
+In desktop assistant replies, Markdown image syntax such as
+`![Chart](file:///tmp/Monthly%20chart.png)` shows an inline preview. The
+renderer resolves relative paths against the conversation directory and reads
+the image through the conversation's host. Local desktop reads for automatic
+previews are limited to 16 MiB. Missing, oversized or undecodable images fall
+back to a file chip. The transcript references the original file, so moving
+or deleting it affects later views.
+
+Only parsed image tokens in assistant replies can request these reads. The
+webview sanitizer still removes local URLs from raw HTML. Ordinary Markdown
+links to images keep their file chips.
 
 ## Codex visualizations
 

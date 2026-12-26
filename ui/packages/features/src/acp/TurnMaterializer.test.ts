@@ -24,6 +24,25 @@ import {
 } from "./TurnMaterializer";
 
 describe("Codex adapter warnings", () => {
+  const failure = "MCP server calendar failed to start: timeout\n";
+  it.each(["codex-native", "codex-acp", "codex"])(
+    "omits saved startup failures for %s",
+    (server) => {
+      const m = new TurnMaterializer("complete", server);
+      m.apply(textChunk("agent_message_chunk", failure));
+      m.apply(textChunk("agent_message_chunk", failure));
+      m.apply(textChunk("agent_message_chunk", "Actual "));
+      m.apply({
+        sessionUpdate: "session_info_update",
+        _meta: { codex: { mcpStartupFailure: { name: "calendar", error: "timeout" } } },
+      });
+      m.apply(textChunk("agent_message_chunk", "reply"));
+      expect(m.events).toMatchObject([
+        { eventKind: "agent_message", content: [{ text: "Actual reply" }] },
+      ]);
+    },
+  );
+
   const prefix = "Warning: Falling back from WebSockets to HTTPS transport. ";
   const warnings = [
     prefix + "request timed out",
@@ -42,6 +61,9 @@ describe("Codex adapter warnings", () => {
   });
 
   it.each([
+    ["claude-acp", "", failure, null],
+    ["codex-native", "", failure, "real"],
+    ["codex-native", "The log says ", failure, null],
     ["claude-acp", "", warnings[0], null],
     ["codex-acp", "", warnings[0], "model-item"],
     ["codex-acp", "", "The log says Warning: retrying", null],
