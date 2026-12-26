@@ -12,6 +12,35 @@ vi.mock("../src/acp/components/sidebar/SidebarController.svelte.ts", () => ({
 
 afterEach(cleanup);
 
+it("keeps a clipped desktop title in place when the first prompt starts working", async () => {
+  const title = "Research automatic Tailscale integration for the desktop application";
+  const session = {
+    id: "one",
+    sessionId: null,
+    title,
+    draftPromptPresent: true,
+  } as ACPConversationSummary;
+  const { container, getByText, getByLabelText, queryByLabelText, rerender } = render(
+    ConversationRow,
+    {
+      props: { session, desktop: true, agentName: "Amber", onOpen: vi.fn() },
+    },
+  );
+  container.style.width = "240px";
+  const titleBounds = () => getByText(title).parentElement!.getBoundingClientRect();
+  const draft = titleBounds();
+  expect(getByLabelText("Unsent draft")).toBeVisible();
+
+  await rerender({
+    session: { ...session, sessionId: "bound", draftPromptPresent: false },
+    working: true,
+  });
+  expect(queryByLabelText("Unsent draft")).toBeNull();
+  expect(getByLabelText("Conversation responding")).toBeVisible();
+  expect(titleBounds().left).toBe(draft.left);
+  expect(titleBounds().right).toBe(draft.right);
+});
+
 it.each([
   {},
   { working: true },
