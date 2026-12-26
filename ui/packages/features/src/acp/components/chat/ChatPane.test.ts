@@ -3294,7 +3294,7 @@ EOF
       "/tmp/project-a/worktree",
       "poolside",
       "pending-conversation",
-      { isChat: false },
+      { isChat: false, moveDraft: true },
     );
   });
 
@@ -3347,7 +3347,7 @@ EOF
       "/tmp/project-a",
       "poolside",
       "pending-chat",
-      { isChat: false },
+      { isChat: false, moveDraft: true },
     );
     expect(sessionRepo.isChat).toBe(false);
   });
