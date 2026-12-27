@@ -23,6 +23,7 @@
     expandedSubAgents?: string[];
     archiveSession?: (...args: unknown[]) => Promise<unknown>;
     onConversationRepo?: (repo: ReturnType<typeof getACPConversationRepo>) => void;
+    onProjectRepo?: ComponentProps<typeof SidebarStoryHarness>["onProjectRepo"];
   }
 
   let {
@@ -40,6 +41,7 @@
     expandedSubAgents = [],
     archiveSession,
     onConversationRepo,
+    onProjectRepo,
   }: Props = $props();
 
   function noop() {}
@@ -52,6 +54,7 @@
     {expandedSubAgents}
     {archiveSession}
     {onConversationRepo}
+    {onProjectRepo}
   >
     <DesktopSideBar
       {onSelectWorkspace}

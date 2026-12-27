@@ -901,6 +901,7 @@ func (s *Store) prepareWorktree(ctx context.Context, projectPath string, branchP
 	return methods.ACPNavProject{
 		Path:       worktreePath,
 		Name:       worktreeName,
+		Branch:     worktreeBranch(prefix, worktreeName),
 		IsWorktree: true,
 		ParentPath: &parentPath,
 		CreatedAt:  now,

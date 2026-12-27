@@ -340,6 +340,7 @@ func TestWorktreeBranchPrefixFromDesktop(t *testing.T) {
 	prefix := "andy/"
 	prepared, err := store.prepareWorktree(ctx, repo, &prefix)
 	require.NoError(t, err)
+	assert.Equal(t, "andy/"+prepared.Name, prepared.Branch)
 	created, err := store.createWorktree(ctx, repo, prepared.Name, false, &prefix)
 	require.NoError(t, err)
 	assert.Equal(t, "andy/"+prepared.Name, currentBranch(t, created.Path))

@@ -338,7 +338,15 @@ export class ACPProjectRepositoryWriter {
     const byPath = new Map(projects.map((project) => [project.path, project]));
     for (const [path, project] of this.pendingWorktrees) {
       if (!byPath.has(path)) {
-        byPath.set(path, project);
+        // Match the helper's insert order until the saved row takes over.
+        // Existing siblings can already have negative display orders.
+        let firstOrder = 0;
+        for (const sibling of byPath.values()) {
+          if (sibling.isWorktree && sibling.parentPath === project.parentPath) {
+            firstOrder = Math.min(firstOrder, sibling.displayOrder);
+          }
+        }
+        byPath.set(path, { ...project, displayOrder: firstOrder - 1 });
       }
     }
     const merged: ACPNavProject[] = [];
