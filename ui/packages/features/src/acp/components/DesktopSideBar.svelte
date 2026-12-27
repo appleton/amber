@@ -174,7 +174,11 @@
       openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
     };
     onWorkspaceCreation?: (creation: WorkspaceCreation) => void;
-    onSelectWorkspace?: (hostId: string, path: string, conversationIds: string[]) => void;
+    onSelectWorkspace?: (
+      hostId: string,
+      path: string,
+      conversationIds: string[],
+    ) => void | Promise<void>;
     onNewChat?: (hostId: string) => string | null | void | Promise<string | null | void>;
     onShowSettings: () => void;
     onShowShortcuts?: () => void;
@@ -416,11 +420,11 @@
   let rowExitAnimating = $derived(rowExitAnimation.animating);
   const conversationArchiveCountdown = new UndoCountdown(() => {});
   const worktreeRemovalCountdown = new UndoCountdown(() => {});
-  interface SelectionRollback {
-    conversationId: string;
-    replacementConversationId: string | null;
+  type SelectionRollback = {
+    replacementConversationId: string | null | Promise<string | null>;
+    replacementWorkspaceKey?: string;
     remote?: HostedWorkspace;
-  }
+  } & ({ conversationId: string } | { workspacePath: string });
   const conversationSelectionRollbacks = new Map<string, SelectionRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
   const SESSION_VISIBLE_LIMIT = 5;
@@ -543,11 +547,11 @@
       )
       .sort(sortConversationSummaries)
       .map((s) => s.id);
-    onSelectWorkspace?.("local", path, ids);
+    return onSelectWorkspace?.("local", path, ids);
   }
 
   function openRemoteWorkspace({ host, project, conversations }: HostedWorkspace) {
-    onSelectWorkspace?.(
+    return onSelectWorkspace?.(
       host.id,
       project.path,
       conversations
@@ -555,6 +559,14 @@
         .sort(sortConversationSummaries)
         .map((s) => s.id),
     );
+  }
+
+  function canSelectWorkspace({ project, remote }: SidebarWorkspace) {
+    return !workspaceBlocked(project) && (!remote || remote.host.online);
+  }
+
+  function selectWorkspace({ project, remote }: SidebarWorkspace) {
+    return remote ? openRemoteWorkspace(remote) : openLocalWorkspace(project.path);
   }
 
   const remoteChatGroups = $derived(
@@ -839,13 +851,10 @@
     }
 
     function appendWorkspaces(rows: SidebarWorkspace[]) {
-      for (const { key, project, remote } of rows) {
+      for (const row of rows) {
         if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
-        if (workspaceBlocked(project) || (remote && !remote.host.online)) continue;
-        ordered.push({
-          key,
-          open: () => (remote ? openRemoteWorkspace(remote) : openLocalWorkspace(project.path)),
-        });
+        if (canSelectWorkspace(row))
+          ordered.push({ key: row.key, open: () => selectWorkspace(row) });
       }
     }
 
@@ -854,15 +863,9 @@
       if (section === "chats") {
         if (chatsSectionContentVisible) appendChats();
       } else if (projectsSectionContentVisible) {
-        for (const { roots, group, remoteRoot } of projectRows) {
+        for (const rows of workspaceLists()) {
+          appendWorkspaces(rows);
           if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
-          if (remoteRoot && !remoteVisible(remoteRoot)) continue;
-          const remotes = group ? visibleRemoteWorkspacesFor(group) : [];
-          for (const project of remoteRoot ? [remoteRoot.project] : roots) {
-            if (!remoteRoot && !shouldShowProjectContent(project)) continue;
-            appendWorkspaces(workspacesFor(project, roots.length > 1 ? [] : remotes, remoteRoot));
-          }
-          if (roots.length > 1) appendWorkspaces(workspacesFor(undefined, remotes));
         }
       }
     }
@@ -1253,12 +1256,19 @@
 
   async function restoreSelectionIfUnchanged(rollback: SelectionRollback | undefined) {
     if (!rollback) return;
-    // Let the replacement draft propagate back through the parent before
-    // deciding whether the user has navigated somewhere else in the meantime.
-    await tick();
-    if (federation?.activeRemote || activeConversationId !== rollback.replacementConversationId)
-      return;
-    if (rollback.remote) {
+    // A workspace switch waits for the selected tab. A fresh draft only needs a render.
+    let replacementId = rollback.replacementConversationId;
+    if (replacementId instanceof Promise) replacementId = await replacementId;
+    else await tick();
+    const active = federation?.activeRemote;
+    if (rollback.replacementWorkspaceKey) {
+      if (activeWorkspaceKey !== rollback.replacementWorkspaceKey) return;
+    } else if (active) return;
+    if ((active?.conversationId ?? activeConversationId) !== replacementId) return;
+    if ("workspacePath" in rollback) {
+      if (rollback.remote) openRemoteWorkspace(rollback.remote);
+      else openLocalWorkspace(rollback.workspacePath);
+    } else if (rollback.remote) {
       if (currentView !== "chat") return;
       const workspace = rollback.remote;
       await runRemoteAction(async () => {
@@ -1326,8 +1336,32 @@
     }
   }
 
+  function adjacentWorkspace(key: string) {
+    // A slash command can delete a workspace even when its project is collapsed.
+    for (const rows of workspaceLists({ includeCollapsed: true })) {
+      const index = rows.findIndex((row) => row.key === key);
+      if (index < 0) continue;
+      return (
+        rows.slice(0, index).findLast(canSelectWorkspace) ??
+        rows.slice(index + 1).find(canSelectWorkspace)
+      );
+    }
+  }
+
+  async function selectReplacementWorkspace(neighbor: SidebarWorkspace) {
+    const opening = selectWorkspace(neighbor);
+    // Remember the first selected tab, even if its conversation is still loading.
+    await tick();
+    if (activeWorkspaceKey !== neighbor.key) await opening;
+    return federation?.activeRemote?.conversationId ?? activeConversationId;
+  }
+
   function handleRemoveWorktree(path: string, remote?: HostedWorkspace) {
     const key = remote?.key ?? path;
+    // Resolve the neighbor before the optimistic removal changes the saved row positions.
+    const workspaceKey = remote?.key ?? JSON.stringify([LOCAL_WORKSPACE_HOST, path]);
+    const selected = activeWorkspaceKey === workspaceKey;
+    const neighbor = selected && onSelectWorkspace ? adjacentWorkspace(workspaceKey) : undefined;
     if (remote) {
       if (
         !remote.host.online ||
@@ -1354,9 +1388,15 @@
       shouldInterruptSelectedSession(localSession.sessionId, getSessionAgentServer(localSession))
         ? activeSession
         : null;
-    if (activeWorktreeSession) {
-      // Deselecting uses the stable root-project default, so the replacement
-      // draft cannot be created inside the worktree that is pending deletion.
+    if (neighbor) {
+      const conversationId = remote ? active?.conversationId : activeConversationId;
+      worktreeSelectionRollbacks.set(key, {
+        ...(conversationId ? { conversationId } : { workspacePath: path }),
+        replacementWorkspaceKey: neighbor.key,
+        replacementConversationId: selectReplacementWorkspace(neighbor),
+        remote,
+      });
+    } else if (activeWorktreeSession && (!activeWorkspaceKey || selected)) {
       const replacementConversationId = onActiveConversationIdChange?.(null);
       if (replacementConversationId !== undefined) {
         worktreeSelectionRollbacks.set(key, {
@@ -1646,6 +1686,18 @@
     return (
       sidebar.branchChange(project.path, remote?.host.id)?.name ?? workspaceTitle(project, status)
     );
+  }
+
+  function* workspaceLists({ includeCollapsed = false } = {}) {
+    for (const { roots, group, remoteRoot } of projectRows) {
+      if (!includeCollapsed && remoteRoot && !remoteVisible(remoteRoot)) continue;
+      const remotes = group ? visibleRemoteWorkspacesFor(group) : [];
+      for (const project of remoteRoot ? [remoteRoot.project] : roots) {
+        if (!includeCollapsed && !remoteRoot && !shouldShowProjectContent(project)) continue;
+        yield workspacesFor(project, roots.length > 1 ? [] : remotes, remoteRoot);
+      }
+      if (roots.length > 1) yield workspacesFor(undefined, remotes);
+    }
   }
 
   function workspacesFor(
