@@ -251,6 +251,7 @@ describe("DesktopPanel integration", () => {
     await selectFromNativeContextMenu(workspaceTitle, "Rename Branch");
     const input = await remoteGroup.findByRole("textbox", { name: "Rename branch" });
     expect(input).toHaveValue("build/branch");
+    expect(input).toMatchObject({ selectionStart: 0, selectionEnd: "build/branch".length });
     await fireEvent.input(input, { target: { value: "build/renamed" } });
     await fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -4646,6 +4647,7 @@ Workspace: \`/tmp/project-a\`
     let branch = "team/old";
     let failRename!: (error: Error) => void;
     const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
+      if (method === "camber/acpNav/getWorktreeBranchPrefix") return { prefix: "team/" };
       if (method === "camber/github/worktreeStatuses") {
         return {
           configured: false,
@@ -4675,6 +4677,10 @@ Workspace: \`/tmp/project-a\`
     };
     const cancelled = await edit();
     expect(cancelled).toHaveValue(branch);
+    expect(cancelled).toMatchObject({
+      selectionStart: "team/".length,
+      selectionEnd: branch.length,
+    });
     await fireEvent.input(cancelled, { target: { value: "discard" } });
     await fireEvent.keyDown(cancelled, { key: "Escape" });
     expect(jsonrpcCall).not.toHaveBeenCalledWith("camber/git/renameBranch", expect.anything());

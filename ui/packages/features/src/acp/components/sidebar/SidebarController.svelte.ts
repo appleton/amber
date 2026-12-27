@@ -73,7 +73,7 @@ export interface SidebarProjectPreviewTarget extends ConversationPreviewAnchorTa
 export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarProjectPreviewTarget;
 
 export type SidebarRenameTarget =
-  | { kind: "branch"; path: string; hostId?: string; branch: string }
+  | { kind: "branch"; path: string; hostId?: string; branch: string; selectionStart: number }
   | { kind: "project"; path: string; hostId?: string }
   | { kind: "conversation"; id: string; hostId?: string };
 

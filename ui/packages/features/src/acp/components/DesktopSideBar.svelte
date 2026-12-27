@@ -2410,23 +2410,29 @@
     }
   }
 
-  function beginBranchRename(path: string, branch: string, remote?: HostedWorkspace) {
+  function beginBranchRename(
+    path: string,
+    branch: string,
+    prefix?: string,
+    remote?: HostedWorkspace,
+  ) {
     sidebar.closeConversationPreview();
-    sidebar.beginRename({ kind: "branch", path, branch, hostId: remote?.host.id }, (newBranch) =>
-      changeBranch(path, newBranch, remote, (host) =>
-        host.api.camberGitRenameBranch({ path, branch, newBranch }),
-      ),
+    const selectionStart = prefix && branch.startsWith(prefix) ? prefix.length : 0;
+    sidebar.beginRename(
+      { kind: "branch", path, branch, selectionStart, hostId: remote?.host.id },
+      (newBranch) =>
+        changeBranch(path, newBranch, remote, (host) =>
+          host.api.camberGitRenameBranch({ path, branch, newBranch }),
+        ),
     );
   }
 
   async function branchMenuItems(
     path: string,
+    prefix?: string,
     remote?: HostedWorkspace,
   ): Promise<ContextMenuItem[]> {
     const items: ContextMenuItem[] = [];
-    const prefix = (
-      await localHost.api.camberAcpNavGetWorktreeBranchPrefix().catch(() => undefined)
-    )?.prefix;
     let suggestedBranch: string | undefined;
     try {
       const result = remote
@@ -2490,8 +2496,14 @@
     const currentBranch = change?.name ?? status?.branch ?? worktree.branch;
     const blocked = offline || workspaceBlocked(worktree);
     const canDelete = !offline && worktree.isWorktree && canDeleteWorktree(worktree);
-    const canSwitch = !pending && !blocked && !worktree.busy && status?.isRepo !== false;
-    const branches = canSwitch ? await branchMenuItems(worktree.path, remote) : [];
+    const canChangeBranch = !pending && !blocked && !worktree.busy;
+    const canSwitch = canChangeBranch && status?.isRepo !== false;
+    const canRename = canChangeBranch && !!currentBranch;
+    const prefix =
+      canSwitch || canRename
+        ? (await localHost.api.camberAcpNavGetWorktreeBranchPrefix().catch(() => undefined))?.prefix
+        : undefined;
+    const branches = canSwitch ? await branchMenuItems(worktree.path, prefix, remote) : [];
     if (request !== menuRequest) return;
     const actions: SidebarMenuItem[] = [
       {
@@ -2557,9 +2569,9 @@
       {
         name: sidebarInlineRenameLabel("Branch"),
         icon: "pencil",
-        disabled: !!pending || blocked || !!worktree.busy || !currentBranch,
+        disabled: !canRename,
         callback: () => {
-          if (currentBranch) beginBranchRename(worktree.path, currentBranch, remote);
+          if (currentBranch) beginBranchRename(worktree.path, currentBranch, prefix, remote);
         },
       },
       { kind: "submenu", name: "Switch Branch", disabled: !canSwitch, items: branches },

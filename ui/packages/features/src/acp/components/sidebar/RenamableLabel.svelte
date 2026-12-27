@@ -8,13 +8,21 @@
   interface Props {
     // Current name; committing an unchanged or empty value cancels instead.
     value: string;
+    selectionStart?: number;
     ariaLabel: string;
     onSubmit: (value: string) => void | Promise<void>;
     onCancel: () => void;
     class?: string;
   }
 
-  let { value, ariaLabel, onSubmit, onCancel, class: className = "" }: Props = $props();
+  let {
+    value,
+    selectionStart = 0,
+    ariaLabel,
+    onSubmit,
+    onCancel,
+    class: className = "",
+  }: Props = $props();
 
   let inputElement = $state<HTMLInputElement | null>(null);
   let nextValue = $state(value);
@@ -25,7 +33,7 @@
   onMount(() => {
     void tick().then(() => {
       inputElement?.focus();
-      inputElement?.select();
+      inputElement?.setSelectionRange(selectionStart, value.length);
     });
   });
 
