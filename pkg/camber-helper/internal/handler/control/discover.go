@@ -31,7 +31,7 @@ func (s *Service) describe(name string) (any, error) {
 		"projects.list":         {"List registered root projects.", nil},
 		"worktrees.list":        {"List registered workspaces.", []string{"projectPath"}},
 		"worktrees.inspect":     {"Inspect a workspace by its absolute path.", []string{"workspacePath", "projectPath"}},
-		"worktrees.create":      {"Create a workspace and run its project setup.", []string{"projectPath", "worktreeName"}},
+		"worktrees.create":      {"Set up a workspace without starting a conversation. To start a task there, use chat.new with projectPath, worktreeName and text.", []string{"projectPath", "worktreeName"}},
 		"worktrees.remove":      {"Remove a workspace using application checks.", []string{"workspacePath", "projectPath"}},
 		"chat.list":             {"List slim conversation summaries, most recent first; archived only with archived=true. Pages by limit (default 200, max 500) and cursor (pass nextCursor while hasMore). Use chat.inspect for detail.", []string{"archived", "limit", "cursor"}},
 		"chat.inspect":          {"Inspect a conversation and its latest delegated turn.", []string{"conversationId"}},
@@ -124,6 +124,20 @@ func guide(topic string) (any, error) {
 
 Use this CLI to delegate tasks to ordinary desktop conversations. The instanceId and conversationId in your Amber host context identify your origin; the focused desktop conversation may be different. Pass --instance INSTANCE explicitly when needed. Set CAMBER_CALLER_TOKEN from this turn's host context in the environment of each individual invocation of chat subagent, chat new, chat config set, chat send and chat steer; keep it private (never put it in files, task text, messages, reasoning or other conversations; a token that appears in agent output is revoked until the next prompt). Run amber instances list --json if the instance is unavailable; never silently choose another instance.
 
+## Where to start the work
+
+- When the user asks for a new workspace or worktree for a task ("spawn a workspace to fix this"), infer that they want a conversation under that workspace to do the work. Use chat new to create both and send the task in one call.
+  CAMBER_CALLER_TOKEN="$callerToken" amber --instance INSTANCE chat new --project /absolute/project --new-worktree task-name --text @task.txt --request-id UNIQUE_REQUEST --json
+- If the workspace already exists, reuse the conversation for this task. Use chat steer for new instructions while running or chat send when idle. If there is no such conversation, start one in the registered workspace.
+  CAMBER_CALLER_TOKEN="$callerToken" amber --instance INSTANCE chat new --workspace /absolute/workspace --text @task.txt --request-id UNIQUE_REQUEST --json
+- Use worktrees create alone when the user only wants setup. Changing directories leaves the conversation in its original workspace.
+- For a sub-task of your own work, use chat subagent. PARENT is normally your own conversationId. The sub-agent is nested under you, is archived with you and folds its notifications into yours. It always runs in your workspace and rejects --workspace, --project and --new-worktree.
+  CAMBER_CALLER_TOKEN="$callerToken" amber --instance INSTANCE chat subagent PARENT --text @task.txt --request-id UNIQUE_REQUEST --json
+
+For chat new, resolve references like "this" from the discussion. Give the new conversation a self-contained prompt with the issue, relevant decisions, constraints and how to verify the result. Leave implementation and testing to that conversation. In the originating conversation, check the returned conversation.workspacePath and turnId, then report where the task started. If launch fails, investigate the failure without taking over the task here.
+
+chat new creates an independent conversation with no parent. It appears in its workspace, is never archived with you and notifies normally. With the caller token your conversation is recorded as its originId. Use --project PATH alone to work in the root project. With --new-worktree, --project defaults to CAMBER_PROJECT_PATH.
+
 Discover agent options before choosing model, reasoning effort, or mode:
   amber agents list --json
   amber agents config options AGENT --workspace /absolute/project --json
@@ -133,13 +147,6 @@ Discover agent options before choosing model, reasoning effort, or mode:
 Use the returned option IDs and allowed values exactly. --model, --effort, and --mode select discovered options by category. Invalid or unapplied settings stop creation before the first prompt. Same-agent sub-agents inherit compatible parent settings; explicit settings take precedence. Conversations started with chat new inherit nothing: they use the agent's defaults plus your explicit settings.
 
 Permission-bypass modes (matched by option value or display name) fail with PERMISSION_ESCALATION unless the caller token proves the request comes from the right conversation and that conversation is running in a bypass mode right now: for chat subagent, the parent (this covers inheriting the parent's bypass mode too); for chat new, the conversation creating it (its origin); for chat config set, the target, or its parent or origin. A saved bypass selection on an idle conversation does not count. If rejected, pass your callerToken or choose a non-bypass --mode. chat send and chat steer to a conversation that runs, or would resume, in a bypass mode also need a caller token proving the request comes from that conversation, or from its parent or origin while that one is live in a bypass mode; without proof, a saved bypass selection is never restored (chat config list then reports restored: false). Saved selections are judged against the agent's real schema when the session is loaded, by value or display name, so an opaque value such as one named "Full access" counts. Listing, reading and stop are not scoped to the caller. chat send, steer and config set reject archived conversations. Explicit workspaces must be absolute paths without .. segments and registered projects or workspaces; worktrees create and --new-worktree need a registered root project.
-
-Choose deliberately between a sub-agent and a new conversation, and write a deliberate task brief with selected context:
-- chat subagent PARENT: a sub-task of your own work, in your workspace. It always runs in the parent's workspace (--workspace, --project and --new-worktree are rejected), is nested under the parent in the desktop, is archived with it, and its notifications fold into the parent's. PARENT is normally your own conversationId.
-- chat new: a separate piece of work, for example in its own workspace, which the user sees and manages independently. It needs --workspace PATH, or --project PATH (optionally with --new-worktree NAME; --project then defaults to CAMBER_PROJECT_PATH). It has no parent, renders as a normal conversation in its workspace, is never archived with you, and notifies normally. With the caller token your conversation is recorded as its originId.
-  CAMBER_CALLER_TOKEN="$callerToken" amber chat subagent PARENT --text @task.txt --request-id UNIQUE_REQUEST --json
-  CAMBER_CALLER_TOKEN="$callerToken" amber chat new --workspace /absolute/workspace --text @task.txt --request-id UNIQUE_REQUEST --json
-  CAMBER_CALLER_TOKEN="$callerToken" amber chat new --project /absolute/project --new-worktree task-name --agent AGENT --model MODEL --effort EFFORT --text @task.txt --request-id UNIQUE_REQUEST --json
 
 Save the returned conversation ID, turn ID, and cursor. Reuse the same request ID only for retries of the identical request (for chat new, with the same caller token). Newly created workspaces must finish setup before the task is sent. Existing workspace paths deliberately share that workspace. Inspect failures before retrying or cleaning up resources. chat spawn is a legacy alias kept for existing scripts: it always links a child to PARENT but also accepts --workspace/--project/--new-worktree; prefer chat subagent or chat new.
 

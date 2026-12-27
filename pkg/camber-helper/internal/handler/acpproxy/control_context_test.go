@@ -26,6 +26,8 @@ func TestControlContextPreservesExistingHostContext(t *testing.T) {
 	require.NotNil(t, out[1].Resource.Resource.TextResourceContents)
 	assert.Equal(t, original, prompt[1].Resource.Resource.TextResourceContents.Text, "do not mutate caller-owned content")
 	assert.Contains(t, out[1].Resource.Resource.TextResourceContents.Text, "Project guidelines")
+	assert.Contains(t, out[1].Resource.Resource.TextResourceContents.Text, "chat new --project ROOT --new-worktree NAME --text TASK")
+	assert.Contains(t, out[1].Resource.Resource.TextResourceContents.Text, "chat new --workspace PATH --text TASK")
 	assert.Contains(t, out[1].Resource.Resource.TextResourceContents.Text, `"conversationId":"child-2"`)
 	assert.Contains(t, out[1].Resource.Resource.TextResourceContents.Text, `"instanceId":"desktop-1"`)
 	assert.Equal(t, "Fix the API", out[0].Text.Text)
