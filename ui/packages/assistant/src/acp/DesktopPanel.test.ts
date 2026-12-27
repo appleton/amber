@@ -29,6 +29,7 @@ import { initializeStatefulModule as initializeHelperApi } from "@camber/helpera
 import { success } from "@camber/lib/async-state";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick, type Component } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { get } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -299,6 +300,48 @@ describe("DesktopPanel integration", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull(),
     );
+  });
+
+  it("refreshes workspace choices and creates a sibling without replacing the draft", async () => {
+    const { localPath, repositories } = await renderLinkedProjects();
+    const draft = JSON.stringify(["local", "conversation-local"]);
+    expect(activePromptKey()?.textContent).toBe(draft);
+    const picker = () => screen.getByRole("button", { name: /^Change chat, project/ });
+    const added = project("/tmp/added", {
+      isWorktree: true,
+      parentPath: localPath,
+      branch: "team/added",
+      projectId: "shared-project",
+    });
+    repositories.acpProjectRepo.refresh.mockImplementationOnce(async () => {
+      await repositories.acpProjectRepo.upsertProject(added);
+    });
+    await fireEvent.click(picker());
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "team/added" }));
+    await waitFor(() => expect(picker()).toHaveTextContent(/^team\/added$/));
+    expect(activePromptKey()?.textContent).toBe(draft);
+
+    const created = { ...added, path: "/tmp/created", name: "created", branch: "team/new" };
+    repositories.acpWorktreeRepo.prepareWorktree.mockResolvedValue(created);
+    repositories.acpWorktreeRepo.createWorktree.mockImplementation(async () => {
+      await repositories.acpProjectRepo.upsertProject(created);
+      return created;
+    });
+    await fireEvent.click(picker());
+    const create = screen.getAllByRole("menuitem", { name: "New Workspace…" });
+    expect(create).toHaveLength(2);
+    expect(create[1]).toBeDisabled(); // The other project only exists on another host.
+    await fireEvent.click(create[0]);
+    await waitFor(() => expect(picker()).toHaveTextContent(/^team\/new$/));
+    expect(repositories.acpWorktreeRepo.prepareWorktree).toHaveBeenCalledExactlyOnceWith(localPath);
+    expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
+      created.path,
+      "poolside",
+      "conversation-local",
+      { isChat: false, moveDraft: true },
+    );
+    expect(activePromptKey()?.textContent).toBe(draft);
+    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
   });
 
   it("replaces only the expired host runtime when its store changes", async () => {
@@ -1799,11 +1842,14 @@ describe("DesktopPanel integration", () => {
     ]);
   });
 
-  it("puts Chat above the Projects group in the new-conversation picker", async () => {
+  it("creates from the chosen project group even when the draft is in another project", async () => {
     const repositories = new TestRepositories({
-      projects: [project("/tmp/project-a")],
+      projects: [
+        project("/tmp/project-a"),
+        project("/tmp/a-wt", { isWorktree: true, parentPath: "/tmp/project-a", branch: "a/topic" }),
+        project("/tmp/project-b"),
+      ],
     });
-
     await renderDesktopPanel({
       repositories,
       initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
@@ -1818,9 +1864,20 @@ describe("DesktopPanel integration", () => {
     const menu = within(await screen.findByRole("menu"));
     const items = menu.getAllByRole("menuitem");
     expect(items[0]).toHaveTextContent("Chat");
-    expect(menu.getByRole("separator")).toBeInTheDocument();
-    expect(menu.getByText("Projects")).toBeInTheDocument();
-    expect(items[1]).toHaveTextContent("project-a");
+    expect(menu.getByRole("heading", { name: "project-a" })).toBeVisible();
+    expect(menu.getByRole("heading", { name: "project-b" })).toBeVisible();
+    expect(items[1]).toHaveTextContent("Main checkout");
+    expect(items[2]).toHaveTextContent("a/topic");
+    expect(items[3]).toHaveTextContent("New Workspace…");
+    expect(items[4]).toHaveTextContent("Main checkout");
+    expect(items[5]).toHaveTextContent("New Workspace…");
+    expect(menu.queryByText(/Rename Branch/)).toBeNull();
+    await fireEvent.click(items[5]);
+    await waitFor(() =>
+      expect(repositories.acpWorktreeRepo.prepareWorktree).toHaveBeenCalledExactlyOnceWith(
+        "/tmp/project-b",
+      ),
+    );
   });
 
   it("highlights the workspace when opening the conversation on its third line", async () => {
@@ -5152,7 +5209,7 @@ class TestRepositories {
   readonly githubBranches: Record<string, string>;
   readonly githubNonRepos: string[];
 
-  #sessions = new Map<string, any>();
+  #sessions = new SvelteMap<string, any>();
 
   constructor({
     projects = [],

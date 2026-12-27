@@ -33,6 +33,7 @@ function makeProjects(): ACPNavProject[] {
     {
       path: "/repo/b",
       name: "Project B",
+      branch: "trunk",
       isWorktree: false,
       collapsed: false,
       displayOrder: 1,
@@ -102,7 +103,9 @@ describe("EmptyStateProjectSelector", () => {
       });
 
       await fireEvent.click(screen.getByRole("button", { name: /Change chat, project/ }));
-      await fireEvent.click(screen.getByRole("menuitem", { name: "Project B" }));
+      expect(screen.getByRole("heading", { name: "Project B" })).toBeVisible();
+      expect(screen.queryByRole("menuitem", { name: "Project B" })).toBeNull();
+      await fireEvent.click(screen.getByRole("menuitem", { name: "trunk" }));
 
       expect(createSession).toHaveBeenCalledExactlyOnceWith("/repo/b", "poolside", "draft-1", {
         isChat: false,
@@ -117,7 +120,7 @@ describe("EmptyStateProjectSelector", () => {
 
       const picker = screen.getByRole("button", { name: /current: Project A/ });
       await fireEvent.click(picker);
-      await fireEvent.click(screen.getByRole("menuitem", { name: /Project A.*Selected/ }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: /Main checkout.*Selected/ }));
 
       expect(createSession).not.toHaveBeenCalled();
       expect(screen.queryByRole("menu")).toBeNull();
@@ -161,22 +164,21 @@ describe("EmptyStateProjectSelector", () => {
             checked: false,
             icon: { pngBase64: "glyph:chats" },
           },
-          { kind: "separator", label: "Projects" },
-          // Project rows carry the project's path so the OS shows its real
-          // folder icon; glyph rows (Chat, Add Project…) do not.
+          { kind: "separator", label: "Project A", icon: { filePath: "/repo/a" } },
           {
             kind: "action",
             id: "/repo/a",
-            label: "Project A",
+            label: "Main checkout",
             checked: true,
-            icon: { filePath: "/repo/a" },
+            icon: { pngBase64: "glyph:git-branch" },
           },
+          { kind: "separator", label: "Project B", icon: { filePath: "/repo/b" } },
           {
             kind: "action",
             id: "/repo/b",
-            label: "Project B",
+            label: "trunk",
             checked: false,
-            icon: { filePath: "/repo/b" },
+            icon: { pngBase64: "glyph:git-branch" },
           },
           { kind: "separator" },
           {
@@ -189,7 +191,7 @@ describe("EmptyStateProjectSelector", () => {
       });
     });
 
-    it("groups worktrees under their parent with the git-branch glyph, indented", async () => {
+    it("aligns worktrees with their parent while keeping them grouped", async () => {
       setEnvironment("desktop", "darwin");
       const sender = makeSender({});
       initializeStatefulModule(sender);
@@ -197,7 +199,7 @@ describe("EmptyStateProjectSelector", () => {
       // root followed by its display-order-sorted worktrees.
       const projects = [
         ...makeProjects(),
-        makeWorktree("/repo/a-wt2", "Worktree 2", 1),
+        { ...makeWorktree("/repo/a-wt2", "Worktree 2", 1), branch: "team/topic" },
         makeWorktree("/repo/a-wt1", "Worktree 1", 0),
       ];
 
@@ -213,28 +215,26 @@ describe("EmptyStateProjectSelector", () => {
       const [, args] = sender.mock.calls.find(([method]) => method === "showDesktopContextMenu")!;
       expect(args[0].items).toMatchObject([
         { kind: "action", id: "__chat__" },
-        { kind: "separator", label: "Projects" },
-        { kind: "action", id: "/repo/a", icon: { filePath: "/repo/a" } },
+        { kind: "separator", label: "Project A", icon: { filePath: "/repo/a" } },
+        { kind: "action", id: "/repo/a", label: "Main checkout" },
         {
           kind: "action",
           id: "/repo/a-wt1",
-          label: "Worktree 1",
-          indent: 1,
+          label: "a-wt1",
           icon: { pngBase64: "glyph:git-branch" },
         },
         {
           kind: "action",
           id: "/repo/a-wt2",
-          label: "Worktree 2",
-          indent: 1,
+          label: "team/topic",
           icon: { pngBase64: "glyph:git-branch" },
         },
-        { kind: "action", id: "/repo/b", icon: { filePath: "/repo/b" } },
+        { kind: "separator", label: "Project B", icon: { filePath: "/repo/b" } },
+        { kind: "action", id: "/repo/b", label: "trunk" },
         { kind: "separator" },
         { kind: "action", id: "__add_project__" },
       ]);
-      // Root project rows are not indented.
-      expect(args[0].items[2].indent).toBeUndefined();
+      for (const row of args[0].items) expect(row.indent).toBeUndefined();
     });
 
     it("invokes onAddProject when the affordance is selected", async () => {

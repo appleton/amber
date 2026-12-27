@@ -10,7 +10,6 @@ vi.stubGlobal(
 );
 
 const sidebar = vi.hoisted(() => ({
-  branchChange: () => undefined,
   isLoading: false,
   isRenamingProject: vi.fn(() => false),
   isRenamingConversation: vi.fn(() => false),

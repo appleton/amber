@@ -56,12 +56,7 @@
   );
   function select(next: DraftWorkspaceSelection | undefined) {
     fallback = next;
-    if (!draftId) return;
-    if (federation.transferProgress.get(draftId)?.stage === "open")
-      federation.transferProgress.delete(draftId);
-    if (federation.workspacePushes.get(draftId)?.error) federation.workspacePushes.delete(draftId);
-    if (next) federation.draftWorkspaceSelections.set(draftId, next);
-    else federation.draftWorkspaceSelections.delete(draftId);
+    if (draftId) federation.selectDraftWorkspace(draftId, next);
   }
   const hostId = $derived(selection?.hostId ?? LOCAL);
   const catalog = $derived(federation.catalogs.find(({ host }) => host.id === hostId));
@@ -279,7 +274,7 @@
     for (const project of projects) {
       if (project.workspaces.some(({ key }) => localRoots.has(key))) continue;
       const main = mainChoice(project, hostId);
-      if (main) rows.push({ id: `project:${project.key}`, workspace: main, depth: 0 });
+      if (main) rows.push({ id: main.key, workspace: main, depth: 0 });
       if (hostId === LOCAL) continue;
       for (const workspace of project.workspaces) {
         if (workspace.host.id === hostId && workspace.project.isWorktree) {
@@ -303,9 +298,11 @@
   ): ProjectPickerOption {
     return {
       id,
-      label: `${project.nickname ?? project.name}${showUnavailable ? " (unavailable)" : ""}`,
+      project,
+      hostId: host.id === LOCAL ? undefined : host.id,
+      unavailable: showUnavailable,
+      canCreate: host.id === hostId && host.online,
       depth,
-      isWorktree: project.isWorktree,
       fileIconPath: host.id === LOCAL && !project.isWorktree ? project.path : undefined,
     };
   }
@@ -369,6 +366,8 @@
       picker={{
         options: pickerOptions,
         selected: pickedProject,
+        draftId,
+        hostId,
         isChat: chat,
         onSelectProject: chooseProject,
         onSelectChat: chooseChat,

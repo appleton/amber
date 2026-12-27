@@ -1,12 +1,10 @@
 import { createContext } from "svelte";
-import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER } from "../../agentServers";
 import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
 import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
 import { supportsSessionDelete } from "../../features/HistoryRepository.svelte";
 import type { ACPSession } from "../../features/Session.svelte";
 import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
-import type { GitHubWorktreeStatus } from "../../github/githubStatus";
 import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
 import { isACPChatConversation, type ACPConversationSummary } from "../../navTypes";
@@ -100,20 +98,6 @@ interface AcpSidebarControllerOptions {
 }
 
 export class AcpSidebarController {
-  readonly branchChanges = new SvelteMap<
-    string,
-    {
-      name: string;
-      path: string;
-      hostId?: string;
-      confirmedAgainst?: GitHubWorktreeStatus;
-    }
-  >();
-
-  branchChange(path: string, hostId?: string) {
-    return this.branchChanges.get(JSON.stringify([hostId, path]));
-  }
-
   private registry = getACPAgentRegistryRepo();
   private conversations = getACPConversationRepo();
   private repo = getACPSessionRepo();

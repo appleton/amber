@@ -59,6 +59,7 @@ export type MenuSpecItem =
       kind: "separator";
       /** When present the separator renders as a section header. */
       label?: string;
+      icon?: NativeMenuIcon;
       /** Set to false for a section heading at the top of the menu. */
       line?: boolean;
     }
@@ -114,7 +115,6 @@ export async function toWireItems(
   };
   return await Promise.all(
     items.map(async (item): Promise<DesktopContextMenuSpecItem> => {
-      if (item.kind === "separator") return item;
       if (item.kind === "submenu") {
         const { icon, items: children, ...rest } = item;
         return {
@@ -127,7 +127,9 @@ export async function toWireItems(
       return {
         ...rest,
         icon:
-          icon === undefined ? undefined : await wireIconFor(icon, iconOptions(item.destructive)),
+          icon === undefined
+            ? undefined
+            : await wireIconFor(icon, iconOptions(item.kind === "action" && item.destructive)),
       };
     }),
   );

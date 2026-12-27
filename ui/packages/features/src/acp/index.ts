@@ -130,6 +130,7 @@ export type {
   RemoteWorkspacesApi,
   SshHostSuggestion,
 } from "./components/hosts/remoteHosts";
+export { setWorkspaceActions } from "./components/hosts/workspaceActions.svelte";
 export { WorkspaceCreation } from "./components/hosts/WorkspaceCreation.svelte";
 export type { WorkspaceProgressEvent } from "./components/hosts/workspaceProgress";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
