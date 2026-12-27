@@ -48,6 +48,8 @@ func TestSkillInstallRemoveAndOwnership(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "name: amber")
 	assert.Contains(t, string(content), "amber skill show")
+	assert.Contains(t, string(content), "chat new --project ROOT --new-worktree NAME --text TASK")
+	assert.Contains(t, string(content), "chat new --workspace PATH --text TASK")
 	assert.Contains(t, string(content), "CAMBER_CALLER_TOKEN")
 	_, err = execute(t, f, "skill", "status", "--directory", directory)
 	require.NoError(t, err)

@@ -13,7 +13,13 @@ import (
 
 const skillMarker = "<!-- Installed by amber skill setup. -->"
 const legacySkillMarker = "<!-- Installed by camber skill setup. -->"
-const skillStub = "---\nname: amber\ndescription: Control the running Amber desktop, including agent configuration, conversations, projects, and workspaces.\n---\n\n" + skillMarker + "\n\nRun `amber skill show` and follow the guide it prints.\nUse `amber <command> --help` for task-specific details.\nUse `chat subagent` for a sub-task of your own work in your workspace (nested under and archived with you), and `chat new` for a separate piece of work, such as one in its own workspace, that the user manages independently.\nSet `CAMBER_CALLER_TOKEN` to the `callerToken` from your Amber host context in the environment of each individual invocation of `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer`; permission-bypass modes, and prompting a conversation in one, require it. Keep it private.\nIf the guide cannot load, run `amber status --json` and `amber --help`.\n"
+const skillStub = "---\nname: amber\ndescription: Control the running Amber desktop, including agent configuration, conversations, projects, and workspaces.\n---\n\n" + skillMarker + "\n\n" +
+	"Run `amber skill show` and follow the guide it prints.\n" +
+	"Use `amber <command> --help` for task-specific details.\n" +
+	"When asked to create a workspace for a task, start the task in its own conversation with `chat new --project ROOT --new-worktree NAME --text TASK`. If the workspace already exists, continue the conversation for that task or start one with `chat new --workspace PATH --text TASK`. Leave the work to that conversation.\n" +
+	"Use `worktrees create` for setup alone and `chat subagent` for a sub-task in your current workspace (nested under and archived with you).\n" +
+	"Set `CAMBER_CALLER_TOKEN` to the `callerToken` from your Amber host context in the environment of each individual invocation of `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer`; permission-bypass modes, and prompting a conversation in one, require it. Keep it private.\n" +
+	"If the guide cannot load, run `amber status --json` and `amber --help`.\n"
 
 func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, json.RawMessage) error) {
 	cli := &cobra.Command{Use: "cli", Short: "Manage the native command entrypoint"}

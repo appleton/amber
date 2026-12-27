@@ -258,6 +258,15 @@ func TestNewRequestIDReplaysAndIsScopedByAction(t *testing.T) {
 	assert.Len(t, ids, 4, "one requestId never replays across actions or origins")
 }
 
+func TestSkillShowsHowToStartWorkInAWorkspace(t *testing.T) {
+	s, _ := fixture(t)
+	out := invoke(t, s, "skill.show", Args{})
+	assert.Contains(t, out["guide"], "chat new --project /absolute/project --new-worktree task-name --text")
+	assert.Contains(t, out["guide"], "chat new --workspace /absolute/workspace --text")
+	assert.Contains(t, out["guide"], "worktrees create alone")
+	assert.Contains(t, out["guide"], "Leave implementation and testing to that conversation")
+}
+
 func TestDescribeCreationActions(t *testing.T) {
 	s, _ := fixture(t)
 	subagent := invoke(t, s, "actions.describe", Args{Name: "chat.subagent"})

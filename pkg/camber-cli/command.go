@@ -167,7 +167,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		return map[string]any{"workspacePath": absPath(args[0]), "projectPath": getPath(cmd, "project")}, nil
 	})
 	inspectWorktree.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
-	createWorktree := add(worktrees, "create NAME", "Create a project workspace", "worktrees.create", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	createWorktree := add(worktrees, "create NAME", "Set up a workspace without a conversation. Use chat new --new-worktree to start a task", "worktrees.create", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"projectPath": getPath(cmd, "project"), "worktreeName": args[0]}, nil
 	})
 	createWorktree.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
