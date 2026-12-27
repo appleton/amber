@@ -8,6 +8,10 @@ import {
 } from "@camber/helperapi";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DESKTOP_FILE_TREE_CHANGED_EVENT,
+  DESKTOP_GIT_CHANGED_EVENT,
+} from "../../features/DesktopGitChangesState.svelte";
 import DesktopChangesList from "./DesktopChangesList.svelte";
 import {
   DESKTOP_OPEN_DIFF_TAB_EVENT,
@@ -63,6 +67,23 @@ beforeEach(() => {
   vi.mocked(camberGitDiscard).mockResolvedValue(gitStatus());
   vi.mocked(camberGitStage).mockResolvedValue(gitStatus());
   vi.mocked(camberGitUnstage).mockResolvedValue(gitStatus());
+});
+
+it("coalesces hidden refreshes and keeps the commit draft when returning to Changes", async () => {
+  const view = render(DesktopChangesList, {
+    props: { worktreePath: "/repo/hidden", active: true },
+  });
+  const draft = await view.findByPlaceholderText("Commit message (⌘⏎ to commit)");
+  await fireEvent.input(draft, { target: { value: "Keep this draft" } });
+  await view.rerender({ active: false });
+  statusMock.mockClear();
+  window.dispatchEvent(new CustomEvent(DESKTOP_FILE_TREE_CHANGED_EVENT));
+  window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+  window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+  expect(statusMock).not.toHaveBeenCalled();
+  await view.rerender({ active: true });
+  expect(statusMock).toHaveBeenCalledTimes(1);
+  expect(view.getByPlaceholderText("Commit message (⌘⏎ to commit)")).toHaveValue("Keep this draft");
 });
 
 describe("DesktopChangesList row clicks", () => {

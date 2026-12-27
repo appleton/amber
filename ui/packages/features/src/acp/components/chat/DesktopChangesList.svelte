@@ -75,10 +75,11 @@
     worktreePath: string;
     /** Called whenever the status is (re)loaded, with the changed-file count. */
     onChangedCountChange?: (count: number) => void;
+    active?: boolean;
     focusRequest?: number;
   }
 
-  let { worktreePath, onChangedCountChange, focusRequest = 0 }: Props = $props();
+  let { worktreePath, onChangedCountChange, active = true, focusRequest = 0 }: Props = $props();
   $effect(() => {
     if (hostId === "local") return retainWorkspaceWatch(worktreePath);
     if (worktreePath) return retainWorkspace?.(worktreePath);
@@ -258,17 +259,33 @@
     }
   }
 
-  function scheduleSilentRefresh(): void {
+  // The pane stays mounted to preserve the commit draft. Coalesce watcher
+  // events while hidden, including a debounce that expires after switching.
+  let refreshPending = false;
+  function refreshStatus(): void {
     if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      refreshTimer = undefined;
-      void load(worktreePath, { silent: true });
-    }, REFRESH_DEBOUNCE_MS);
+    refreshTimer = undefined;
+    refreshPending = !active;
+    if (active) void load(worktreePath, { silent: true });
+  }
+
+  $effect(() => {
+    if (active && refreshPending) untrack(refreshStatus);
+  });
+
+  function scheduleSilentRefresh(): void {
+    if (!active) {
+      refreshPending = true;
+      return;
+    }
+    if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refreshStatus, REFRESH_DEBOUNCE_MS);
   }
 
   $effect(() => {
     const path = worktreePath;
     untrack(() => {
+      refreshPending = false;
       scrollTop = 0;
       actionError = undefined;
       pendingMenuDiscard = undefined;
@@ -287,7 +304,6 @@
   });
 
   $effect(() => {
-    const onGitChanged = () => void load(worktreePath, { silent: true });
     const onFileTreeChanged = () => scheduleSilentRefresh();
     const onSelectFile = (event: Event) => {
       const detail = (event as CustomEvent<DesktopChangesSelectFileEventDetail>).detail;
@@ -295,11 +311,11 @@
       pendingSelection = detail.relativePath;
       if (loadState.status === "ready") consumePendingSelection(loadState.git);
     };
-    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, refreshStatus);
     hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
     window.addEventListener(DESKTOP_CHANGES_SELECT_FILE_EVENT, onSelectFile);
     return () => {
-      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, refreshStatus);
       hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
       window.removeEventListener(DESKTOP_CHANGES_SELECT_FILE_EVENT, onSelectFile);
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);

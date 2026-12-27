@@ -2567,7 +2567,7 @@
                           <div transition:slide={{ duration: 180, easing: cubicInOut }}>
                             <DesktopGitChangesSummary
                               files={gitChanges.changedFileCount}
-                              lineStatsOmitted={gitChanges.status.lineStatsOmitted}
+                              lineStatsOmitted={gitChanges.status?.lineStatsOmitted}
                               additions={gitChanges.additions}
                               deletions={gitChanges.deletions}
                               branch={gitChanges.branchLabel}

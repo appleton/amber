@@ -1925,7 +1925,11 @@
         inert={!changesViewActive}
       >
         {#if (active && changesViewActive) || mountedChangesRoot === rootPath}
-          <DesktopChangesList worktreePath={rootPath} focusRequest={commitMessageFocusRequest} />
+          <DesktopChangesList
+            worktreePath={rootPath}
+            active={active && changesViewActive}
+            focusRequest={commitMessageFocusRequest}
+          />
         {/if}
       </div>
     {/if}
