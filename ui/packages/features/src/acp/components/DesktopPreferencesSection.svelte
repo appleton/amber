@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { desktopUpdate } from "../desktopUpdate";
   import { rpc, type RPCClient } from "../hostRpc";
+  import type { DesktopEditorLineWrap } from "./chat/desktopFileViewerPanel";
   import DesktopAppIconSelect, { type AppIconVariant } from "./DesktopAppIconSelect.svelte";
   import DesktopDefaultLayoutSection from "./DesktopDefaultLayoutSection.svelte";
   import DesktopFileOpenerSelect, {
@@ -34,6 +35,7 @@
     codeFontFamily: string;
     codeFontFamilies?: string[];
     codeFontSize: number;
+    editorLineWrap: DesktopEditorLineWrap;
     editorCursorBlink: boolean;
     useNeovim?: boolean;
     terminalFontFamily: string;
@@ -57,6 +59,7 @@
     setDesktopCodePreferences(
       codeFontFamily: string,
       codeFontSize: number,
+      editorLineWrap: DesktopEditorLineWrap,
     ): Promise<DesktopSettings>;
     setDesktopUseNeovim(enabled: boolean): Promise<DesktopSettings>;
     setDesktopCursorBlink(target: CursorBlinkTarget, enabled: boolean): Promise<DesktopSettings>;
@@ -106,6 +109,8 @@
   let persistedCodeFontFamily = $state("Menlo");
   let codeFontFamilies = $state<string[]>([]);
   let codeFontSize = $state(13);
+  let editorLineWrap = $state<DesktopEditorLineWrap>("markdown");
+  let persistedEditorLineWrap = $state<DesktopEditorLineWrap>("markdown");
   let editorCursorBlink = $state(true);
   let terminalCursorBlink = $state(true);
   let cursorBlinkSaving = $state(false);
@@ -156,6 +161,7 @@
   let preserveLocalChatPreferencesUntil = 0;
   let codeSaveToken = 0;
   let codeSavesInFlight = 0;
+  let codeSaveQueue: Promise<void> = Promise.resolve();
   let codeSaveTimer: ReturnType<typeof setTimeout> | undefined;
   let preserveLocalCodePreferencesUntil = 0;
   let terminalSaveToken = 0;
@@ -361,6 +367,15 @@
     }
   }
 
+  function codePreferencesUnchanged(family: string, size: number) {
+    return (
+      codeSavesInFlight === 0 &&
+      family === persistedCodeFontFamily &&
+      size === persistedCodeFontSize &&
+      editorLineWrap === persistedEditorLineWrap
+    );
+  }
+
   async function persistCodePreferences() {
     if (!hasLoaded) return;
     clearCodeSaveTimer();
@@ -373,7 +388,7 @@
       return;
     }
 
-    if (normalizedFamily === persistedCodeFontFamily && normalizedSize === persistedCodeFontSize) {
+    if (codePreferencesUnchanged(normalizedFamily, normalizedSize)) {
       codeStatus = "saved";
       return;
     }
@@ -383,8 +398,17 @@
     const token = ++codeSaveToken;
     codeSavesInFlight += 1;
     markPotentialStaleCodeSettingsWindow();
+    // Each save broadcasts its settings to open editors before it resolves.
+    const wrap = editorLineWrap;
+    const operation = codeSaveQueue.then(() =>
+      desktopRpc.setDesktopCodePreferences(normalizedFamily, normalizedSize, wrap),
+    );
+    codeSaveQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
     try {
-      const settings = await desktopRpc.setDesktopCodePreferences(normalizedFamily, normalizedSize);
+      const settings = await operation;
       if (token !== codeSaveToken) return;
       applyLoadedSettings(settings, {
         preserveChatPreferences: shouldPreserveLocalChatPreferences(settings),
@@ -489,10 +513,7 @@
     }
 
     invalidatePendingCodePreferenceSaves();
-    if (
-      codeFontFamily.trim() === persistedCodeFontFamily &&
-      normalizedSize === persistedCodeFontSize
-    ) {
+    if (codePreferencesUnchanged(codeFontFamily.trim(), normalizedSize)) {
       codeStatus = "saved";
       clearCodeSaveTimer();
       return;
@@ -773,6 +794,8 @@
       persistedCodeFontFamily = nextCodeFontFamily;
       codeFontSize = settings.codeFontSize;
       persistedCodeFontSize = settings.codeFontSize;
+      editorLineWrap = settings.editorLineWrap ?? "markdown";
+      persistedEditorLineWrap = editorLineWrap;
     }
     if (!options.preserveTerminalPreferences) {
       terminalFontFamilies = nextTerminalFontFamilies;
@@ -827,7 +850,9 @@
     );
 
     return (
-      nextCodeFontFamily !== normalizedLocalFamily || settings.codeFontSize !== normalizedLocalSize
+      nextCodeFontFamily !== normalizedLocalFamily ||
+      settings.codeFontSize !== normalizedLocalSize ||
+      settings.editorLineWrap !== editorLineWrap
     );
   }
 
@@ -1109,6 +1134,19 @@
         oninput={scheduleValidCodePreferencesPersist}
         onchange={() => void persistCodePreferences()}
       />
+    </label>
+    <label class="col-span-2 flex min-w-0 flex-col gap-1">
+      <span class="text-psx-foreground-primary text-[13px]/[18px]">Wrap lines</span>
+      <select
+        class="border-psx-border bg-psx-input-background text-psx-foreground-primary focus:border-psx-focus h-8 w-full min-w-0 max-w-[180px] rounded-[5px] border px-2 text-[13px]/[18px] outline-none"
+        bind:value={editorLineWrap}
+        disabled={codeStatus === "loading"}
+        onchange={() => void persistCodePreferences()}
+      >
+        <option value="always">Always</option>
+        <option value="never">Never</option>
+        <option value="markdown">Markdown only</option>
+      </select>
     </label>
   </div>
   {@render cursorBlinkSwitch("editor", editorCursorBlink)}

@@ -5,6 +5,7 @@ import {
   fileTreeSpecToGenericSpec,
   resolveNativeMenuTheme,
   type DesktopContextMenuRequest,
+  type DesktopEditorLineWrap,
   type DesktopQuotaPopoverContent,
   type DesktopQuotaPopoverRequest,
   type DesktopSystemContextMenuRequest,
@@ -114,6 +115,7 @@ export interface DesktopSettings {
   codeFontFamily: string;
   codeFontFamilies: string[];
   codeFontSize: number;
+  editorLineWrap: DesktopEditorLineWrap;
   editorCursorBlink: boolean;
   useNeovim?: boolean;
   terminalFontFamily: string;
@@ -609,8 +611,9 @@ export class DesktopHost {
   async setDesktopCodePreferences(
     codeFontFamily: string,
     codeFontSize: number,
+    editorLineWrap: DesktopEditorLineWrap,
   ): Promise<DesktopSettings> {
-    return await setDesktopCodePreferences(codeFontFamily, codeFontSize);
+    return await setDesktopCodePreferences(codeFontFamily, codeFontSize, editorLineWrap);
   }
 
   async setDesktopUseNeovim(useNeovim: boolean): Promise<DesktopSettings> {
@@ -1000,8 +1003,13 @@ export async function setDesktopChatPreferences(chatFontSize: number): Promise<D
 export async function setDesktopCodePreferences(
   codeFontFamily: string,
   codeFontSize: number,
+  editorLineWrap: DesktopEditorLineWrap,
 ): Promise<DesktopSettings> {
-  return await invoke("set_desktop_code_preferences", { codeFontFamily, codeFontSize });
+  return await invoke("set_desktop_code_preferences", {
+    codeFontFamily,
+    codeFontSize,
+    editorLineWrap,
+  });
 }
 
 export async function setDesktopTerminalPreferences(

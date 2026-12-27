@@ -2,6 +2,8 @@ import type { AttachedFile } from "@camber/rpc";
 
 export const DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT = "camber:desktop-confirm-window-close";
 
+export type DesktopEditorLineWrap = "always" | "never" | "markdown";
+
 export interface DesktopConfirmWindowCloseDetail {
   confirm: (
     decision: Promise<boolean>,
