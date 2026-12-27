@@ -933,7 +933,7 @@ describe("AcpChatPane", () => {
     await fireEvent.click(
       screen.getByRole("button", { name: /Change chat, project, or workspace/ }),
     );
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Remote project" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Main checkout" }));
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
     await fireEvent.click(agentPicker);
     await fireEvent.click(screen.getByRole("menuitem", { name: /^Agent\b/ }));
@@ -3341,7 +3341,7 @@ EOF
       name: /Change chat, project, or workspace — current: Chat/,
     });
     await fireEvent.click(projectPicker);
-    await fireEvent.click(screen.getByRole("menuitem", { name: /project-a/ }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Main checkout" }));
 
     expect(sessionRepo.createSession).toHaveBeenCalledWith(
       "/tmp/project-a",

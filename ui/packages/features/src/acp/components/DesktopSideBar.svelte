@@ -14,9 +14,8 @@
   import { appState } from "../hostAdapter";
   import { camberRemoteAccessStatus } from "@camber/helperapi";
   import { rpc } from "../hostRpc";
-  import { getHostScope, type HostScope } from "../hostScope";
-  import { desktopHostEvents } from "./chat/desktopHostEvents";
-  import { DESKTOP_GIT_CHANGED_EVENT } from "../features/DesktopGitChangesState.svelte";
+  import { getHostScope } from "../hostScope";
+  import { getWorkspaceActions, setWorkspaceActions } from "./hosts/workspaceActions.svelte";
   import {
     activeBinding,
     defaultChord,
@@ -262,6 +261,8 @@
   const projects = getACPProjectRepo();
   const localHost = getHostScope();
   const github = getACPGithubRepo();
+  const { branchChange, changeBranch, renameBranch } =
+    getWorkspaceActions() ?? setWorkspaceActions(() => federation?.model);
   const worktrees = getACPWorktreeRepo();
   const abortControllers = new Map<string, AbortController>();
   const sidebar = setAcpSidebarController({
@@ -1643,9 +1644,7 @@
     const status = remote
       ? federation?.model.statusFor(remote.host.id, project.path)
       : github.worktreeStatusFor(project.path);
-    return (
-      sidebar.branchChange(project.path, remote?.host.id)?.name ?? workspaceTitle(project, status)
-    );
+    return branchChange(project.path, remote?.host.id)?.name ?? workspaceTitle(project, status);
   }
 
   function workspacesFor(
@@ -2348,65 +2347,6 @@
     }
   }
 
-  // Keep the confirmed name until the status poll catches up, including on
-  // remote hosts where the catalog and Git status arrive separately.
-  $effect(() => {
-    for (const [key, change] of sidebar.branchChanges) {
-      if (!("confirmedAgainst" in change)) continue;
-      const status = change.hostId
-        ? federation?.model.statusFor(change.hostId, change.path)
-        : github.worktreeStatusFor(change.path);
-      if (status && status !== change.confirmedAgainst) sidebar.branchChanges.delete(key);
-    }
-  });
-
-  async function changeBranch(
-    path: string,
-    name: string | undefined,
-    remote: HostedWorkspace | undefined,
-    change: (host: HostScope) => Promise<void | { branch: string }>,
-  ) {
-    const hostId = remote?.host.id;
-    const key = JSON.stringify([hostId, path]);
-    const pending = name ? { path, hostId, name } : undefined;
-    if (pending) sidebar.branchChanges.set(key, pending);
-
-    function rollback() {
-      if (pending && sidebar.branchChanges.get(key) === pending) sidebar.branchChanges.delete(key);
-    }
-
-    async function apply(host: HostScope) {
-      try {
-        const result = await change(host);
-        const branch = result?.branch ?? name;
-        if (branch) {
-          const confirmedAgainst = hostId
-            ? federation?.model.statusFor(hostId, path)
-            : github.worktreeStatusFor(path);
-          sidebar.branchChanges.set(key, { path, hostId, name: branch, confirmedAgainst });
-        }
-        desktopHostEvents(host).dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
-      } catch (error) {
-        rollback();
-        throw error;
-      }
-    }
-    if (remote) {
-      // The connection can fail before apply is called.
-      return mutateRemote(remote.host, (core) => apply(core.host)).finally(rollback);
-    }
-    try {
-      await apply(localHost);
-    } catch (error) {
-      rpc.showInfoMessage(
-        formatError(error, { prefix: "Failed to change branch" }),
-        InfoMessageType.error,
-      );
-    } finally {
-      await github.refresh(undefined, { force: true });
-    }
-  }
-
   function beginBranchRename(
     path: string,
     branch: string,
@@ -2417,10 +2357,7 @@
     const selectionStart = prefix && branch.startsWith(prefix) ? prefix.length : 0;
     sidebar.beginRename(
       { kind: "branch", path, branch, selectionStart, hostId: remote?.host.id },
-      (newBranch) =>
-        changeBranch(path, newBranch, remote, (host) =>
-          host.api.camberGitRenameBranch({ path, branch, newBranch }),
-        ),
+      (newBranch) => renameBranch(path, branch, newBranch, remote?.host.id),
     );
   }
 
@@ -2444,7 +2381,7 @@
           icon: "git-branch",
           disabled: inUse,
           callback: () =>
-            changeBranch(path, name, remote, (host) =>
+            changeBranch(path, name, remote?.host.id, (host) =>
               host.api.camberGitSwitchBranch({ path, branch: name }),
             ),
         });
@@ -2463,7 +2400,7 @@
       name: "New Branch…",
       icon: "new",
       callback: () =>
-        changeBranch(path, suggestedBranch, remote, async (host) => {
+        changeBranch(path, suggestedBranch, remote?.host.id, async (host) => {
           if (suggestedBranch)
             return host.api.camberGitSwitchBranch({ path, createBranch: suggestedBranch });
           // Older helpers generate the name during checkout.
@@ -2488,7 +2425,7 @@
     const status = remote
       ? model?.statusFor(remote.host.id, worktree.path)
       : github.worktreeStatusFor(worktree.path);
-    const change = sidebar.branchChange(worktree.path, remote?.host.id);
+    const change = branchChange(worktree.path, remote?.host.id);
     const pending = change && !("confirmedAgainst" in change);
     const currentBranch = change?.name ?? status?.branch ?? worktree.branch;
     const blocked = offline || workspaceBlocked(worktree);

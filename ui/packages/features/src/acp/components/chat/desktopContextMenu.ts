@@ -73,6 +73,7 @@ export type DesktopContextMenuSpecItem =
       kind: "separator";
       /** When present the separator renders as a section header. */
       label?: string;
+      icon?: DesktopContextMenuIcon;
       /** Set to false for a section heading at the top of the menu. */
       line?: boolean;
     }

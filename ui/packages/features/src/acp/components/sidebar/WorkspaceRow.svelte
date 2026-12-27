@@ -20,6 +20,7 @@
   import ConversationStatus from "./ConversationStatus.svelte";
   import { remoteRowState } from "./remoteConversations";
   import { workspaceBlocked, workspaceHeading, workspaceTitle } from "./workspaceOrder";
+  import { getWorkspaceActions } from "../hosts/workspaceActions.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";
 
@@ -68,7 +69,8 @@
   );
   const offline = $derived(!!host && !host.online);
   const github = getACPGithubRepo();
-  const branchChange = $derived(sidebar.branchChange(worktree.path, host?.id));
+  const branches = getWorkspaceActions();
+  const branchChange = $derived(branches?.branchChange(worktree.path, host?.id));
   const githubStatus = $derived(
     branchChange
       ? undefined

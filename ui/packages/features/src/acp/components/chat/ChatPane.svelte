@@ -38,6 +38,7 @@
   import { getKeybindingService } from "../../../keybindings";
   import AcpAuthRequiredPanel from "../AuthRequiredPanel.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import { getWorkspaceActions } from "../hosts/workspaceActions.svelte";
   import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
   import WorkspaceTransferStatus from "../hosts/WorkspaceTransferStatus.svelte";
   import CheckoutDestination from "../hosts/CheckoutDestination.svelte";
@@ -541,7 +542,9 @@
     ]),
   );
   const draftPush = $derived(draftId ? federation?.workspacePushes.get(draftId) : undefined);
-  const creationStatus = $derived(workspaceCreation ?? draftPush);
+  const workspaceActions = getWorkspaceActions();
+  const draftCreation = $derived(draftId ? workspaceActions?.creations.get(draftId) : undefined);
+  const creationStatus = $derived(workspaceCreation ?? draftCreation ?? draftPush);
   const transferProgress = $derived(
     creationStatus?.progress ??
       projects.workspaceCreations?.get(currentConversationCwd)?.progress ??
@@ -2340,11 +2343,13 @@
                       <FederatedConversationPickers
                         {federation}
                         draftId={id}
-                        disabledReason={draftPush && !draftPush.error
-                          ? "Cancel the push to change the host or project."
-                          : submittingDraft
-                            ? "Sending your prompt…"
-                            : undefined}
+                        disabledReason={draftCreation
+                          ? "Creating workspace…"
+                          : draftPush && !draftPush.error
+                            ? "Cancel the push to change the host or project."
+                            : submittingDraft
+                              ? "Sending your prompt…"
+                              : undefined}
                         cwd={chatSession.pendingSessionCwd ?? currentConversationCwd}
                         isChat={chatSession.isChat || (!!unboundDraftId && showLaunchChatActions)}
                         initialTarget={federation.draftTargets.get(id)}
@@ -2363,6 +2368,7 @@
                   {:else if showHeaderProjectSelector}
                     <div class="flex min-w-0">
                       <AcpEmptyStateProjectSelector
+                        disabled={!!draftCreation}
                         emptyStateDesktop
                         onAddProject={() => onAddProject()}
                       />

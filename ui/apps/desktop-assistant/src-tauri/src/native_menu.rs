@@ -74,12 +74,11 @@ pub async fn show_native_menu(
 fn strip_file_icons(items: &mut [WireItem]) {
     for item in items {
         let icon = match item {
-            WireItem::Action { icon, .. } => icon,
+            WireItem::Action { icon, .. } | WireItem::Separator { icon, .. } => icon,
             WireItem::Submenu { icon, items, .. } => {
                 strip_file_icons(items);
                 icon
             }
-            WireItem::Separator { .. } => continue,
         };
         if let Some(icon) = icon {
             icon.file_path = None;
@@ -184,6 +183,7 @@ enum WireItem {
     },
     Separator {
         label: Option<String>,
+        icon: Option<WireIcon>,
         line: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
@@ -846,10 +846,16 @@ fn prepare_wire_item(
                 view,
             }
         }
-        WireItem::Separator { label, line } => {
+        WireItem::Separator { label, icon, line } => {
             let menu_item = NSMenuItem::new(mtm);
             menu_item.setEnabled(false);
-            let view = MenuSeparatorView::new(label.as_deref(), line.unwrap_or(true), theme, mtm);
+            let view = MenuSeparatorView::new(
+                label.as_deref(),
+                icon.as_ref(),
+                line.unwrap_or(true),
+                theme,
+                mtm,
+            );
             PreparedItem::Separator {
                 item: menu_item,
                 view,
@@ -1972,6 +1978,7 @@ define_class!(
 impl MenuSeparatorView {
     fn new(
         label: Option<&str>,
+        icon: Option<&WireIcon>,
         line: bool,
         theme: &MenuTheme,
         mtm: MainThreadMarker,
@@ -2009,10 +2016,25 @@ impl MenuSeparatorView {
             this.setAppearance(Some(appearance));
         }
         if let Some(field) = &this.ivars().label {
-            field.setFrameOrigin(NSPoint::new(
-                MENU_PADDING_X + ROW_INSET_X,
-                line_height + SEPARATOR_LABEL_GAP,
-            ));
+            let mut x = MENU_PADDING_X + ROW_INSET_X;
+            let y = line_height + SEPARATOR_LABEL_GAP;
+            if let Some(image) = icon.and_then(row_icon_image) {
+                // Center the smaller header artwork in the same column as row icons.
+                let side = SMALL_MENU_FONT_SIZE;
+                let view = NSImageView::new(mtm);
+                view.setImage(Some(&image));
+                view.setImageScaling(NSImageScaling::ScaleProportionallyDown);
+                view.setFrame(NSRect::new(
+                    NSPoint::new(
+                        x + (MENU_ICON_POINTS - side) / 2.0,
+                        y + (field.frame().size.height - side) / 2.0,
+                    ),
+                    NSSize::new(side, side),
+                ));
+                this.addSubview(&view);
+                x += MENU_ICON_POINTS + ICON_LABEL_GAP;
+            }
+            field.setFrameOrigin(NSPoint::new(x, y));
             this.addSubview(field);
         }
         this
@@ -2021,11 +2043,7 @@ impl MenuSeparatorView {
     fn natural_width(&self) -> f64 {
         match &self.ivars().label {
             Some(field) => {
-                MENU_PADDING_X
-                    + ROW_INSET_X
-                    + field.frame().size.width
-                    + ROW_INSET_X
-                    + MENU_PADDING_X
+                field.frame().origin.x + field.frame().size.width + ROW_INSET_X + MENU_PADDING_X
             }
             None => 2.0 * (MENU_PADDING_X + ROW_INSET_X),
         }
@@ -2541,6 +2559,23 @@ impl MenuActionHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_icons_follow_the_same_remote_path_rules_as_actions() {
+        let mut items: Vec<WireItem> = serde_json::from_str(
+            r#"[{"kind":"separator","label":"Project","icon":{"filePath":"/repo"}}]"#,
+        )
+        .unwrap();
+        let path = |items: &[WireItem]| match &items[0] {
+            WireItem::Separator {
+                icon: Some(icon), ..
+            } => icon.file_path.clone(),
+            _ => panic!("expected a section icon"),
+        };
+        assert_eq!(path(&items).as_deref(), Some("/repo"));
+        strip_file_icons(&mut items);
+        assert_eq!(path(&items), None);
+    }
 
     #[test]
     fn deserializes_the_wire_request() {

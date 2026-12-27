@@ -303,9 +303,11 @@
   ): ProjectPickerOption {
     return {
       id,
-      label: `${project.nickname ?? project.name}${showUnavailable ? " (unavailable)" : ""}`,
+      project,
+      hostId: host.id === LOCAL ? undefined : host.id,
+      unavailable: showUnavailable,
+      canCreate: host.id === hostId && host.online,
       depth,
-      isWorktree: project.isWorktree,
       fileIconPath: host.id === LOCAL && !project.isWorktree ? project.path : undefined,
     };
   }
@@ -369,6 +371,8 @@
       picker={{
         options: pickerOptions,
         selected: pickedProject,
+        draftId,
+        hostId,
         isChat: chat,
         onSelectProject: chooseProject,
         onSelectChat: chooseChat,

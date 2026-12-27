@@ -36,6 +36,7 @@
     type RemoteHostsApi,
     type RemoteWorkspaceTarget,
     setHostView,
+    setWorkspaceActions,
     extractErrorMessage,
   } from "@camber/features/acp";
   import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
@@ -177,6 +178,10 @@
         )
       : undefined,
   );
+  setWorkspaceActions(() => federation, {
+    refreshProjects: () => core.acpProjectRepo.refresh({ showLoading: false }),
+    createWorktree: createProjectWorktree,
+  });
   $effect(() => federation?.start());
 
   let hostsView = $state<ReturnType<typeof AcpHostsView>>();
@@ -391,12 +396,18 @@
     if (hostId === "local") return desktop.handleNewChat();
     if (onlineHosts.includes(hostId)) return chooseTarget({ hostId, chat: true });
   }
-  async function createWorktree(hostId: string, path: string, creation: WorkspaceCreation) {
-    const view = views.get(hostId);
-    if (!view || !federation) throw new Error("The host is still connecting.");
+  async function createProjectWorktree(hostId: string, path: string, creation: WorkspaceCreation) {
+    const view = hostId === "local" ? desktop : views.get(hostId);
+    if (!view) throw new Error("The host is still connecting.");
     const created = await view.createProjectWorktree(path, creation);
     if (!created) throw new Error("Could not create the workspace.");
-    await federation.refreshCatalog(hostId, { force: true });
+    if (hostId !== "local") await federation?.refreshCatalog(hostId, { force: true });
+    return created;
+  }
+
+  async function createWorktree(hostId: string, path: string, creation: WorkspaceCreation) {
+    if (!federation) throw new Error("The host is still connecting.");
+    const created = await createProjectWorktree(hostId, path, creation);
     const workspace = federation.projects
       .flatMap((p) => p.workspaces)
       .find((w) => w.host.id === hostId && w.project.path === created);

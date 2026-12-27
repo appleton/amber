@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
+  import { setACPGithubContext } from "../../features/GithubRepository.svelte";
+  import { setWorkspaceActions } from "./workspaceActions.svelte";
   import { appState } from "../../hostAdapter";
   import { provideHostScope } from "../../hostScope";
   import type { HostMessageSender } from "../../hostRpc";
@@ -15,6 +17,13 @@
     remoteSender?: HostMessageSender;
   };
   let { localProjects, remoteSender, ...pickerProps }: Props = $props();
+  setACPGithubContext();
+  setWorkspaceActions(() => pickerProps.federation, {
+    refreshProjects: async () => {},
+    createWorktree: async () => {
+      throw new Error("Unexpected workspace creation");
+    },
+  });
   if (remoteSender) provideHostScope("remote", appState, remoteSender, new EventTarget());
 
   _setACPProjectContextForTests({
