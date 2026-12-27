@@ -3,7 +3,7 @@ import { rpc, type RPCClient } from "../../hostRpc";
 export interface DesktopQuotaPopoverContent {
   buckets: {
     label: string;
-    usedPercent: number;
+    remainingPercent: number;
     valueLabel: string;
     resetLabel?: string;
   }[];
