@@ -139,7 +139,7 @@ export function setWorkspaceActions(
         .find((w) => w.host.id === hostId && w.project.path === path);
       if (!model || !workspace) throw new Error("Could not open the new workspace.");
       // Follow the draft across panes without switching the foreground tab.
-      model.draftWorkspaceSelections.set(id, { hostId, workspace });
+      model.selectDraftWorkspace(id, { hostId, workspace });
       model.transferProgress.set(id, creation.completedProgress(path));
     } catch (error) {
       rpc.showInfoMessage(

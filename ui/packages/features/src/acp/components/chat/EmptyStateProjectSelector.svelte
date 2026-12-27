@@ -33,7 +33,7 @@
   import { flattenProjectsWithWorktrees } from "../../navTypes";
   import { getWorkspaceActions } from "../hosts/workspaceActions.svelte";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
-  import { workspaceTitle } from "../sidebar/workspaceOrder";
+  import { workspaceBlocked, workspaceTitle } from "../sidebar/workspaceOrder";
   import MobileSelectSheet, { type MobileSelectOption } from "../ui/MobileSelectSheet.svelte";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
   import { supportsNativeMenus } from "./desktopContextMenu";
@@ -68,6 +68,7 @@
   const NEW_WORKSPACE = "__new_workspace__:";
   const CHAT = "__chat__";
   const ADD_PROJECT = "__add_project__";
+  const MENU_REFRESH_TIMEOUT_MS = 400;
 
   const isDesktop = $derived($appState.environment.assistantHost === "desktop");
   // On the phone the same picker opens as a bottom sheet, and "Add Project…"
@@ -155,6 +156,7 @@
         id: option.id,
         label: option.label,
         option,
+        disabled: isDesktop && workspaceBlocked(option.project),
         header:
           option.depth === 0 && !option.isWorktree
             ? option.project.nickname || option.project.name
@@ -227,11 +229,12 @@
 
   async function handleMenuSelect(id: string): Promise<void> {
     if (disabled) return;
-    if (id.startsWith(NEW_WORKSPACE)) {
+    const row = menuRows.find((row) => row.id === id);
+    if (row?.disabled) return;
+    if (row?.create) {
       $open = false;
-      const row = menuRows.find((row) => row.id === id);
       const conversationId = draftId;
-      if (!row?.create || row.disabled || !conversationId) return;
+      if (!conversationId) return;
       await actions?.createWorkspace?.(
         conversationId,
         row.option.project,
@@ -251,6 +254,8 @@
     } else if (id === CHAT) {
       if (picker) picker.onSelectChat?.();
       else await draft?.chat.selectPendingChat();
+    } else if (!row) {
+      return;
     } else if (picker) {
       picker.onSelectProject(id);
     } else {
@@ -294,7 +299,8 @@
           id,
           label,
           icon: create ? "plus" : option.isRepo === false ? "folder" : "git-branch",
-          ...(create ? { enabled: !disabled } : { checked: !isChat && id === currentProject?.id }),
+          ...(create || disabled ? { enabled: !disabled } : {}),
+          ...(!create && { checked: !isChat && id === currentProject?.id }),
         });
         return items;
       },
@@ -338,18 +344,33 @@
 
   async function openNativeProjectMenu(): Promise<void> {
     if (!triggerButtonEl || nativeMenuOpen) return;
+    const hostId = picker?.hostId;
+    const conversationId = draftId;
+    const stillCurrent = () =>
+      triggerButtonEl?.isConnected &&
+      !disabled &&
+      hostId === picker?.hostId &&
+      conversationId === draftId;
     nativeMenuOpen = true;
     try {
-      await actions?.refreshProjects(picker?.hostId);
+      // A slow host must not prevent the picker opening. Its late result
+      // still refreshes the catalog for the next time the menu opens.
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        actions?.refreshProjects(hostId),
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(resolve, MENU_REFRESH_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timeout));
       await tick();
-      if (!triggerButtonEl?.isConnected || disabled) return;
+      if (!stillCurrent()) return;
       const rect = triggerButtonEl.getBoundingClientRect();
       const id = await presentNativeMenu(
         projectMenuItems,
         { x: rect.left, y: rect.bottom + 4 },
         { highlightStyle: "themed" },
       );
-      if (id !== undefined) void handleMenuSelect(id);
+      if (id !== undefined && stillCurrent()) void handleMenuSelect(id);
     } finally {
       nativeMenuOpen = false;
     }

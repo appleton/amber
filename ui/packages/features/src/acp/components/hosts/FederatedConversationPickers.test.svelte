@@ -14,15 +14,14 @@
 
   type Props = ComponentProps<typeof FederatedConversationPickers> & {
     localProjects: ACPNavProject[];
+    createWorktree: (hostId: string, path: string) => Promise<string>;
     remoteSender?: HostMessageSender;
   };
-  let { localProjects, remoteSender, ...pickerProps }: Props = $props();
+  let { localProjects, remoteSender, createWorktree, ...pickerProps }: Props = $props();
   setACPGithubContext();
   setWorkspaceActions(() => pickerProps.federation, {
     refreshProjects: async () => {},
-    createWorktree: async () => {
-      throw new Error("Unexpected workspace creation");
-    },
+    createWorktree: (hostId, path) => createWorktree(hostId, path),
   });
   if (remoteSender) provideHostScope("remote", appState, remoteSender, new EventTarget());
 

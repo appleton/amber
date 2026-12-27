@@ -13,6 +13,7 @@ import {
   type RemoteWorkspaceCatalog,
 } from "./federatedProjects";
 import { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+import { WorkspacePush } from "./WorkspaceCreation.svelte";
 
 vi.mock("../chat/nativeMenuIcons", () => ({
   wireIconFor: vi.fn(async (icon: NativeMenuIcon) => {
@@ -106,6 +107,7 @@ function fixture(
   const onLocalChat = vi.fn();
   const onAddProject = vi.fn();
   const props = {
+    createWorktree: vi.fn<(hostId: string, path: string) => Promise<string>>(),
     draftId,
     federation,
     remoteSender,
@@ -221,6 +223,37 @@ it("keeps the project icon in the menu when the trigger shows a branch", async (
   );
   expect(menu.getByRole("menuitem", { name: /aa\/topic.*Selected/ })).toBeVisible();
   expect(menu.queryByText("Old name")).toBeNull();
+});
+
+it("clears a failed push when the draft moves to a newly created remote workspace", async () => {
+  const { federation, createWorktree, onPendingTarget } = fixture(
+    [catalog("remote", [remoteMain])],
+    { draftId: "draft" },
+  );
+  await chooseHost("remote");
+  const failed = new WorkspacePush("Previous project");
+  failed.error = "Transfer failed";
+  federation.workspacePushes.set("draft", failed);
+  createWorktree.mockImplementation(async () => {
+    federation.catalogs = [catalog("remote", [remoteMain, remoteTree])];
+    return remoteTree.path;
+  });
+  await chooseProject("New Workspace…");
+  expect(createWorktree).toHaveBeenCalledExactlyOnceWith("remote", remoteMain.path);
+  await waitFor(() => expect(projectPicker()).toHaveTextContent("Catalog"));
+  expect(federation.workspacePushes.has("draft")).toBe(false);
+  expect(onPendingTarget).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      hostId: "remote",
+      workspace: expect.objectContaining({ project: remoteTree }),
+    }),
+  );
+});
+
+it("shows a workspace reserved by the sidebar but waits for checkout before selection", async () => {
+  fixture([], { localProjects: [main, { ...worktree, busy: "creating" }] });
+  const menu = await openProjectMenu();
+  expect(menu.getByRole("menuitem", { name: /Inline/ })).toBeDisabled();
 });
 
 it("disables creation while the selected remote host reconnects", async () => {
@@ -532,6 +565,32 @@ it.each([true, false])(
     );
   },
 );
+
+it("opens the native picker with cached branches if a host stops responding", async () => {
+  const sender = vi.fn(async () => undefined);
+  initializeStatefulModule(sender);
+  const catalogs = [catalog("remote", [remoteMain, remoteTree])];
+  const workspace = groupFederatedProjects([], catalogs)[0].workspaces[1];
+  const { api } = fixture(catalogs, {
+    operatingSystem: "darwin",
+    initialTarget: { hostId: "remote", workspace },
+  });
+  api.list.mockImplementation(() => new Promise(() => {}));
+  vi.useFakeTimers();
+  try {
+    await fireEvent.click(projectPicker());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sender).toHaveBeenCalledWith("showDesktopContextMenu", [
+      expect.objectContaining({
+        items: expect.arrayContaining([
+          expect.objectContaining({ label: "Catalog", checked: true }),
+        ]),
+      }),
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("refreshes the remote catalog before presenting a native menu", async () => {
   const sender = vi.fn(async () => undefined);

@@ -2399,7 +2399,7 @@
                     {/if}
                   {/if}
                 </div>
-                {#if showWorkspacePickers && workspaceTarget?.workspace && federation && draftId && !submittingDraft && (pushProgress || workspaceTarget.hostId !== workspaceTarget.workspace.host.id)}
+                {#if showWorkspacePickers && workspaceTarget?.workspace && federation && draftId && !submittingDraft && !draftCreation && (pushProgress || workspaceTarget.hostId !== workspaceTarget.workspace.host.id)}
                   {@const id = draftId}
                   {#key JSON.stringify([id, workspaceTarget.hostId])}
                     <CheckoutDestination

@@ -84,6 +84,13 @@ export class FederatedWorkspaces {
   // Keep the transfer here so navigating away never changes the foreground tab.
   readonly workspacePushes = new SvelteMap<string, WorkspacePush>();
 
+  selectDraftWorkspace(id: string, next: DraftWorkspaceSelection | undefined) {
+    if (this.transferProgress.get(id)?.stage === "open") this.transferProgress.delete(id);
+    if (this.workspacePushes.get(id)?.error) this.workspacePushes.delete(id);
+    if (next) this.draftWorkspaceSelections.set(id, next);
+    else this.draftWorkspaceSelections.delete(id);
+  }
+
   async startWorkspacePush(id: string, path: string) {
     const target = this.draftTargets.get(id);
     if (
