@@ -1,4 +1,4 @@
-import type { DesktopFileViewerPanelProps } from "@camber/features/acp";
+import type { DesktopEditorLineWrap, DesktopFileViewerPanelProps } from "@camber/features/acp";
 import { flushSync, mount, tick, unmount } from "svelte";
 import { writable } from "svelte/store";
 import { afterEach, expect, it, vi } from "vitest";
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     (
       _anchor: Node,
       _props: {
+        wrap: boolean;
         onContentChange?: (content: string) => void;
         externalEditor?: { onPaste(text: string): void };
       },
@@ -80,11 +81,12 @@ function mountViewer(
   file: string,
   useNeovim = false,
   editSession: DesktopFileViewerPanelProps["editSession"] = {},
+  editorLineWrap?: DesktopEditorLineWrap,
 ) {
   const cwd = "/workspace";
   const path = `${cwd}/${file}`;
   const rpc = {
-    getDesktopSettings: vi.fn().mockResolvedValue({ useNeovim, fileOpeners: [] }),
+    getDesktopSettings: vi.fn().mockResolvedValue({ useNeovim, editorLineWrap, fileOpeners: [] }),
     getFileContents: vi.fn().mockResolvedValue({ content: "Remote file" }),
     getImageFileData: vi.fn().mockResolvedValue({ mimeType: "image/png", data: "AA==" }),
   };
@@ -178,6 +180,57 @@ async function editor() {
   await vi.waitFor(() => expect(mocks.fileCodeView).toHaveBeenCalled());
   return mocks.fileCodeView.mock.calls[0][1];
 }
+
+it.each([
+  ["README.md", true],
+  ["notes.MARKDOWN", true],
+  ["main.ts", false],
+  ["notes.txt", false],
+] as const)("applies line wrapping changes to an open %s", async (file, markdown) => {
+  const view = mountViewer(file);
+  try {
+    const props = await editor();
+    expect(props.wrap).toBe(markdown);
+    for (const [editorLineWrap, expected] of [
+      ["always", true],
+      ["never", false],
+      ["markdown", markdown],
+    ] as const) {
+      window.dispatchEvent(
+        new CustomEvent("camber:desktop-settings-changed", {
+          detail: { editorLineWrap, fileOpeners: [] },
+        }),
+      );
+      await tick();
+      expect(props.wrap).toBe(expected);
+    }
+    expect(view.rpc.getFileContents).toHaveBeenCalledTimes(1);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("applies saved wrapping to recovered drafts without reopening the remote file", async () => {
+  const view = mountViewer(
+    "notes.md",
+    true,
+    {
+      expired: true,
+      draft: { original: "original", contents: "unsaved" },
+      neovimID: "expired-id",
+    },
+    "never",
+  );
+  try {
+    const props = await editor();
+    await vi.waitFor(() => expect(props).toMatchObject({ content: "unsaved", wrap: false }));
+    expect(view.rpc.getFileContents).not.toHaveBeenCalled();
+    expect(view.api.camberEditorWatch).not.toHaveBeenCalled();
+    expect(view.api.camberEditorOpen).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
 
 it("edits remote Markdown, previews the draft, and saves through the captured helper", async () => {
   const view = mountViewer("docs/notes.md");

@@ -29,6 +29,7 @@ function desktopSettings(updateChannel: UpdateChannel) {
     codeFontFamily: "Menlo",
     codeFontFamilies: ["Menlo"],
     codeFontSize: 13,
+    editorLineWrap: "markdown",
     editorCursorBlink: true,
     terminalFontFamily: "Menlo",
     terminalFontFamilies: ["Menlo"],
@@ -87,6 +88,59 @@ describe("DesktopPreferencesSection", () => {
     } finally {
       platform.mockRestore();
     }
+  });
+
+  it("saves and restores line wrapping with the editor preferences", async () => {
+    let settings = desktopSettings("stable");
+    const writes: unknown[][] = [];
+    initializeStatefulModule(async (method, args) => {
+      if (method === "getDesktopSettings") return settings;
+      if (method === "setDesktopCodePreferences") {
+        writes.push(args);
+        settings = { ...settings, editorLineWrap: args[2] as string };
+        return settings;
+      }
+      throw new Error(`Unexpected desktop RPC: ${method}`);
+    });
+
+    const mounted = render(DesktopPreferencesSection);
+    const picker = screen.getByRole("combobox", { name: "Wrap lines" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(picker).toHaveDisplayValue("Markdown only");
+    expect(within(picker).getAllByRole("option")).toHaveLength(3);
+    await fireEvent.change(picker, { target: { value: "always" } });
+    await waitFor(() => expect(writes).toEqual([["Menlo", 13, "always"]]));
+    mounted.unmount();
+
+    render(DesktopPreferencesSection);
+    const restored = screen.getByRole("combobox", { name: "Wrap lines" });
+    await waitFor(() => expect(restored).toHaveDisplayValue("Always"));
+    await fireEvent.change(restored, { target: { value: "never" } });
+    await waitFor(() => expect(writes.at(-1)).toEqual(["Menlo", 13, "never"]));
+  });
+
+  it("keeps the last wrap choice when switching back during a save", async () => {
+    const settings = desktopSettings("stable");
+    const firstSave = deferred<typeof settings>();
+    const writes: unknown[] = [];
+    initializeStatefulModule(async (method, args) => {
+      if (method === "getDesktopSettings") return settings;
+      if (method === "setDesktopCodePreferences") {
+        writes.push(args[2]);
+        return writes.length === 1 ? firstSave.promise : settings;
+      }
+      throw new Error(`Unexpected desktop RPC: ${method}`);
+    });
+
+    render(DesktopPreferencesSection);
+    const picker = screen.getByRole("combobox", { name: "Wrap lines" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await fireEvent.change(picker, { target: { value: "always" } });
+    await fireEvent.change(picker, { target: { value: "markdown" } });
+    expect(writes).toEqual(["always"]);
+    firstSave.resolve({ ...settings, editorLineWrap: "always" });
+    await waitFor(() => expect(writes).toEqual(["always", "markdown"]));
+    expect(picker).toHaveDisplayValue("Markdown only");
   });
 
   it("saves editor and terminal cursor blink independently", async () => {

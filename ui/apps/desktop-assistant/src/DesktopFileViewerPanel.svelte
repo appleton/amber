@@ -18,6 +18,7 @@
     requestDesktopImageAttachment,
     showDesktopContextMenu,
     type DesktopImageContextMenuRPC,
+    type DesktopEditorLineWrap,
     type DesktopFileViewerPanelProps,
     type DesktopOpenDiffTabEventDetail,
   } from "@camber/features/acp";
@@ -143,6 +144,10 @@
   let fileOpeners = $state<DesktopFileOpener[]>([]);
   let codeFontFamily = $state(normalizeCodeFontFamily(initialCodeFontFamily));
   let codeFontSize = $state(normalizeCodeFontSize(initialCodeFontSize));
+  let editorLineWrap = $state<DesktopEditorLineWrap>("markdown");
+  const wrap = $derived(
+    editorLineWrap === "always" || (editorLineWrap === "markdown" && isMarkdownPath(path)),
+  );
   let editorCursorBlink = $state(true);
   let loadVersion = 0;
   let gitDecorationsToken = 0;
@@ -309,7 +314,13 @@
   });
 
   $effect(() => {
-    if (!editorSettingsLoaded || loadState !== "ready" || viewerMode !== "text") return;
+    if (
+      !editorSettingsLoaded ||
+      editSession.expired ||
+      loadState !== "ready" ||
+      viewerMode !== "text"
+    )
+      return;
     if ((useNeovim && !dirty) || (dirty && editSession.neovimID)) {
       untrack(() => void startNeovim());
     } else if (!useNeovim && !dirty) {
@@ -373,6 +384,13 @@
     gitDecorations = emptyGitDecorations();
     hasGitChanges = false;
     onFileContextChange?.({ path: nextPath });
+    const imagePath = isPreviewableImagePath(nextPath);
+    if (!isRemote || !imagePath) {
+      editorSettings ??= (isRemote ? settingsRpc.getDesktopSettings() : getDesktopSettings())
+        .then(applyDesktopSettings)
+        .catch((error) => console.debug("Unable to load desktop editor settings", error))
+        .finally(() => (editorSettingsLoaded = true));
+    }
     if (editSession.expired && editSession.draft) {
       savedContent = editSession.draft.original;
       codeContent = editSession.draft.contents;
@@ -380,13 +398,6 @@
       viewerMode = "text";
       loadState = "ready";
       return;
-    }
-    const imagePath = isPreviewableImagePath(nextPath);
-    if (!isRemote || !imagePath) {
-      editorSettings ??= (isRemote ? settingsRpc.getDesktopSettings() : getDesktopSettings())
-        .then(applyDesktopSettings)
-        .catch((error) => console.debug("Unable to load desktop editor settings", error))
-        .finally(() => (editorSettingsLoaded = true));
     }
 
     try {
@@ -984,6 +995,7 @@
     fileOpeners = settings.fileOpeners;
     codeFontFamily = normalizeCodeFontFamily(settings.codeFontFamily);
     codeFontSize = normalizeCodeFontSize(settings.codeFontSize);
+    editorLineWrap = settings.editorLineWrap ?? "markdown";
     editorCursorBlink = settings.editorCursorBlink ?? true;
   }
 
@@ -1000,10 +1012,6 @@
 
   function emptyGitDecorations(): GitGutterDecorations {
     return { added: [], modified: [], deletedAfter: [] };
-  }
-
-  function wordWrapForPath(nextPath: string): boolean {
-    return nextPath.toLowerCase().endsWith(".txt");
   }
 
   function releaseVideo() {
@@ -1147,7 +1155,7 @@
           }}
           onContentChange={neovim ? undefined : updateDraft}
           onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
-          wrap={wordWrapForPath(path)}
+          {wrap}
           fontFamily={codeFontFamily}
           fontSize={codeFontSize}
           cursorBlink={editorCursorBlink}

@@ -118,6 +118,8 @@ pub struct DesktopSettings {
     code_font_family: String,
     #[serde(default = "default_code_font_size")]
     code_font_size: u16,
+    #[serde(default)]
+    editor_line_wrap: DesktopEditorLineWrap,
     #[serde(default = "default_cursor_blink")]
     editor_cursor_blink: bool,
     #[serde(default)]
@@ -175,6 +177,7 @@ pub struct DesktopSettingsResponse {
     code_font_family: String,
     code_font_families: Vec<String>,
     code_font_size: u16,
+    editor_line_wrap: DesktopEditorLineWrap,
     editor_cursor_blink: bool,
     use_neovim: bool,
     terminal_font_family: String,
@@ -269,6 +272,15 @@ pub enum DesktopThemePreference {
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub enum DesktopEditorLineWrap {
+    Always,
+    Never,
+    #[default]
+    Markdown,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum DesktopTerminalCursorStyle {
     #[default]
     Block,
@@ -305,6 +317,7 @@ impl Default for DesktopSettings {
             chat_font_size: DEFAULT_CHAT_FONT_SIZE,
             code_font_family: default_code_font_family(),
             code_font_size: DEFAULT_CODE_FONT_SIZE,
+            editor_line_wrap: DesktopEditorLineWrap::default(),
             editor_cursor_blink: default_cursor_blink(),
             use_neovim: false,
             terminal_font_family: default_terminal_font_family(),
@@ -421,11 +434,13 @@ pub async fn set_desktop_code_preferences(
     app_handle: AppHandle,
     code_font_family: String,
     code_font_size: u16,
+    editor_line_wrap: DesktopEditorLineWrap,
 ) -> Result<DesktopSettingsResponse, String> {
     let settings = set_code_preferences(
         read_settings(&app_handle)?,
         &code_font_family,
         code_font_size,
+        editor_line_wrap,
     )?;
     write_and_emit_settings(&app_handle, settings).await
 }
@@ -2056,9 +2071,11 @@ fn set_code_preferences(
     mut settings: DesktopSettings,
     code_font_family: &str,
     code_font_size: u16,
+    editor_line_wrap: DesktopEditorLineWrap,
 ) -> Result<DesktopSettings, String> {
     settings.code_font_family = normalize_code_font_family(code_font_family)?;
     settings.code_font_size = normalize_code_font_size(code_font_size)?;
+    settings.editor_line_wrap = editor_line_wrap;
     Ok(settings)
 }
 
@@ -2123,6 +2140,7 @@ fn settings_response_with_openers(
         code_font_families: code_font_families_for_setting(&settings.code_font_family),
         code_font_family: settings.code_font_family,
         code_font_size: settings.code_font_size,
+        editor_line_wrap: settings.editor_line_wrap,
         editor_cursor_blink: settings.editor_cursor_blink,
         use_neovim: settings.use_neovim,
         terminal_font_families: code_font_families_for_setting(&settings.terminal_font_family),
@@ -3492,6 +3510,7 @@ mod tests {
 
         assert_eq!(settings.code_font_family, DEFAULT_CODE_FONT_FAMILY);
         assert_eq!(settings.code_font_size, DEFAULT_CODE_FONT_SIZE);
+        assert_eq!(settings.editor_line_wrap, DesktopEditorLineWrap::Markdown);
         assert!(settings.editor_cursor_blink);
     }
 
@@ -3648,11 +3667,18 @@ mod tests {
             ..DesktopSettings::default()
         };
 
-        let updated = set_code_preferences(settings, "  JetBrains Mono, monospace  ", 15).unwrap();
+        let updated = set_code_preferences(
+            settings,
+            "  JetBrains Mono, monospace  ",
+            15,
+            DesktopEditorLineWrap::Always,
+        )
+        .unwrap();
 
         assert_eq!(updated.theme_preference, DesktopThemePreference::Dark);
         assert_eq!(updated.code_font_family, "JetBrains Mono, monospace");
         assert_eq!(updated.code_font_size, 15);
+        assert_eq!(updated.editor_line_wrap, DesktopEditorLineWrap::Always);
     }
 
     #[test]
@@ -3671,7 +3697,12 @@ mod tests {
 
     #[test]
     fn code_preferences_reject_empty_font_family() {
-        let result = set_code_preferences(DesktopSettings::default(), "  ", DEFAULT_CODE_FONT_SIZE);
+        let result = set_code_preferences(
+            DesktopSettings::default(),
+            "  ",
+            DEFAULT_CODE_FONT_SIZE,
+            DesktopEditorLineWrap::Never,
+        );
 
         assert!(result.is_err());
     }
@@ -3682,12 +3713,14 @@ mod tests {
             DesktopSettings::default(),
             DEFAULT_CODE_FONT_FAMILY,
             MIN_CODE_FONT_SIZE - 1,
+            DesktopEditorLineWrap::Never,
         )
         .is_err());
         assert!(set_code_preferences(
             DesktopSettings::default(),
             DEFAULT_CODE_FONT_FAMILY,
             MAX_CODE_FONT_SIZE + 1,
+            DesktopEditorLineWrap::Never,
         )
         .is_err());
     }

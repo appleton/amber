@@ -50,6 +50,7 @@ export {
 export {
   DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
   type DesktopConfirmWindowCloseDetail,
+  type DesktopEditorLineWrap,
   type DesktopFileViewerPanelProps,
 } from "./components/chat/desktopFileViewerPanel";
 export {
