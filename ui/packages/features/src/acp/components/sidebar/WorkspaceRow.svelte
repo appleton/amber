@@ -228,11 +228,22 @@
             <ConversationStatus {...collapsedStatus} workingLabel="Workspace responding" />
           </span>
         {/if}
+        <button
+          type="button"
+          class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative hidden size-6 shrink-0 items-center justify-center rounded-[6px] last:-mr-1 focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex group-has-[:focus-visible]/wthead:flex"
+          aria-label={`New conversation in ${heading}`}
+          title="New Conversation"
+          disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
+          onclick={onNewConversation}
+          oncontextmenu={suppressContextMenu}
+        >
+          <Icon name="new" size={14} />
+        </button>
         {#if worktree.isWorktree}
           <button
             type="button"
             class={[
-              "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:opacity-50",
+              "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative -mr-1 size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:opacity-50",
               worktree.deleteRequested
                 ? "flex"
                 : "hidden group-hover/wthead:flex group-has-[:focus-visible]/wthead:flex",
@@ -250,17 +261,6 @@
             {/if}
           </button>
         {/if}
-        <button
-          type="button"
-          class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative -mr-1 hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex group-has-[:focus-visible]/wthead:flex"
-          aria-label={`New conversation in ${heading}`}
-          title="New Conversation"
-          disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
-          onclick={onNewConversation}
-          oncontextmenu={suppressContextMenu}
-        >
-          <Icon name="new" size={14} />
-        </button>
       </div>
     {/if}
   </div>
