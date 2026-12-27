@@ -4095,7 +4095,7 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledTimes(1);
   });
 
-  it("switches to a root draft while deleting a worktree with the active conversation", async () => {
+  it("selects the main checkout above the active worktree during deletion", async () => {
     const currentSession = conversationSummary(
       "s-current",
       "/tmp/project-a/worktree",
@@ -4119,22 +4119,14 @@ Workspace: \`/tmp/project-a\`
 
     await fireEvent.click(await screen.findByText("Current conversation"));
     repositories.setSessionPrompting("s-current", true);
-    repositories.acpRepo.createSession.mockClear();
 
     vi.useFakeTimers();
     try {
       await fireEvent.click(screen.getByRole("button", { name: "Delete workspace worktree" }));
       expect(screen.getByText("Deleting workspace...")).toBeInTheDocument();
-      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        "/tmp/project-a",
-        "poolside",
-        null,
-      );
-      expect(repositories.acpRepo.createSession).not.toHaveBeenCalledWith(
-        "/tmp/project-a/worktree",
-        "poolside",
-        null,
-      );
+      expect(
+        screen.getByRole("button", { name: "Main checkout", current: true }),
+      ).toBeInTheDocument();
       expect(repositories.acpRepo.cancel).not.toHaveBeenCalled();
       expect(repositories.acpWorktreeRepo.removeWorktree).not.toHaveBeenCalled();
 
@@ -4150,13 +4142,9 @@ Workspace: \`/tmp/project-a\`
     expect(vi.mocked(repositories.acpRepo.cancel).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(repositories.acpWorktreeRepo.removeWorktree).mock.invocationCallOrder[0],
     );
-    await waitFor(() =>
-      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        "/tmp/project-a",
-        "poolside",
-        null,
-      ),
-    );
+    expect(
+      screen.getByRole("button", { name: "Main checkout", current: true }),
+    ).toBeInTheDocument();
     expect(repositories.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledTimes(1);
   });
@@ -4169,18 +4157,28 @@ Workspace: \`/tmp/project-a\`
     );
     const repositories = new TestRepositories({
       projects: [
+        project("/tmp/other"),
         project("/tmp/project-a"),
+        project("/tmp/project-a/previous", {
+          isWorktree: true,
+          parentPath: "/tmp/project-a",
+          displayOrder: 1,
+        }),
         project("/tmp/project-a/worktree", {
+          displayOrder: 2,
           isWorktree: true,
           parentPath: "/tmp/project-a",
         }),
       ],
-      conversations: [currentSession],
+      conversations: [
+        currentSession,
+        conversationSummary("s-previous", "/tmp/project-a/previous", "Previous conversation"),
+      ],
     });
 
     await renderDesktopPanel({
       repositories,
-      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/other" }),
     });
 
     await fireEvent.click(await screen.findByText("Worktree conversation to restore"));
@@ -4188,6 +4186,7 @@ Workspace: \`/tmp/project-a\`
     vi.useFakeTimers();
     try {
       await fireEvent.click(screen.getByRole("button", { name: "Delete workspace worktree" }));
+      expect(screen.getByRole("button", { name: "previous", current: true })).toBeInTheDocument();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting workspace..." }));
       await tick();
       await vi.advanceTimersByTimeAsync(3000);

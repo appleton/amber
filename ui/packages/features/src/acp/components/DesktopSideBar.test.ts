@@ -188,7 +188,40 @@ it("assigns the first nine available workspaces, including empty ones, in saved 
   await fireEvent.keyUp(window, { key: "Meta" });
 });
 
-it("skips offline and blocked workspaces when numbering visible headings", async () => {
+it.each([
+  ["/first", "/second"],
+  ["/second", "/first"],
+  ["/last", "/repo"],
+])(
+  "selects a neighbor in saved workspace order when deleting %s without a chat",
+  async (path, next) => {
+    localStorage.setItem(
+      "camber.desktop.workspaceSlots.v1",
+      JSON.stringify([[JSON.stringify(["local", "/repo"]), 2]]),
+    );
+    const onSelectWorkspace = vi.fn();
+    render(Harness, {
+      props: {
+        projects: [
+          project("/other"),
+          project("/repo"),
+          worktree("/last", "/repo", { displayOrder: 3 }),
+          worktree("/first", "/repo", { displayOrder: 1 }),
+          worktree("/second", "/repo", { displayOrder: 2 }),
+        ],
+        conversations: [],
+        activeWorkspace: { hostId: "local", workspacePath: path },
+        onSelectWorkspace,
+      },
+    });
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Delete workspace " + path.slice(1) }),
+    );
+    expect(onSelectWorkspace).toHaveBeenCalledExactlyOnceWith("local", next, []);
+  },
+);
+
+it("skips unavailable workspaces for shortcuts and selection after deletion", async () => {
   const { model } = remoteModel();
   const server = { id: "server", name: "Server", transport: "ssh" as const, url: "" };
   model.catalogs = [
@@ -203,8 +236,8 @@ it("skips offline and blocked workspaces when numbering visible headings", async
       state: {
         projects: [
           project("/repo"),
-          worktree("/creating", "/repo", { busy: "creating" }),
-          worktree("/ready", "/repo", { busy: "running_setup" }),
+          worktree("/creating", "/repo", { busy: "creating", displayOrder: 1 }),
+          worktree("/ready", "/repo", { busy: "running_setup", displayOrder: 2 }),
         ],
         conversations: [],
       },
@@ -215,6 +248,7 @@ it("skips offline and blocked workspaces when numbering visible headings", async
     props: {
       projects: [],
       conversations: [],
+      activeWorkspace: { hostId: "server", workspacePath: "/ready" },
       onSelectWorkspace,
       federation: {
         model,
@@ -231,6 +265,9 @@ it("skips offline and blocked workspaces when numbering visible headings", async
     ["server", "/repo", []],
     ["server", "/ready", []],
   ]);
+  onSelectWorkspace.mockClear();
+  await fireEvent.click(screen.getByRole("button", { name: "Delete workspace ready on Server" }));
+  expect(onSelectWorkspace).toHaveBeenCalledExactlyOnceWith("server", "/repo", []);
 });
 
 it("drags Main checkout below a worktree and restores its position on remount", async () => {
@@ -670,6 +707,17 @@ describe("federated sidebar", () => {
 
     const remove = () => screen.getByRole("button", { name: "Delete workspace wt on Server" });
 
+    it("selects the preceding remote checkout only when that host's workspace is active", async () => {
+      const { view, props } = setup({ hostId: "server", conversationId: "branch" });
+      await view.rerender({ activeWorkspace: { hostId: "server", workspacePath: "/wt" } });
+      await fireEvent.click(remove());
+      expect(props.onSelectWorkspace).toHaveBeenCalledExactlyOnceWith("server", "/repo", [
+        "same",
+        "kid",
+      ]);
+      expect(props.onActiveConversationIdChange).not.toHaveBeenCalled();
+    });
+
     it.each(["replacement", "another-chat"])(
       "undo respects the current selection (%s)",
       async (activeConversationId) => {
@@ -696,9 +744,10 @@ describe("federated sidebar", () => {
     );
 
     it("hides the row immediately and lets Cancel undo deletion without a confirmation", async () => {
-      const { editWorkspace } = setup();
+      const { editWorkspace, props } = setup();
       vi.useFakeTimers();
       await fireEvent.click(remove());
+      expect(props.onSelectWorkspace).not.toHaveBeenCalled();
       expect(screen.queryByText("Delete workspace?")).toBeNull();
       expect(screen.queryByText("Title branch")).toBeNull();
       expect(screen.getByText("Remote parent")).toBeVisible();
