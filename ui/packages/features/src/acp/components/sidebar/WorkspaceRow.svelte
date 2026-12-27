@@ -63,7 +63,7 @@
     sidebar.renameTarget?.kind === "branch" &&
       sidebar.renameTarget.path === worktree.path &&
       sidebar.renameTarget.hostId === host?.id
-      ? sidebar.renameTarget.branch
+      ? sidebar.renameTarget
       : undefined,
   );
   const offline = $derived(!!host && !host.online);
@@ -152,7 +152,8 @@
         {#if editingBranch}
           <span class="flex min-w-0 flex-1">
             <RenamableLabel
-              value={editingBranch}
+              value={editingBranch.branch}
+              selectionStart={editingBranch.selectionStart}
               ariaLabel="Rename branch"
               onSubmit={(name) => sidebar.commitRename(name)}
               onCancel={() => sidebar.cancelRename()}
