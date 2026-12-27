@@ -406,6 +406,12 @@
   // right, and the active pane translates into place in time with the mode
   // switch thumb.
   let changesViewActive = $derived(viewMode === "changes" && canLoad);
+  // Defer the full per-file status until Changes is actually visible. Keep
+  // it mounted afterwards so toggling back to the tree preserves drafts.
+  let mountedChangesRoot = $state<string>();
+  $effect(() => {
+    if (active && changesViewActive) mountedChangesRoot = rootPath;
+  });
   let changesViewElement = $state<HTMLElement>();
   let commitMessageFocusToken = 0;
   let commitMessageFocusRequest = $state(0);
@@ -453,7 +459,7 @@
   // so they drift upward during build/agent bursts. This tracker reconciles
   // the tree's gitStatus (and the counts) with real `git status` output,
   // debounced and token-guarded (no polling).
-  const gitChanges = new DesktopGitChangesState();
+  const gitChanges = new DesktopGitChangesState(undefined, "tree");
   onMount(() => () => gitChanges.dispose());
   $effect(() => {
     gitChanges.setWorktreePath(canLoad ? rootPath : undefined);
@@ -1613,10 +1619,14 @@
 
   function entryHasGitChanges(entry: DesktopFileTreeEntry): boolean {
     if (entry.kind !== "file" || entry.gitIgnored) return false;
-    const status = latestFileTree?.gitStatus.find(
-      (candidate) => candidate.path === entry.relativePath,
-    )?.status;
-    return status !== undefined && CHANGED_GIT_STATUSES.has(status);
+    return (
+      latestFileTree?.gitStatus.some(
+        ({ path, status }) =>
+          CHANGED_GIT_STATUSES.has(status) &&
+          (path === entry.relativePath ||
+            (status === "untracked" && path.endsWith("/") && entry.relativePath.startsWith(path))),
+      ) ?? false
+    );
   }
 
   /**
@@ -1871,8 +1881,8 @@
     />
   {/if}
 
-  <!-- The two views cross-fade sequentially (out first, in second). Both
-       panes stay mounted: the tree keeps its model, expansion state, and
+  <!-- The two views cross-fade sequentially (out first, in second). After
+       first use both panes stay mounted: the tree keeps its model, expansion state, and
        watcher wiring across toggles (rebuilding it on every toggle would
        cost far more than keeping it), and the changes list keeps its loaded
        status, so neither side flashes a spinner mid-fade. The hidden pane is
@@ -1914,7 +1924,9 @@
         class="desktop-files-tree-pane desktop-files-tree-changes-view"
         inert={!changesViewActive}
       >
-        <DesktopChangesList worktreePath={rootPath} focusRequest={commitMessageFocusRequest} />
+        {#if (active && changesViewActive) || mountedChangesRoot === rootPath}
+          <DesktopChangesList worktreePath={rootPath} focusRequest={commitMessageFocusRequest} />
+        {/if}
       </div>
     {/if}
   </div>

@@ -7,7 +7,7 @@ import {
   type GitStatusOutput,
 } from "@camber/helperapi";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import DesktopChangesList from "./DesktopChangesList.svelte";
 import {
   DESKTOP_OPEN_DIFF_TAB_EVENT,
@@ -41,6 +41,20 @@ function gitStatus(): GitStatusOutput {
     deletions: 0,
   };
 }
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    vi.fn().mockImplementation(() => ({
+      observe: vi.fn(),
+      unobserve: vi.fn(),
+      disconnect: vi.fn(),
+    })),
+  );
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

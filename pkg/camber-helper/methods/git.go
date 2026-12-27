@@ -72,14 +72,29 @@ type GitStatusOutput struct {
 	Unstaged   []GitFileChange `json:"unstaged"`
 	Untracked  []GitFileChange `json:"untracked"`
 	StashCount int             `json:"stashCount"`
+	// ChangeCount replaces the file arrays in summary responses. A partially
+	// staged path counts once in each section, as in the desktop footer.
+	ChangeCount int `json:"changeCount,omitempty"`
+	// LineStatsOmitted distinguishes a skipped line scan from a real +0/-0.
+	LineStatsOmitted bool `json:"lineStatsOmitted,omitempty"`
 	// Additions/Deletions are total changed lines versus HEAD (staged +
 	// unstaged + untracked, binary files excluded) for +n/−n summaries.
 	Additions int `json:"additions"`
 	Deletions int `json:"deletions"`
 }
 
+type GitStatusView string
+
+const (
+	GitStatusViewSummary GitStatusView = "summary"
+	GitStatusViewTree    GitStatusView = "tree"
+)
+
 type GitStatusParams struct {
-	Path string `json:"path"`
+	// Summary omits file lists. Tree groups untracked directories and skips
+	// line totals. The default returns individual paths for staging.
+	View GitStatusView `json:"view,omitempty"`
+	Path string        `json:"path"`
 }
 
 func (p GitStatusParams) MethodName() string { return GitStatusMethod }

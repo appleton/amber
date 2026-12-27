@@ -114,7 +114,7 @@
     | { status: "error"; message: string }
     | { status: "ready"; git: GitStatusOutput };
 
-  let loadState = $state<LoadState>({ status: "loading" });
+  let loadState = $state.raw<LoadState>({ status: "loading" });
   let loadToken = 0;
   let commitMessage = $state("");
   let commitSubjectRemaining = $derived(commitSubjectCharactersRemaining(commitMessage));
@@ -157,6 +157,23 @@
   // Row highlighted as selected (last clicked / Review Diff bridge target).
   let selectedPath = $state<string | undefined>(undefined);
 
+  // Fixed-height rows let us find the visible slice without measuring or
+  // walking the entire list on every scroll. Bound even the first frame,
+  // before the scroller's height is known.
+  const ROW_HEIGHT = 26;
+  const OVERSCAN = 12;
+  let scrollTop = $state(0);
+  let viewportHeight = $state(0);
+  const rows = $derived(loadState.status === "ready" ? changedRows(loadState.git) : []);
+  const visibleCount = $derived(Math.ceil(viewportHeight / ROW_HEIGHT) + 1);
+  const firstRow = $derived(
+    Math.max(
+      0,
+      Math.min(Math.floor(scrollTop / ROW_HEIGHT), rows.length - visibleCount) - OVERSCAN,
+    ),
+  );
+  const endRow = $derived(Math.min(rows.length, firstRow + visibleCount + 2 * OVERSCAN));
+
   function changedRows(git: GitStatusOutput): ChangedRow[] {
     const staged = new Set(git.staged.map((file) => file.path));
     const rows = new Map<string, ChangedRow>();
@@ -195,6 +212,8 @@
   }
 
   function applyStatus(git: GitStatusOutput): void {
+    // The clean state removes the scroller. Its replacement starts at the top.
+    if (!git.isRepo || totalChanges(git) === 0) scrollTop = 0;
     loadState = { status: "ready", git };
     cacheStatus(hostId, worktreePath, git);
     onChangedCountChange?.(git.isRepo ? totalChanges(git) : 0);
@@ -250,6 +269,7 @@
   $effect(() => {
     const path = worktreePath;
     untrack(() => {
+      scrollTop = 0;
       actionError = undefined;
       pendingMenuDiscard = undefined;
       selectedPath = undefined;
@@ -689,63 +709,79 @@
         <p>Working tree clean.</p>
       </div>
     {:else}
-      <div class="changes-list-scroll">
-        <ul class="changes-list-files">
-          {#each changedRows(git) as row (row.path)}
-            <li class="changes-list-file" class:is-selected={selectedPath === row.path}>
-              <button
-                type="button"
-                class="changes-list-file-main"
-                onclick={() => handleRowClick(row)}
-                ondblclick={() => handleRowDoubleClick(row)}
-                onkeydown={(event) => {
-                  // Space toggles staging from the keyboard; Enter keeps the
-                  // default click → open diff.
-                  if (event.key === " ") {
+      {#key worktreePath}
+        <div
+          class="changes-list-scroll"
+          bind:clientHeight={viewportHeight}
+          onscroll={(event) => (scrollTop = event.currentTarget.scrollTop)}
+        >
+          <ul
+            class="changes-list-files"
+            style:padding-top={`${firstRow * ROW_HEIGHT}px`}
+            style:padding-bottom={`${(rows.length - endRow) * ROW_HEIGHT}px`}
+          >
+            {#each rows.slice(firstRow, endRow) as row, index (row.path)}
+              <li
+                class="changes-list-file"
+                class:is-selected={selectedPath === row.path}
+                style:height={`${ROW_HEIGHT}px`}
+                aria-posinset={firstRow + index + 1}
+                aria-setsize={rows.length}
+              >
+                <button
+                  type="button"
+                  class="changes-list-file-main"
+                  onclick={() => handleRowClick(row)}
+                  ondblclick={() => handleRowDoubleClick(row)}
+                  onkeydown={(event) => {
+                    // Space toggles staging from the keyboard; Enter keeps the
+                    // default click → open diff.
+                    if (event.key === " ") {
+                      event.preventDefault();
+                      toggleRow(row);
+                    }
+                  }}
+                  oncontextmenu={(event) => openContextMenu(event, row.file, row.staged)}
+                  title={rowTooltip(row)}
+                >
+                  <span class="changes-list-file-icon">
+                    <Icon type="file" name={row.path} size={16} />
+                  </span>
+                  <span
+                    class="changes-list-file-name"
+                    class:is-deleted-name={row.file.status === "deleted"}
+                  >
+                    {fileName(row.path)}
+                  </span>
+                  {#if fileDir(row.path)}
+                    <span class="changes-list-file-dir">{fileDir(row.path)}</span>
+                  {/if}
+                  <span
+                    class={["changes-list-file-status", statusClass(row.file.status)]}
+                    title={statusTitle(row.file.status)}
+                  >
+                    {statusLetter(row.file.status)}
+                  </span>
+                </button>
+                <input
+                  type="checkbox"
+                  class="changes-list-file-checkbox"
+                  checked={row.staged}
+                  indeterminate={row.partial}
+                  aria-label={checkboxLabel(row)}
+                  title={checkboxLabel(row)}
+                  onclick={(event) => {
+                    // Controlled: the checkbox reflects the loaded git status,
+                    // never an optimistic flip that a failed action would strand.
                     event.preventDefault();
                     toggleRow(row);
-                  }
-                }}
-                oncontextmenu={(event) => openContextMenu(event, row.file, row.staged)}
-                title={rowTooltip(row)}
-              >
-                <span class="changes-list-file-icon">
-                  <Icon type="file" name={row.path} size={16} />
-                </span>
-                <span
-                  class="changes-list-file-name"
-                  class:is-deleted-name={row.file.status === "deleted"}
-                >
-                  {fileName(row.path)}
-                </span>
-                {#if fileDir(row.path)}
-                  <span class="changes-list-file-dir">{fileDir(row.path)}</span>
-                {/if}
-                <span
-                  class={["changes-list-file-status", statusClass(row.file.status)]}
-                  title={statusTitle(row.file.status)}
-                >
-                  {statusLetter(row.file.status)}
-                </span>
-              </button>
-              <input
-                type="checkbox"
-                class="changes-list-file-checkbox"
-                checked={row.staged}
-                indeterminate={row.partial}
-                aria-label={checkboxLabel(row)}
-                title={checkboxLabel(row)}
-                onclick={(event) => {
-                  // Controlled: the checkbox reflects the loaded git status,
-                  // never an optimistic flip that a failed action would strand.
-                  event.preventDefault();
-                  toggleRow(row);
-                }}
-              />
-            </li>
-          {/each}
-        </ul>
-      </div>
+                  }}
+                />
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/key}
     {/if}
 
     <footer class="changes-list-commit">
@@ -897,7 +933,6 @@
     position: relative;
     display: flex;
     align-items: center;
-    height: 26px;
     margin: 0 4px;
     border-radius: 6px;
     line-height: 26px;

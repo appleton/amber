@@ -38,6 +38,7 @@ resources/VERSION
 
 # files generated
 node_modules
+.pnpm-store/
 build
 ui/**/dist/
 ui/**/tsconfig.build.tsbuildinfo

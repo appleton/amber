@@ -28,7 +28,7 @@
     let cancelled = false;
     git = null;
     if (host) return;
-    camberGitStatus({ path: currentPath })
+    camberGitStatus({ path: currentPath, view: "summary" })
       .then((status) => {
         if (!cancelled) git = status;
       })
@@ -67,10 +67,13 @@
   <span class="min-w-0 truncate">{name}</span>
   {#if git?.isRepo}
     <span class="ml-auto flex shrink-0 items-center gap-1">
-      <DiffLineCount count={additions} type="addition" size="xs" />
-      <DiffLineCount count={deletions} type="deletion" size="xs" />
-      {#if clean}
+      {#if git.lineStatsOmitted}
+        {git.changeCount?.toLocaleString()} changes
+      {:else if clean}
         <span class="text-psx-foreground-tertiary text-[12px]/[16px]">No changes</span>
+      {:else}
+        <DiffLineCount count={additions} type="addition" size="xs" />
+        <DiffLineCount count={deletions} type="deletion" size="xs" />
       {/if}
     </span>
   {/if}

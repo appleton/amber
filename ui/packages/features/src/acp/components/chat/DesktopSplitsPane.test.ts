@@ -342,10 +342,24 @@ describe("DesktopSplitsPane subagent tabs", () => {
       expect(remoteSend).toHaveBeenCalledWith("listDirectoryTree", ["/workspace", false]),
     );
     expect(localSend).not.toHaveBeenCalledWith("listDirectoryTree", expect.anything());
-    expect(remoteSend).toHaveBeenCalledWith("jsonrpc", [
+    for (const statusView of ["summary", "tree"]) {
+      expect(remoteSend).toHaveBeenCalledWith("jsonrpc", [
+        "camber/git/status",
+        { path: "/workspace", view: statusView },
+      ]);
+    }
+    // Opening Files must not load the hidden Changes list.
+    expect(remoteSend).not.toHaveBeenCalledWith("jsonrpc", [
       "camber/git/status",
       { path: "/workspace" },
     ]);
+    await fireEvent.click(view.getByRole("radio", { name: "Changes" }));
+    await waitFor(() =>
+      expect(remoteSend).toHaveBeenCalledWith("jsonrpc", [
+        "camber/git/status",
+        { path: "/workspace" },
+      ]),
+    );
     expect(localCall).not.toHaveBeenCalledWith("camber/git/status", expect.anything());
   });
 
