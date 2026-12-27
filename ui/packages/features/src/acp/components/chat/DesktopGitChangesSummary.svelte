@@ -15,6 +15,7 @@
   interface Props {
     /** Changed files (staged + unstaged + untracked). */
     files: number;
+    lineStatsOmitted?: boolean;
     /** Total added lines vs HEAD, with untracked text files as full additions. */
     additions: number;
     /** Total deleted lines vs HEAD (git numstat). */
@@ -31,6 +32,7 @@
 
   let {
     files,
+    lineStatsOmitted = false,
     additions,
     deletions,
     branch,
@@ -61,7 +63,7 @@
       <Icon name="git-branch" size={12} aria-hidden="true" class="shrink-0" />
     {/if}
   </button>
-  {#if files > 0 && (additions > 0 || deletions > 0)}
+  {#if files > 0 && (lineStatsOmitted || additions > 0 || deletions > 0)}
     <button
       type="button"
       class="changes-summary-diff-stats"
@@ -69,8 +71,12 @@
       style:cursor="default"
       onclick={() => onOpenDiff()}
     >
-      <DiffLineCount count={additions} type="addition" size="xs" />
-      <DiffLineCount count={deletions} type="deletion" size="xs" />
+      {#if lineStatsOmitted}
+        {files.toLocaleString()} changes
+      {:else}
+        <DiffLineCount count={additions} type="addition" size="xs" />
+        <DiffLineCount count={deletions} type="deletion" size="xs" />
+      {/if}
     </button>
   {/if}
 </div>

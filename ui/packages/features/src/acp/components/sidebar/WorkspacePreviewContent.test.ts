@@ -38,6 +38,15 @@ describe("WorkspacePreviewContent", () => {
     github.branchFor.mockReturnValue("");
   });
 
+  it("does not label a large workspace as clean when line totals are skipped", async () => {
+    helperapi.camberGitStatus.mockResolvedValue(
+      gitStatus({ changeCount: 44599, lineStatsOmitted: true }),
+    );
+    render(WorkspacePreviewContent, { props: { path, name: "sidebar" } });
+    expect(await screen.findByText(`${(44599).toLocaleString()} changes`)).toBeVisible();
+    expect(screen.queryByText("No changes")).toBeNull();
+  });
+
   it("identifies the remote host without looking up its path on this Mac", () => {
     const host = {
       id: "remote",
@@ -103,6 +112,6 @@ describe("WorkspacePreviewContent", () => {
     expect(await screen.findByText("main")).toBeInTheDocument();
     expect(screen.getByText("camber").parentElement).toHaveTextContent("4 additions");
     expect(screen.getByTitle("/repo")).toBeInTheDocument();
-    expect(helperapi.camberGitStatus).toHaveBeenCalledWith({ path: "/repo" });
+    expect(helperapi.camberGitStatus).toHaveBeenCalledWith({ path: "/repo", view: "summary" });
   });
 });

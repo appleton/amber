@@ -45,6 +45,13 @@ describe("DesktopGitChangesState", () => {
     vi.useRealTimers();
   });
 
+  it("uses the helper count without needing the file lists", async () => {
+    mockGitStatus.mockResolvedValue(gitStatus({ changeCount: 44599, lineStatsOmitted: true }));
+    state.setWorktreePath("/large");
+    await flushMicrotasks();
+    expect(state.changedFileCount).toBe(44599);
+  });
+
   it("refreshes immediately when pointed at a worktree and exposes counts", async () => {
     mockGitStatus.mockResolvedValue(
       gitStatus({
@@ -57,7 +64,7 @@ describe("DesktopGitChangesState", () => {
     state.setWorktreePath("/repo");
     await flushMicrotasks();
 
-    expect(mockGitStatus).toHaveBeenCalledWith({ path: "/repo" });
+    expect(mockGitStatus).toHaveBeenCalledWith({ path: "/repo", view: "summary" });
     expect(state.changedFileCount).toBe(3);
   });
 

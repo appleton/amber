@@ -13,6 +13,25 @@ beforeAll(() => {
 });
 
 describe("DesktopGitChangesSummary", () => {
+  it("keeps Review Diff accessible when the helper skipped line totals", async () => {
+    const onOpenDiff = vi.fn();
+    const { getByTitle } = render(DesktopGitChangesSummary, {
+      props: {
+        files: 44599,
+        additions: 0,
+        deletions: 0,
+        lineStatsOmitted: true,
+        branch: "main",
+        onReview: vi.fn(),
+        onOpenDiff,
+      },
+    });
+    const stats = getByTitle("Review Diff...");
+    expect(stats).toHaveTextContent(`${(44599).toLocaleString()} changes`);
+    await fireEvent.click(stats);
+    expect(onOpenDiff).toHaveBeenCalledOnce();
+  });
+
   it("uses the translucent popover treatment when it floats on desktop", () => {
     const { getByTestId } = render(DesktopGitChangesSummary, {
       props: {

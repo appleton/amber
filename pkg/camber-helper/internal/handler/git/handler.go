@@ -32,7 +32,7 @@ func NewServer() *Server {
 
 // Status returns the working-tree status for a worktree path.
 func (s *Server) Status(ctx context.Context, params *methods.GitStatusParams, _ *glsp.Context) (*methods.GitStatusOutput, error) {
-	return status(ctx, params.Path)
+	return statusForView(ctx, params.Path, params.View)
 }
 
 // DiffFile returns the unified diff for one file, staged or unstaged.

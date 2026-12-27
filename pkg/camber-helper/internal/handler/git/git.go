@@ -101,8 +101,15 @@ func gitEnv() []string {
 	return append(gitenv.WithoutOverrides(os.Environ()), "GIT_OPTIONAL_LOCKS=0")
 }
 
-// status assembles the full GitStatusOutput for a worktree path.
+// A status refresh runs on conversation switches and watcher events. Above
+// this many changes leave line counting to the explicitly opened diff.
+const maxStatusLineChanges = 1000
+
 func status(ctx context.Context, dir string) (*methods.GitStatusOutput, error) {
+	return statusForView(ctx, dir, "")
+}
+
+func statusForView(ctx context.Context, dir string, view methods.GitStatusView) (*methods.GitStatusOutput, error) {
 	inside, err := gitOutput(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(inside) != "true" {
 		// Not a repo (or git missing): report a benign non-repo status rather
@@ -129,12 +136,32 @@ func status(ctx context.Context, dir string) (*methods.GitStatusOutput, error) {
 		prefix = strings.TrimSpace(out)
 	}
 
-	out, err := gitOutput(ctx, statusDir, "status", "--porcelain=v2", "--branch", "--untracked-files=all")
+	untrackedMode := "--untracked-files=all"
+	// Match the native tree's directory records. Keep individual paths for
+	// nested workspaces because Git can collapse the workspace itself.
+	if view == methods.GitStatusViewTree && prefix == "" {
+		untrackedMode = "--untracked-files=normal"
+	}
+	out, err := gitOutput(ctx, statusDir, "status", "--porcelain=v2", "--branch", untrackedMode)
 	if err != nil {
 		return nil, err
 	}
 	result := parsePorcelainV2(out)
 	rebaseOntoPrefix(result, prefix)
+
+	if view == methods.GitStatusViewTree {
+		result.LineStatsOmitted = true
+		return result, nil
+	}
+
+	changeCount := len(result.Staged) + len(result.Unstaged) + len(result.Untracked)
+	untracked := result.Untracked
+	if view == methods.GitStatusViewSummary {
+		result.ChangeCount = changeCount
+		result.Staged = []methods.GitFileChange{}
+		result.Unstaged = []methods.GitFileChange{}
+		result.Untracked = []methods.GitFileChange{}
+	}
 
 	stashList, err := gitOutput(ctx, dir, "stash", "list")
 	if err == nil {
@@ -143,6 +170,11 @@ func status(ctx context.Context, dir string) (*methods.GitStatusOutput, error) {
 				result.StashCount++
 			}
 		}
+	}
+
+	if changeCount > maxStatusLineChanges {
+		result.LineStatsOmitted = true
+		return result, nil
 	}
 
 	// Total +/− lines versus HEAD (staged + unstaged in one pass), scoped to
@@ -160,7 +192,7 @@ func status(ctx context.Context, dir string) (*methods.GitStatusOutput, error) {
 	// them as full additions. Count them with a fixed-size buffer so a large new
 	// file does not become a large helper allocation; binary files contribute no
 	// line total, matching numstat's behavior.
-	for _, file := range result.Untracked {
+	for _, file := range untracked {
 		lines, binary, err := countTextFileLines(ctx, filepath.Join(dir, filepath.FromSlash(file.Path)))
 		if err == nil && !binary {
 			result.Additions += lines

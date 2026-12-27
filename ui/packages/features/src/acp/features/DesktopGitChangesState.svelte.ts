@@ -53,11 +53,14 @@ export class DesktopGitChangesState {
   private readonly hostId: string;
   private readonly recent?: Map<string, GitStatusOutput>;
 
-  constructor(owner?: object) {
+  constructor(
+    owner?: object,
+    private readonly view: "summary" | "tree" = "summary",
+  ) {
     const { api, hostId } = getHostScope();
     this.api = api;
     this.hostId = hostId;
-    if (owner) {
+    if (owner && view === "summary") {
       const recentByOwner = recentByHost.get(api) ?? new WeakMap();
       this.recent = recentByOwner.get(owner) ?? new Map();
       recentByOwner.set(owner, this.recent);
@@ -65,7 +68,7 @@ export class DesktopGitChangesState {
     }
   }
 
-  private current = $state<GitStatusOutput | undefined>(undefined);
+  private current = $state.raw<GitStatusOutput | undefined>(undefined);
   private worktreePath: string | undefined;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshToken = 0;
@@ -84,7 +87,7 @@ export class DesktopGitChangesState {
   get changedFileCount(): number {
     const git = this.current;
     if (!git?.isRepo) return 0;
-    return git.staged.length + git.unstaged.length + git.untracked.length;
+    return git.changeCount ?? git.staged.length + git.unstaged.length + git.untracked.length;
   }
 
   /** Total added lines vs HEAD, including untracked text files. */
@@ -165,7 +168,7 @@ export class DesktopGitChangesState {
     if (!path) return;
     const token = ++this.refreshToken;
     void this.api
-      .camberGitStatus({ path })
+      .camberGitStatus({ path, view: this.view })
       .then((git) => {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         this.current = git;

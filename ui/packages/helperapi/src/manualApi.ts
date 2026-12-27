@@ -428,6 +428,9 @@ export interface GitStatusOutput {
   unstaged: GitFileChange[];
   untracked: GitFileChange[];
   stashCount: number;
+  /** Staged + unstaged + untracked entries when summary responses omit paths. */
+  changeCount?: number;
+  lineStatsOmitted?: boolean;
   /** Total added lines vs HEAD (staged + unstaged + untracked, binary files excluded). */
   additions: number;
   /** Total deleted lines vs HEAD (staged + unstaged + untracked, binary files excluded). */
@@ -435,6 +438,8 @@ export interface GitStatusOutput {
 }
 
 export interface GitStatusParams {
+  /** Summary omits paths. Tree groups untracked directories and skips line totals. */
+  view?: "summary" | "tree";
   path: string;
 }
 

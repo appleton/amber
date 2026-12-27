@@ -286,6 +286,65 @@ func TestStatusChanges(t *testing.T) {
 	assert.Equal(t, 1, out.Deletions)
 }
 
+func TestStatusSummaryAndTree(t *testing.T) {
+	dir := newTestRepo(t)
+	sub := filepath.Join(dir, "project")
+	require.NoError(t, os.MkdirAll(filepath.Join(sub, "new"), 0o755))
+	writeFile(t, dir, "outside.txt", "outside\n")
+	writeFile(t, sub, "new/file.txt", "one\ntwo\n")
+
+	server := NewServer()
+	summary, err := server.Status(t.Context(), &methods.GitStatusParams{
+		Path: sub, View: methods.GitStatusViewSummary,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "main", summary.Branch)
+	assert.Equal(t, 1, summary.ChangeCount)
+	assert.Empty(t, summary.Untracked)
+	assert.False(t, summary.LineStatsOmitted)
+	assert.Equal(t, 2, summary.Additions)
+
+	tree, err := server.Status(t.Context(), &methods.GitStatusParams{
+		Path: sub, View: methods.GitStatusViewTree,
+	}, nil)
+	require.NoError(t, err)
+	assert.True(t, tree.LineStatsOmitted)
+	assert.Equal(t, []methods.GitFileChange{{Path: "new/file.txt", Status: "untracked"}}, tree.Untracked)
+
+	root, err := server.Status(t.Context(), &methods.GitStatusParams{
+		Path: dir, View: methods.GitStatusViewTree,
+	}, nil)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []methods.GitFileChange{
+		{Path: "outside.txt", Status: "untracked"},
+		{Path: "project/", Status: "untracked"},
+	}, root.Untracked)
+}
+
+func TestStatusLargeWorktree(t *testing.T) {
+	dir := newTestRepo(t)
+	writeFile(t, dir, "tracked.txt", "changed\n")
+	for i := range maxStatusLineChanges {
+		writeFile(t, dir, fmt.Sprintf("file-%d", i), "one\n")
+	}
+	server := NewServer()
+	summary, err := server.Status(t.Context(), &methods.GitStatusParams{
+		Path: dir, View: methods.GitStatusViewSummary,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, maxStatusLineChanges+1, summary.ChangeCount)
+	assert.Empty(t, summary.Unstaged)
+	assert.Empty(t, summary.Untracked)
+	assert.True(t, summary.LineStatsOmitted)
+	assert.Zero(t, summary.Additions)
+
+	full, err := server.Status(t.Context(), &methods.GitStatusParams{Path: dir}, nil)
+	require.NoError(t, err)
+	assert.True(t, full.LineStatsOmitted)
+	assert.Len(t, full.Untracked, maxStatusLineChanges)
+	assert.Len(t, full.Unstaged, 1)
+}
+
 func TestStatusLineCountsCleanRepo(t *testing.T) {
 	dir := newTestRepo(t)
 	server := NewServer()
