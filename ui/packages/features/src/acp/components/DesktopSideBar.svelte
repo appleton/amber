@@ -685,20 +685,17 @@
         activeSession?.conversationId === session.id ? activeSession.isChat : undefined,
     );
   });
-  // GitHub status polling: a stable key over the visible project/worktree paths
-  // so we only re-fetch when the set of paths changes (not on every busy/order
-  // mutation of navProjects). github.start() additionally polls on an interval
-  // and on window focus; see AcpGithubRepository.
+  // A reserved path doesn't exist yet. Polling it would cache a non-repo
+  // result until the next focus or timer tick. Setup starts after checkout.
   let githubPathsKey = $derived(
     navProjects
+      .filter((project) => project.busy !== "creating")
       .map((project) => project.path)
       .sort()
       .join("\n"),
   );
   $effect(() => {
-    const key = githubPathsKey;
-    if (!key) return;
-    void github.refresh(key.split("\n"));
+    if (githubPathsKey) void github.refresh();
   });
 
   let activeWorkspaceLabel = $derived.by(() => {

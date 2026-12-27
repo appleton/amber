@@ -1,8 +1,10 @@
+import * as api from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import type { ComponentProps } from "svelte";
 import { get } from "svelte/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getConversationActions } from "../conversationActions.svelte";
+import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
 import { appState } from "../hostAdapter";
 import { initializeStatefulModule } from "../hostRpc";
 import { navToConversationSummary, type ACPNavConversation, type ACPNavProject } from "../navTypes";
@@ -110,6 +112,49 @@ function remoteModel(localProjects: ACPNavProject[] = []) {
   );
   return { open, model };
 }
+
+it("keeps a new workspace first among siblings and only polls Git after checkout", async () => {
+  // Leave the initial poll in flight while the checkout finishes.
+  const statuses = vi
+    .spyOn(api, "camberGithubWorktreeStatuses")
+    .mockReturnValue(new Promise(() => {}));
+  try {
+    const projects = [
+      project("/repo"),
+      worktree("/recent", "/repo", { displayOrder: -2 }),
+      worktree("/earlier", "/repo", { displayOrder: -1 }),
+    ];
+    const prepared = worktree("/new", "/repo", { branch: "team/new" });
+    let repo!: ACPProjectRepository;
+    render(Harness, {
+      props: { projects, conversations: [], onProjectRepo: (value) => (repo = value) },
+    });
+    const order = () =>
+      screen
+        .getAllByRole("button", { name: /^(team\/new|recent|earlier)$/ })
+        .map((button) => button.ariaLabel);
+    repo.addPendingWorktree(prepared);
+    const row = await screen.findByRole("button", { name: "team/new" });
+    expect(row).toBeDisabled();
+    expect(row).toHaveAccessibleDescription("Creating workspace…");
+    expect(row).toHaveTextContent(/^team\/new$/);
+    expect(order()).toEqual(["team/new", "recent", "earlier"]);
+    expect(statuses).toHaveBeenCalledWith({ paths: ["/earlier", "/recent", "/repo"] });
+    expect(statuses).not.toHaveBeenCalledWith({ paths: expect.arrayContaining(["/new"]) });
+
+    repo.applyNavState({ projects: [...projects, { ...prepared, displayOrder: -3 }] });
+    repo.setWorktreeBusy(prepared.path, "running_setup");
+    await waitFor(() =>
+      expect(statuses).toHaveBeenCalledWith({ paths: expect.arrayContaining(["/new"]) }),
+    );
+    repo.clearWorktreeBusy(prepared.path);
+    expect(await screen.findByRole("button", { name: "team/new" })).toBe(row);
+    expect(row).toBeEnabled();
+    expect(order()).toEqual(["team/new", "recent", "earlier"]);
+  } finally {
+    statuses.mockRestore();
+  }
+});
 
 it("assigns the first nine available workspaces, including empty ones, in saved order", async () => {
   localStorage.setItem(

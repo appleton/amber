@@ -80,7 +80,7 @@ export class ACPGithubRepositoryWriter {
     )
       void this.refresh();
   };
-  private inFlight = false;
+  private inFlight?: string[];
   private retryEnabled = true;
   private retryAttempts = 0;
   private generation = 0;
@@ -147,9 +147,15 @@ export class ACPGithubRepositoryWriter {
       if (this.statuses.size > 0) this.statuses = new Map();
       return;
     }
-    if (this.inFlight && !force) return;
+    // A poll started before checkout cannot supply the new workspace's status.
+    if (
+      !force &&
+      this.inFlight?.length === targets.length &&
+      this.inFlight.every((path, i) => path === targets[i])
+    )
+      return;
     const generation = ++this.generation;
-    this.inFlight = true;
+    this.inFlight = targets;
     try {
       const result = await this.api.camberGithubWorktreeStatuses({ paths: targets });
       if (generation !== this.generation) return; // superseded by a newer refresh
@@ -166,7 +172,7 @@ export class ACPGithubRepositoryWriter {
         this.scheduleRetry(paths);
       }
     } finally {
-      if (generation === this.generation) this.inFlight = false;
+      if (generation === this.generation) this.inFlight = undefined;
     }
   }
 

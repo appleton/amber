@@ -98,13 +98,16 @@
   });
   const worktreeBusy = $derived(worktree.busy);
   const worktreeBlocked = $derived(workspaceBlocked(worktree));
-  const worktreeBusyTooltip = $derived(
-    worktreeBusy === "running_setup"
-      ? "Running setup…"
-      : worktreeBusy === "tearing_down"
-        ? "Tearing down…"
-        : undefined,
-  );
+  const worktreeBusyTooltip = $derived.by(() => {
+    switch (worktreeBusy) {
+      case "creating":
+        return "Creating workspace…";
+      case "running_setup":
+        return "Running setup…";
+      case "tearing_down":
+        return "Tearing down…";
+    }
+  });
   const worktreeBusyLabelText = $derived(
     worktreeBusy && !worktreeBusyTooltip ? worktreeBusyLabel(worktreeBusy) : "",
   );

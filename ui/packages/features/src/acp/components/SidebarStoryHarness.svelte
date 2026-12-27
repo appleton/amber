@@ -21,8 +21,9 @@
     expandedSubAgents?: string[];
     // Replaces the repository's archive call (tests).
     archiveSession?: (...args: unknown[]) => Promise<unknown>;
-    // Hands the conversation repository to tests so they can change nav state.
+    // Give tests access to the repositories so they can change nav state.
     onConversationRepo?: (repo: ReturnType<typeof getACPConversationRepo>) => void;
+    onProjectRepo?: (repo: ReturnType<typeof getACPProjectRepo>) => void;
   }
 
   let {
@@ -33,6 +34,7 @@
     expandedSubAgents,
     archiveSession,
     onConversationRepo,
+    onProjectRepo,
   }: Props = $props();
 
   const SUB_AGENTS_EXPANDED_KEY = "camber.desktop.expandedSubAgents.v1";
@@ -57,6 +59,7 @@
   _setACPAgentUpdateContextForTests({ updates: [] } as unknown as ACPAgentUpdateRepository);
 
   projectRepo.replaceProjects(projects);
+  onProjectRepo?.(projectRepo);
   conversationRepo.replaceConversations(conversations);
   onConversationRepo?.(conversationRepo);
 
