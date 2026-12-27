@@ -1,6 +1,6 @@
 import * as api from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import type { ComponentProps } from "svelte";
+import { tick, type ComponentProps } from "svelte";
 import { get } from "svelte/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getConversationActions } from "../conversationActions.svelte";
@@ -218,6 +218,40 @@ it.each([
       screen.getByRole("button", { name: "Delete workspace " + path.slice(1) }),
     );
     expect(onSelectWorkspace).toHaveBeenCalledExactlyOnceWith("local", next, []);
+  },
+);
+
+it.each([false, true])(
+  "undo restores an empty workspace unless the user navigated (navigated=%s)",
+  async (navigated) => {
+    const onSelectWorkspace = vi.fn();
+    const view = render(Harness, {
+      props: {
+        projects: [project("/repo"), worktree("/empty", "/repo")],
+        conversations: [],
+        activeWorkspace: { hostId: "local", workspacePath: "/empty" },
+        onSelectWorkspace,
+      },
+    });
+    let finishOpening!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      finishOpening = resolve;
+    });
+    onSelectWorkspace.mockReturnValueOnce(opening);
+    await fireEvent.click(screen.getByRole("button", { name: "Delete workspace empty" }));
+    expect(onSelectWorkspace).toHaveBeenCalledExactlyOnceWith("local", "/repo", []);
+    await view.rerender({
+      activeWorkspace: { hostId: "local", workspacePath: "/repo" },
+      activeConversationId: "draft",
+    });
+    finishOpening();
+    await opening;
+    await tick();
+    if (navigated) await view.rerender({ activeConversationId: "another-chat" });
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting workspace..." }));
+    await tick();
+    if (navigated) expect(onSelectWorkspace).toHaveBeenCalledOnce();
+    else expect(onSelectWorkspace).toHaveBeenLastCalledWith("local", "/empty", []);
   },
 );
 

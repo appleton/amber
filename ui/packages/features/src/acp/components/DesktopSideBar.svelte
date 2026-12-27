@@ -174,7 +174,11 @@
       openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
     };
     onWorkspaceCreation?: (creation: WorkspaceCreation) => void;
-    onSelectWorkspace?: (hostId: string, path: string, conversationIds: string[]) => void;
+    onSelectWorkspace?: (
+      hostId: string,
+      path: string,
+      conversationIds: string[],
+    ) => void | Promise<void>;
     onNewChat?: (hostId: string) => string | null | void | Promise<string | null | void>;
     onShowSettings: () => void;
     onShowShortcuts?: () => void;
@@ -416,12 +420,11 @@
   let rowExitAnimating = $derived(rowExitAnimation.animating);
   const conversationArchiveCountdown = new UndoCountdown(() => {});
   const worktreeRemovalCountdown = new UndoCountdown(() => {});
-  interface SelectionRollback {
-    conversationId: string;
-    replacementConversationId: string | null;
+  type SelectionRollback = {
+    replacementConversationId: string | null | Promise<string | null>;
     replacementWorkspaceKey?: string;
     remote?: HostedWorkspace;
-  }
+  } & ({ conversationId: string } | { workspacePath: string });
   const conversationSelectionRollbacks = new Map<string, SelectionRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
   const SESSION_VISIBLE_LIMIT = 5;
@@ -544,11 +547,11 @@
       )
       .sort(sortConversationSummaries)
       .map((s) => s.id);
-    onSelectWorkspace?.("local", path, ids);
+    return onSelectWorkspace?.("local", path, ids);
   }
 
   function openRemoteWorkspace({ host, project, conversations }: HostedWorkspace) {
-    onSelectWorkspace?.(
+    return onSelectWorkspace?.(
       host.id,
       project.path,
       conversations
@@ -563,8 +566,7 @@
   }
 
   function selectWorkspace({ project, remote }: SidebarWorkspace) {
-    if (remote) openRemoteWorkspace(remote);
-    else openLocalWorkspace(project.path);
+    return remote ? openRemoteWorkspace(remote) : openLocalWorkspace(project.path);
   }
 
   const remoteChatGroups = $derived(
@@ -1254,18 +1256,19 @@
 
   async function restoreSelectionIfUnchanged(rollback: SelectionRollback | undefined) {
     if (!rollback) return;
-    // Let the parent propagate the replacement selection before checking for navigation.
-    await tick();
+    // A workspace switch waits for the selected tab. A fresh draft only needs a render.
+    let replacementId = rollback.replacementConversationId;
+    if (replacementId instanceof Promise) replacementId = await replacementId;
+    else await tick();
+    const active = federation?.activeRemote;
     if (rollback.replacementWorkspaceKey) {
       if (activeWorkspaceKey !== rollback.replacementWorkspaceKey) return;
-      const id = federation?.activeRemote?.conversationId ?? activeConversationId;
-      if (id !== rollback.replacementConversationId) return;
-    } else if (
-      federation?.activeRemote ||
-      activeConversationId !== rollback.replacementConversationId
-    )
-      return;
-    if (rollback.remote) {
+    } else if (active) return;
+    if ((active?.conversationId ?? activeConversationId) !== replacementId) return;
+    if ("workspacePath" in rollback) {
+      if (rollback.remote) openRemoteWorkspace(rollback.remote);
+      else openLocalWorkspace(rollback.workspacePath);
+    } else if (rollback.remote) {
       if (currentView !== "chat") return;
       const workspace = rollback.remote;
       await runRemoteAction(async () => {
@@ -1345,6 +1348,14 @@
     }
   }
 
+  async function selectReplacementWorkspace(neighbor: SidebarWorkspace) {
+    const opening = selectWorkspace(neighbor);
+    // Remember the first selected tab, even if its conversation is still loading.
+    await tick();
+    if (activeWorkspaceKey !== neighbor.key) await opening;
+    return federation?.activeRemote?.conversationId ?? activeConversationId;
+  }
+
   function handleRemoveWorktree(path: string, remote?: HostedWorkspace) {
     const key = remote?.key ?? path;
     // Resolve the neighbor before the optimistic removal changes the saved row positions.
@@ -1378,21 +1389,13 @@
         ? activeSession
         : null;
     if (neighbor) {
-      const conversationId = active?.conversationId ?? activeConversationId;
-      selectWorkspace(neighbor);
-      // The workspace may restore a saved tab or create a new draft.
-      if (conversationId) {
-        void tick().then(() => {
-          if (activeWorkspaceKey !== neighbor.key) return;
-          worktreeSelectionRollbacks.set(key, {
-            conversationId,
-            replacementWorkspaceKey: neighbor.key,
-            replacementConversationId:
-              federation?.activeRemote?.conversationId ?? activeConversationId,
-            remote,
-          });
-        });
-      }
+      const conversationId = remote ? active?.conversationId : activeConversationId;
+      worktreeSelectionRollbacks.set(key, {
+        ...(conversationId ? { conversationId } : { workspacePath: path }),
+        replacementWorkspaceKey: neighbor.key,
+        replacementConversationId: selectReplacementWorkspace(neighbor),
+        remote,
+      });
     } else if (activeWorktreeSession && (!activeWorkspaceKey || selected)) {
       const replacementConversationId = onActiveConversationIdChange?.(null);
       if (replacementConversationId !== undefined) {
