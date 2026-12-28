@@ -60,7 +60,8 @@ type codexTurn struct {
 	id, amberID string
 	ready       chan struct{}
 	done        chan codexCompletion
-	// The stdout reader alone accumulates per-item deltas and usage.
+	// The stdout reader alone accumulates headings, per-item deltas and usage.
+	activity *toolActivity
 	streamed map[string]bool
 	finished bool
 	usage    *acpsdk.Usage

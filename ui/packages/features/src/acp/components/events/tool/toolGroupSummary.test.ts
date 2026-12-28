@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ToolCall } from "../../../types";
 import type { SessionEventGroupItem } from "../../SessionEventsState.svelte";
-import { summarizeLiveToolGroup, summarizeToolGroup } from "./toolGroupSummary";
+import { summarizeLiveToolGroup, summarizeToolGroup, summarizeToolRun } from "./toolGroupSummary";
 
 describe("summarizeToolGroup", () => {
   it("summarizes duration, unique edited files, and command count", () => {
@@ -114,6 +114,36 @@ describe("summarizeToolGroup", () => {
     expect(summarizeToolGroup([kindTool("think-1", "think"), kindTool("think-2", "think")])).toBe(
       "2 steps",
     );
+  });
+});
+
+describe("summarizeToolRun", () => {
+  it("uses the usual action and counts for missing, invalid or unsuccessful headings", () => {
+    const run = kindTool("run", "execute", { cmd: "pnpm test" });
+    const read = kindTool("read", "read", { path: "/repo/config.ts" });
+    const activity = { id: "a", past: "Verified changes" };
+    for (const item of [read, run]) item.event._meta = { "camber/toolActivity": activity };
+    run.event.status = "in_progress";
+    expect(summarizeToolRun([read, run])).toBe("Running pnpm test…");
+    for (const status of ["failed", "cancelled"] as const) {
+      run.event.status = status;
+      expect(summarizeToolRun([read, run])).toBe(summarizeLiveToolGroup([read, run]));
+    }
+    run.event.status = "completed";
+    activity.past = "Invalid\nheading";
+    expect(summarizeToolRun([read, run])).toBe("Read 1 file, ran 1 command");
+  });
+
+  it("shows the latest active action and counts parallel calls until they settle", () => {
+    const read = kindTool("read", "read", { path: "/repo/config.ts" });
+    const run = kindTool("run", "execute", { cmd: "pnpm test" });
+    read.event.status = "pending";
+    run.event.status = "in_progress";
+    expect(summarizeToolRun([read, run])).toBe("Running pnpm test… (+1 more)");
+    run.event.status = "completed";
+    expect(summarizeToolRun([read, run])).toBe("Reading config.ts…");
+    read.event.status = "completed";
+    expect(summarizeToolRun([read, run])).toBe("Read 1 file, ran 1 command");
   });
 });
 

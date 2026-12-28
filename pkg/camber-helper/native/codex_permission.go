@@ -8,6 +8,8 @@ import (
 )
 
 type codexRequest struct {
+	CallID, Namespace, Tool                              string
+	Arguments                                            json.RawMessage
 	ThreadID, TurnID, ItemID, Reason, Command, GrantRoot string
 	AvailableDecisions                                   []any
 	ProposedExecpolicyAmendment                          []string
@@ -98,6 +100,16 @@ func (s *codexSession) answer(ctx context.Context, t *codexTurn, f codexFrame) (
 			decision = "decline"
 		}
 		return codexObject{"decision": decision}, nil
+	case "item/tool/call":
+		if p.Tool != codexActivityTool || p.Namespace != "" {
+			return nil, acpsdk.NewMethodNotFound(f.Method)
+		}
+		ok := live && p.TurnID != "" && codexActivity(p.CallID, p.Arguments) != nil
+		message := "Activity heading updated."
+		if !ok {
+			message = "Provide short single-line summary and past headings for the current turn."
+		}
+		return codexObject{"success": ok, "contentItems": []codexObject{{"type": "inputText", "text": message}}}, nil
 	case "item/tool/requestUserInput":
 		if !live {
 			return codexObject{"answers": codexObject{}}, nil

@@ -575,6 +575,28 @@ func TestClaudeRefreshAndRecoverExitedSession(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(log, `"text":"fixture"`))
 }
 
+func TestClaudeToolUseSummary(t *testing.T) {
+	h := &claudeHostFixture{}
+	stream := claudeStream{session: &claudeSession{driver: &claudeDriver{host: h}, id: "session"}}
+	for _, line := range []string{
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{}},{"type":"tool_use","id":"b","name":"Read","input":{}}]}}`,
+		`{"type":"tool_use_summary","summary":"Checked files","preceding_tool_use_ids":["missing","a","b"]}`,
+		`{"type":"tool_use_summary","summary":"  ","preceding_tool_use_ids":["b"]}`,
+	} {
+		var msg claudeMessage
+		require.NoError(t, json.Unmarshal([]byte(line), &msg))
+		require.NoError(t, stream.handle(msg))
+	}
+	lines := strings.Split(strings.TrimSpace(h.transcript()), "\n")
+	require.Len(t, lines, 4)
+	assert.Contains(t, lines[2], `"toolCallId":"a"`)
+	assert.Contains(t, lines[3], `"toolCallId":"b"`)
+	for _, line := range lines[2:] {
+		assert.Contains(t, line, `"sessionUpdate":"tool_call_update"`)
+		assert.Contains(t, line, `"camber/toolActivity":{"id":"a","past":"Checked files"}`)
+	}
+}
+
 func TestClaudeInterleavedChildStreams(t *testing.T) {
 	h := &claudeHostFixture{}
 	stream := claudeStream{session: &claudeSession{driver: &claudeDriver{host: h}, id: "session"}}
