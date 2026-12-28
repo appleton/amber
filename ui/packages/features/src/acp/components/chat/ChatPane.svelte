@@ -74,10 +74,12 @@
     agentPickerIconProps,
   } from "./menus/config/agentConfig";
   import ElicitationPrompt from "./elicitation/ElicitationPrompt.svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { isCodexServer } from "../../codexNotice";
   import {
+    codexQuestionDraft,
     codexQuestionReply,
-    displayCodexReply,
+    displayUserContent,
     pendingCodexQuestions,
   } from "../../codexQuestions";
   import { getElicitationContext } from "../../../elicitation";
@@ -209,11 +211,12 @@
   let hasPendingElicitation = $derived(
     elicitation.hasPendingForChat(chatSession.sessionId, chatSession.sessionAgentServer),
   );
-  let dismissedQuestion = $state<string>();
+  const dismissedQuestions = new SvelteSet<string>();
   const questions = $derived.by(() => {
     const sessionId = chatSession.sessionId;
     if (
       !sessionId ||
+      !openingSession ||
       !isCodexServer(chatSession.sessionAgentServer ?? undefined) ||
       readOnlyPreview ||
       chatSession.isReadOnly ||
@@ -229,12 +232,14 @@
       chatSession.timelineEvents,
       sessionId,
       chatSession.queuedPrompts,
+      dismissedQuestions,
     );
-    if (!request || request.id === dismissedQuestion) return;
+    if (!request) return;
     return {
       ...request,
+      draft: codexQuestionDraft(openingSession, request.id),
       dismiss: () => {
-        dismissedQuestion = request.id;
+        dismissedQuestions.add(request.id);
       },
       submit: async (values: Record<string, unknown>) => {
         if (questions?.id !== request.id) return;
@@ -2664,7 +2669,10 @@
                     >
                       {#each chatSession.queuedPrompts as queuedPrompt, index}
                         <AcpEnqueuedInput
-                          content={queuedPrompt.content.map(displayCodexReply)}
+                          content={displayUserContent(
+                            queuedPrompt.content,
+                            chatSession.sessionAgentServer,
+                          )}
                           position={index + 1}
                           total={chatSession.queuedPrompts.length}
                           turnActive={isTurnActive}

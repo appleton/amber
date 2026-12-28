@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { UserMessage as UserMessageEvent } from "../../types";
-  import { displayCodexReply } from "../../codexQuestions";
+  import { displayUserContent } from "../../codexQuestions";
+  import { getOptionalACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
   import UserMessageContext from "./UserMessageContext.svelte";
   import Tooltip from "../ui/Tooltip.svelte";
@@ -13,7 +14,8 @@
 
   let { event }: Props = $props();
 
-  const content = $derived(event.content.map(displayCodexReply));
+  const chatSession = getOptionalACPChatSessionScope();
+  const content = $derived(displayUserContent(event.content, chatSession?.sessionAgentServer));
   let textContent = $derived(
     content
       .filter((b): b is { type: "text"; text: string } => b.type === "text")

@@ -25,6 +25,7 @@
     questions?: {
       id: string;
       model: FormModel;
+      draft: Record<string, FieldValue>;
       submit: (values: Record<string, unknown>) => Promise<void>;
       dismiss: () => void;
     };
@@ -96,10 +97,10 @@
     // Saved answers win over the schema defaults, but only per field: a field
     // the user never touched still picks up its default. The draft outlives
     // this component, which an ordinary conversation switch remounts.
-    defaultValues: { ...model.defaultValues(), ...elicitation.draftFor(id) } as Record<
-      string,
-      FieldValue
-    >,
+    defaultValues: {
+      ...model.defaultValues(),
+      ...(questions?.draft ?? elicitation.draftFor(id)),
+    } as Record<string, FieldValue>,
     onSubmit: async ({ value }) => {
       if (id !== elicitationId) return;
       if (questions?.id === id) await questions.submit(value);
@@ -169,7 +170,8 @@
                 // Save on every change rather than on submit: the point is to
                 // survive a conversation switch, which needs no submit to happen.
                 onChange: ({ value }) => {
-                  if (!questions) elicitation.rememberAnswer(id, entry.name, value as FieldValue);
+                  if (questions?.id === id) questions.draft[entry.name] = value as FieldValue;
+                  else elicitation.rememberAnswer(id, entry.name, value as FieldValue);
                 },
               }}
               validators={{

@@ -198,6 +198,8 @@ describe("AcpChatPane", () => {
     const { component } = render(Harness, {
       props: { sessionRepo, conversationRepo: makeConversationRepo() },
     });
+    const draft = await screen.findByPlaceholderText("Or type your own answer...");
+    await fireEvent.input(draft, { target: { value: "Unit tests" } });
     void component.elicitation.register({
       elicitationId: "blocking",
       mode: "form",
@@ -207,7 +209,7 @@ describe("AcpChatPane", () => {
     expect(screen.queryByRole("button", { name: /Submit answers/ })).toBeNull();
     component.elicitation.decline("blocking");
     const input = await screen.findByPlaceholderText("Or type your own answer...");
-    await fireEvent.input(input, { target: { value: "Unit tests" } });
+    expect(input).toHaveValue("Unit tests");
     await fireEvent.click(screen.getByRole("button", { name: /Submit answers/ }));
     await waitFor(() =>
       expect(sessionRepo.enqueuePrompt).toHaveBeenCalledWith(
@@ -215,6 +217,27 @@ describe("AcpChatPane", () => {
           text: "Unit tests",
           content: [{ type: "text", text: expect.stringContaining("call_123") }],
         }),
+      ),
+    );
+  });
+
+  it("does not unwrap an example Codex reply pasted into another provider's chat", async () => {
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "claude-acp",
+      events: [
+        {
+          eventKind: "user_message",
+          messageId: "u",
+          content: [{ type: "text", text: codexAnswer }],
+        },
+      ],
+    });
+    const { container } = render(Harness, {
+      props: { sessionRepo, conversationRepo: makeConversationRepo() },
+    });
+    await waitFor(() =>
+      expect(container.querySelector("[data-user-message]")).toHaveTextContent(
+        "send_user_message_question_reply",
       ),
     );
   });

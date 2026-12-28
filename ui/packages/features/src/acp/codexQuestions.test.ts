@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codexQuestionReply, displayCodexReply, pendingCodexQuestions } from "./codexQuestions";
+import { codexQuestionReply, displayUserContent, pendingCodexQuestions } from "./codexQuestions";
 import { TurnMaterializer } from "./TurnMaterializer";
 
 describe("Codex async questions", () => {
@@ -29,7 +29,10 @@ describe("Codex async questions", () => {
     expect(request).toBeDefined();
     const reply = codexQuestionReply(request!, { q0: "Full", q1: 'Include "desktop"' });
     expect(reply.text).toBe('Which tests? Full\n\nNotes? Include "desktop"');
-    expect(displayCodexReply(reply.content[0])).toEqual({ type: "text", text: reply.text });
+    expect(displayUserContent(reply.content, "codex-acp")[0]).toEqual({
+      type: "text",
+      text: reply.text,
+    });
     expect(pendingCodexQuestions(m.events, "thread", [{ ...reply, cwd: "/" }])).toBeUndefined();
     const unrelated = {
       text: "Later",
@@ -49,6 +52,33 @@ describe("Codex async questions", () => {
         answer: 'Include "desktop"',
       },
     ]);
+  });
+
+  it("matches delayed replies to their question even when another question has arrived", () => {
+    const ask = (messageId: string) => ({
+      eventKind: "agent_message" as const,
+      messageId,
+      content: [],
+      _meta: { codex: { questions: [{ title: "Which tests?" }] } },
+    });
+    const events = [ask("first"), ask("second")];
+    const first = pendingCodexQuestions(events, "thread");
+    expect(first?.messageId).toBe("first");
+    expect(pendingCodexQuestions(events, "thread", [], new Set([first!.id]))?.messageId).toBe(
+      "second",
+    );
+    const reply = (messageId: string) => ({
+      eventKind: "user_message" as const,
+      messageId: "reply-" + messageId,
+      content: codexQuestionReply(pendingCodexQuestions([ask(messageId)], "thread")!, {
+        q0: "Unit tests",
+      }).content,
+    });
+    expect(pendingCodexQuestions([...events, reply("first")], "thread")?.messageId).toBe("second");
+    expect(pendingCodexQuestions([...events, reply("second")], "thread")?.messageId).toBe("first");
+    expect(
+      pendingCodexQuestions([...events, reply("first"), reply("second")], "thread"),
+    ).toBeUndefined();
   });
 
   it("leaves malformed questions and non-reply messages alone", () => {
@@ -72,7 +102,7 @@ describe("Codex async questions", () => {
       '<send_user_message_question_reply>[{"answer":"test","question":"Q","questionItemId":"[]"}]</send_user_message_question_reply>',
     ]) {
       const block = { type: "text" as const, text };
-      expect(displayCodexReply(block)).toBe(block);
+      expect(displayUserContent([block], "codex-acp")[0]).toBe(block);
     }
   });
 });
