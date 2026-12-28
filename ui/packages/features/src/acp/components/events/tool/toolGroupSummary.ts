@@ -1,9 +1,10 @@
 import type { TurnMetadata } from "../../../TurnMaterializer";
 import type { ToolCall } from "../../../types";
 import type { SessionEventGroupItem } from "../../SessionEventsState.svelte";
-import { getDiffPath, getLocationPath, getRawInputPath } from "../../shared/toolPaths";
-import { isToolFinished } from "../../shared/toolStatus";
+import { getDiffPath, getLocationPath, getRawInputPath, getToolPath } from "../../shared/toolPaths";
+import { getToolCommand, getToolSearchQuery, isToolFinished } from "../../shared/toolStatus";
 import { isExecCommandToolCall } from "./execCommandTool";
+import { toolActivity } from "./toolActivity";
 import { isMcpToolCall, isSkillToolCall } from "./toolCategory";
 
 type ToolCallKind = NonNullable<ToolCall["kind"]>;
@@ -70,9 +71,59 @@ export function summarizeToolGroup(events: SessionEventGroupItem[], turn?: TurnM
   return sentenceCase(parts.join(", "));
 }
 
+/** A predicted past-tense heading is only accurate if all calls succeeded. */
+export function summarizeToolRun(events: SessionEventGroupItem[]): string {
+  const calls = toolCalls(events);
+  const activity = calls[0] && toolActivity(calls[0]);
+  const active = calls.filter((call) => !isToolFinished(call));
+  if (activity) {
+    if (active.length && activity.summary) return activity.summary;
+    if (calls.every((call) => call.status === "completed")) return activity.past;
+  }
+  const latest = active.at(-1);
+  if (!latest) return summarizeLiveToolGroup(events);
+  const label = currentAction(latest).slice(0, 100).replace(/\s+/g, " ").trim();
+  const action = /(?:\.\.\.|…)$/.test(label) ? label : `${label}…`;
+  return active.length > 1 ? `${action} (+${active.length - 1} more)` : action;
+}
+
+function currentAction(tool: ToolCall): string {
+  if (isMcpToolCall(tool) || isSkillToolCall(tool)) return tool.title;
+  const file = getToolPath(tool)?.split(/[\\/]/).at(-1);
+  switch (tool.kind) {
+    case "execute":
+      return `Running ${getToolCommand(tool) ?? tool.title}`;
+    case "read":
+      return file ? `Reading ${file}` : "Reading file";
+    case "edit":
+      return file ? `Editing ${file}` : "Editing file";
+    case "search": {
+      const query = getToolSearchQuery(tool);
+      return query ? `Searching for ${query}` : "Searching";
+    }
+    case "think":
+      return "Thinking";
+    default:
+      return tool.title || "Working";
+  }
+}
+
+export function summarizeWork(events: SessionEventGroupItem[], turn?: TurnMetadata): string {
+  if (!turn)
+    return events.every(({ event }) => event.eventKind === "tool_call")
+      ? summarizeToolGroup(events)
+      : "Worked";
+  const ms = Date.parse(turn.endedAt) - Date.parse(turn.startedAt);
+  if (!Number.isFinite(ms) || ms <= 0) return "Worked";
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const duration = [minutes && `${minutes}m`, seconds % 60 && `${seconds % 60}s`].filter(Boolean);
+  return `Worked for ${duration.join(" ")}`;
+}
+
 /**
  * Label for a group formed while the turn streams — "grouped" mode folds each
- * run of completed tools, "compact" folds the whole turn — e.g. "Read 2 files,
+ * run of tools, "compact" folds the whole turn — e.g. "Read 2 files,
  * searched once, ran 1 command". File counts dedupe by path so re-reading a
  * file does not inflate the number; tools with no recognizable path count
  * individually.

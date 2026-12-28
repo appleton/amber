@@ -164,6 +164,7 @@
   type RenderItem = {
     item: GroupedItem;
     copyText?: string;
+    earlierWork?: boolean;
   };
 
   function agentMessageText(item: GroupedItem): string {
@@ -188,6 +189,7 @@
     let activeResponseEntries: RenderItem[] = [];
     let responseText = "";
     let copyCandidate: RenderItem | undefined;
+    let lastWork: RenderItem | undefined;
 
     const setCopyText = () => {
       if (copyCandidate && responseText !== "") {
@@ -200,6 +202,15 @@
     for (const item of renderItems) {
       const entry: RenderItem = { item };
       result.push(entry);
+
+      // A steer or notice can split a completed turn. Show its duration
+      // and rule only on the last section, next to the answer.
+      if (toolActivity === "grouped" && item.kind === "event_group" && !item.live && item.turn) {
+        if (lastWork?.item.kind === "event_group" && lastWork.item.turn === item.turn) {
+          lastWork.earlierWork = true;
+        }
+        lastWork = entry;
+      }
 
       if (item.kind === "event" && item.event.eventKind === "user_message" && !item.event.steer) {
         setCopyText();
@@ -275,15 +286,12 @@
 
       {#if item.kind === "event_group"}
         <div class="group/response flex w-full min-w-0 flex-col gap-2">
-          <!-- showRule: at most one rule per turn. An end-of-turn summary is
-               always the turn's single fold, and so is compact mode's live
-               fold — but grouped mode raises and drops several live folds as a
-               turn streams, which would draw a rule for each. -->
           <ToolCallGroup
             events={item.events}
-            turn={item.turn}
+            turn={entry.earlierWork ? undefined : item.turn}
             live={item.live}
-            showRule={!item.live || toolActivity === "compact"}
+            grouped={toolActivity === "grouped"}
+            showRule={!entry.earlierWork && (!item.live || toolActivity === "compact")}
             {workspaceFolders}
           />
           {@render responseFooter(entry)}

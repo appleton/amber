@@ -1,6 +1,7 @@
 import { getContext, setContext } from "svelte";
 import type { TurnMetadata } from "../TurnMaterializer";
 import type { SessionEvent, ToolCall } from "../types";
+import { toolRunRows } from "./events/tool/toolActivity";
 import { isToolFinished } from "./shared/toolStatus";
 
 const COMPACT_ACTIVITY_ROWS = 3;
@@ -14,12 +15,8 @@ export type SessionEventGroupItem = { event: SessionEvent; index: number };
  * virtualization unmounts off-screen rows, either of which would reset
  * component-local state back to collapsed (PE-2402).
  *
- * A tool expanded while it renders standalone is also *pinned*: the live fold
- * boundary freezes at the earliest pinned tool, so the block the user is
- * reading — and every step streaming in after it — stays out of the fold until
- * the user collapses it again. Tools expanded inside an already-open group are
- * not pinned: the group keeps them visible, and pinning them would pop
- * already-folded rows back out of the fold under the reader.
+ * A standalone expand pins that tool outside its live group. In Compact it
+ * also holds the tail boundary. Expanding within a group never pins a tool.
  *
  * Both collections are plain immutable values reassigned on change, never
  * deep-reactive: `SessionEventsState`'s deriveds read `pinnedToolCallIds`, and
@@ -85,20 +82,9 @@ export function isInsideToolCallGroup(): boolean {
 }
 
 /**
- * How the live turn's tools render while a prompt streams: "detailed" keeps
- * every tool call expanded until the turn completes; "grouped" (the product
- * default) folds every contiguous run of finished tools and settled thoughts —
- * whatever their kind, errors included — into one collapsed group, so only
- * agent messages and the tools still running break the transcript up (a
- * markdown reply renders in full and a fresh group starts beneath it), and
- * keeps a two-row tail. "compact" folds older tools and interim messages
- * into a summary above the three most recent activity rows, including
- * reasoning. The user-facing setting stores this mode
- * string directly (VS Code `camber.toolActivity`, desktop
- * `toolActivity`), so future modes are new values, not a settings
- * migration. Finished turns summarize regardless of the mode — except
- * interrupted ones, which keep their streaming layout (see
- * `groupModeForTool`).
+ * Detailed shows all live tools. Grouped shows a disclosure per tool run
+ * between messages, then folds the work above the final reply. Compact
+ * absorbs interim messages and keeps three recent activity rows visible.
  */
 export type ToolActivityMode = "detailed" | "grouped" | "compact";
 
@@ -151,9 +137,7 @@ type CurrentGroup = GroupMode & {
 };
 
 /**
- * The live turn's tail, shared by "grouped" and "compact": the rows at
- * the bottom of the transcript that never fold, so the transcript does not
- * collapse and re-expand under the reader on every step.
+ * Compact's visible activity at the bottom of the transcript.
  */
 type LiveTail = {
   /** Live-turn tools before this index may fold; the rest are the tail. */
@@ -170,7 +154,7 @@ export class SessionEventsState {
    * group. Explicitly tagged steer messages are bufferable in settled turns;
    * live steers remain visible chronological boundaries (see `grouped`).
    * Ordinary user messages are always hard turn boundaries. Thoughts fold on
-   * their own terms (see `groupModeForThought`); they stay listed here so
+   * their own terms (see `grouped`); they stay listed here so
    * look-ahead can still see *through* them to a following tool.
    */
   private static readonly BUFFERABLE_KINDS = new Set<SessionEvent["eventKind"]>([
@@ -200,6 +184,9 @@ export class SessionEventsState {
     const events = this.props.events;
     const latestUserMessageIndex = this.latestUserMessageIndex(events);
     const isPrompting = !!this.props.isPrompting;
+    const activeStart = this.props.activeTurnStartIndex ?? latestUserMessageIndex + 1;
+    const grouped = this.props.toolActivity === "grouped";
+    const replies = grouped ? this.lastReplies(events, activeStart) : null;
     const liveTail = this.liveTailFor(events, latestUserMessageIndex, isPrompting);
     const compactFolds = this.compactFoldsFor(events, liveTail);
     const interruptedCompactFolds = this.interruptedCompactFoldsFor(events);
@@ -220,17 +207,15 @@ export class SessionEventsState {
       if (lastThoughtIndex !== -1 && lastRealEventIndex !== -1) break;
     }
 
-    const flushGroup = () => {
-      if (!currentGroup) return;
-      const { events: groupEvents, turn, live } = currentGroup;
+    const pushGroup = (groupEvents: SessionEventGroupItem[], { turn, live }: GroupMode) => {
       const tools = groupEvents.filter((item) => item.event.eventKind === "tool_call");
-      if (tools.length >= 2) {
+      const summary = grouped && !live;
+      if (summary || tools.length >= 2) {
         result.push({
-          // Anchor the id on the first tool, matching the compact folds, so an
-          // interrupted compact group that absorbed a leading message keeps
-          // the id it had while streaming and the row is not re-keyed
-          // (remounting would collapse an expanded group).
-          id: `group-${this.rowId(tools[0].index)}`,
+          // A completed summary starts collapsed even if its first run was open.
+          id: summary
+            ? `work-${this.rowId(groupEvents[0].index)}`
+            : `group-${this.rowId(tools[0].index)}`,
           kind: "event_group",
           events: groupEvents,
           turn,
@@ -248,6 +233,15 @@ export class SessionEventsState {
             ...(item.event.eventKind === "agent_thought" ? { liveThought: false } : {}),
           });
         }
+      }
+    };
+
+    const flushGroup = () => {
+      if (!currentGroup) return;
+      if (grouped && currentGroup.live) {
+        for (const row of toolRunRows(currentGroup.events)) pushGroup(row, currentGroup);
+      } else {
+        pushGroup(currentGroup.events, currentGroup);
       }
       currentGroup = null;
     };
@@ -311,6 +305,38 @@ export class SessionEventsState {
         continue;
       }
 
+      if (isBlankAgentMessage(event)) continue;
+
+      if (replies) {
+        const turn = this.findTurnForIndex(i);
+        const active = !turn && isPrompting && i >= activeStart;
+        const live = active || !!turn?.interrupted;
+        const liveThought = active && i === lastThoughtIndex && i > lastRealEventIndex;
+        // User input (including steers), notices, compactions and other
+        // transcript markers always stay in chronological order outside folds.
+        const foldable =
+          (event.eventKind === "tool_call" &&
+            !(live && this.expansion.pinnedToolCallIds.has(event.toolCallId))) ||
+          (event.eventKind === "agent_thought" && !liveThought) ||
+          (event.eventKind === "agent_message" &&
+            !live &&
+            !replies.has(i) &&
+            !this.postTurnMessages.has(i));
+        if (foldable) {
+          addToGroup({ event, index: i }, { turn, live: live || undefined });
+        } else {
+          flushGroup();
+          result.push({
+            id: `event-${this.rowId(i)}`,
+            kind: "event",
+            event,
+            index: i,
+            ...(event.eventKind === "agent_thought" ? { liveThought } : {}),
+          });
+        }
+        continue;
+      }
+
       // A steer is appended to the active turn immediately. Render it at that
       // exact position instead of moving it backward into an existing fold;
       // tools arriving later then render below it and naturally push it up.
@@ -350,7 +376,7 @@ export class SessionEventsState {
         const live = isPrompting && i === lastThoughtIndex && i > lastRealEventIndex;
         // Settled thoughts fold with the tools around them; only the live
         // (streaming) thought always renders standalone.
-        const mode = live ? null : this.groupModeForThought(i, latestUserMessageIndex, liveTail);
+        const mode = live ? null : this.settledMode(i, latestUserMessageIndex);
         if (mode) {
           addToGroup({ event, index: i }, mode);
         } else {
@@ -366,10 +392,6 @@ export class SessionEventsState {
         continue;
       }
 
-      // Blank streaming placeholders render nothing; skip them so they don't
-      // wedge empty nodes between dropped thoughts. They come back with content.
-      if (isBlankAgentMessage(event)) continue;
-
       // Interrupted "compact" turns keep one membership-based fold per turn,
       // pushed at its first member. When the interrupt settles the automatic
       // tail joins that fold without re-keying it; interleaved thoughts still
@@ -384,21 +406,16 @@ export class SessionEventsState {
         continue;
       }
 
-      const mode = this.groupModeForTool(event, i, latestUserMessageIndex, liveTail);
+      const mode =
+        event.eventKind === "tool_call" && isToolFinished(event)
+          ? this.settledMode(i, latestUserMessageIndex)
+          : null;
 
       if (mode) {
         addToGroup({ event, index: i }, mode);
       } else if (SessionEventsState.isBufferable(event)) {
-        const nextMode = this.nextGroupModeForTool(events, i, latestUserMessageIndex, liveTail);
-        // Streaming groups never absorb messages: while the turn is live, agent
-        // text stays visible outside the fold (in "grouped" it is the only
-        // thing that splits a tool run). Active steers were handled above; a
-        // steer in an already-settled interrupted turn may still bridge its
-        // live-layout group to the next foldable tool. End-of-turn summaries
-        // keep absorbing all bufferable events. Interrupted "compact" turns
-        // absorb via their membership fold above, never here.
-        const absorbs = nextMode && (!nextMode.live || isSteerMessage(event));
-        if (absorbs) {
+        const nextMode = this.nextGroupModeForTool(events, i, latestUserMessageIndex);
+        if (nextMode) {
           addToGroup({ event, index: i }, nextMode);
         } else if (isSteerMessage(event) && addSteerToExistingGroup({ event, index: i })) {
           continue;
@@ -416,109 +433,46 @@ export class SessionEventsState {
     return result;
   });
 
-  private groupModeForTool(
-    event: SessionEvent,
-    index: number,
-    latestUserMessageIndex: number,
-    liveTail: LiveTail | null,
-  ): GroupMode | null {
-    if (event.eventKind !== "tool_call" || !isToolFinished(event)) return null;
-    const turn = this.findTurnForIndex(index);
-    if (turn) {
-      // An interrupted turn keeps its streaming shape rather than compacting
-      // into the whole-turn summary a naturally completed turn gets: in
-      // "grouped" mode agent messages stay outside the fold and split the tool
-      // runs, in "compact" mode the turn stays one fold with the interim
-      // messages absorbed (see `grouped`), and in "detailed" mode nothing
-      // folds at all. Once the interrupt settles, the automatic tail
-      // joins the fold: it was only kept out to stabilize the live transcript.
-      // A tool the user explicitly expanded still pins the fold boundary, so
-      // it and its successors remain visible. The final reply was cut off, so
-      // the in-flight structure — rather than a whole-turn summary — remains
-      // the record of what happened (PE-2401, PE-2402).
-      if (turn.interrupted) {
-        // "compact" interrupted turns fold membership-wise instead (see
-        // `interruptedCompactFoldsFor`); their tools never group here.
-        if (this.props.toolActivity !== "grouped") return null;
-        const fold = this.interruptedTurnFolds.get(turn);
-        if (fold && !this.foldsBehindTail(event, index, fold)) return null;
-        return { turn, live: true };
-      }
-      return { turn };
-    }
-    if (this.props.isPrompting) {
-      // Tools from earlier turns stay summarized while a new reply streams
-      // (#171); the current turn's tools render live.
-      if (index < latestUserMessageIndex) {
-        return {};
-      }
+  // ACP does not require an explicit final-answer phase. Find the last
+  // nonblank message per turn, even when tools or empty chunks follow it.
+  // Without metadata, ordinary prompts delimit turns.
+  private lastReplies(events: SessionEvent[], activeStart: number): Set<number> {
+    const replies = new Set<number>();
+    let found = false;
+    let nextTurn: TurnMetadata | undefined;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i];
+      const turn = this.findTurnForIndex(i);
       if (
-        this.props.toolActivity === "grouped" &&
-        liveTail &&
-        this.foldsBehindTail(event, index, liveTail)
+        turn !== nextTurn ||
+        i + 1 === activeStart ||
+        (event.eventKind === "user_message" && !event.steer)
       ) {
-        return { live: true };
+        found = false;
       }
-      return null;
+      if (!found && event.eventKind === "agent_message" && !isBlankAgentMessage(event)) {
+        replies.add(i);
+        found = true;
+      }
+      nextTurn = turn;
     }
-    return {};
+    return replies;
   }
 
-  /**
-   * `groupModeForTool`'s counterpart for settled thoughts: thoughts collapse
-   * with the tools around them rather than splitting the fold. Once the turn
-   * finishes they join the turn summary regardless of the mode; while the turn
-   * streams, "grouped" folds a thought as soon as anything visible follows it
-   * (the same rule "think" pseudo-steps use), so only agent messages break a
-   * run of activity up. Interrupted "grouped" turns keep the same trailing
-   * thought visibility rule while their finished tools settle into the fold.
-   * The live "compact" fold absorbs thoughts by membership before this is
-   * consulted (see `compactGroupFor`), interrupted "compact" turns keep
-   * thoughts beside their fold (see
-   * `interruptedCompactFoldsFor`), and "detailed" folds nothing live.
-   */
-  private groupModeForThought(
-    index: number,
-    latestUserMessageIndex: number,
-    liveTail: LiveTail | null,
-  ): GroupMode | null {
+  // Detailed and Compact share the same finished-tool summaries. Compact's
+  // live and interrupted groups are handled separately by membership.
+  private settledMode(index: number, latestUserMessageIndex: number): GroupMode | null {
     const turn = this.findTurnForIndex(index);
-    if (turn) {
-      if (turn.interrupted) {
-        if (this.props.toolActivity !== "grouped") return null;
-        const fold = this.interruptedTurnFolds.get(turn);
-        if (fold && !fold.visibleAfter[index - fold.start]) return null;
-        return { turn, live: true };
-      }
-      return { turn };
-    }
-    if (this.props.isPrompting) {
-      // Thoughts from earlier turns stay summarized with their tools while a
-      // new reply streams, matching `groupModeForTool`.
-      if (index < latestUserMessageIndex) return {};
-      if (
-        this.props.toolActivity === "grouped" &&
-        liveTail &&
-        liveTail.visibleAfter[index - liveTail.start]
-      ) {
-        return { live: true };
-      }
-      return null;
-    }
-    return {};
+    if (turn) return turn.interrupted ? null : { turn };
+    return this.props.isPrompting && index >= latestUserMessageIndex ? null : {};
   }
 
-  /**
-   * Compact shares three slots between tools and trailing thoughts. Grouped
-   * keeps two rows, allowing trailing activity to take the second slot.
-   */
   private liveTailFor(
     events: SessionEvent[],
     latestUserMessageIndex: number,
     isPrompting: boolean,
   ): LiveTail | null {
-    const mode = this.props.toolActivity;
-    if (!isPrompting || (mode !== "grouped" && mode !== "compact")) return null;
+    if (!isPrompting || this.props.toolActivity !== "compact") return null;
     const start = latestUserMessageIndex + 1;
     // Whether a rendered event follows each live-turn index, in one backward
     // pass — the per-"think" checks would otherwise rescan the suffix each
@@ -547,19 +501,10 @@ export class SessionEventsState {
         continue;
       }
       trailingThoughts = 0;
-      if (event.kind === "think" && mode === "grouped") continue;
       if (isSettledThink(event) && visibleAfter[i - start]) continue;
       toolIndices.push(i);
     }
-    const lastToolIndex = toolIndices.at(-1);
-    const trailingActivity =
-      lastToolIndex === undefined ? seenVisible : visibleAfter[lastToolIndex - start];
-    const keepTools =
-      mode === "compact"
-        ? Math.max(0, COMPACT_ACTIVITY_ROWS - trailingThoughts)
-        : trailingActivity
-          ? 1
-          : 2;
+    const keepTools = Math.max(0, COMPACT_ACTIVITY_ROWS - trailingThoughts);
     const foldBoundary = keepTools === 0 ? events.length : (toolIndices.at(-keepTools) ?? -1);
     return {
       foldBoundary: this.clampFoldBoundaryToPinned(events, toolIndices, foldBoundary),
@@ -613,8 +558,7 @@ export class SessionEventsState {
   private readonly interruptedTurnFolds = $derived.by(() => {
     const folds = new Map<TurnMetadata, LiveTail>();
     const turns = this.props.turns;
-    const mode = this.props.toolActivity;
-    if (!turns || (mode !== "grouped" && mode !== "compact")) return folds;
+    if (!turns || this.props.toolActivity !== "compact") return folds;
     const events = this.props.events;
     for (const turn of turns) {
       if (!turn.interrupted) continue;
@@ -875,7 +819,6 @@ export class SessionEventsState {
     events: SessionEvent[],
     from: number,
     latestUserMessageIndex: number,
-    liveTail: LiveTail | null,
   ): GroupMode | null {
     const turn = this.findTurnForIndex(from);
     for (let j = from + 1; j < events.length; j++) {
@@ -884,7 +827,9 @@ export class SessionEventsState {
       if (this.findTurnForIndex(j) !== turn || this.postTurnMessages.has(j)) return null;
       const e = events[j];
       if (SessionEventsState.isBufferable(e)) continue;
-      return this.groupModeForTool(e, j, latestUserMessageIndex, liveTail);
+      return e.eventKind === "tool_call" && isToolFinished(e)
+        ? this.settledMode(j, latestUserMessageIndex)
+        : null;
     }
     return null;
   }

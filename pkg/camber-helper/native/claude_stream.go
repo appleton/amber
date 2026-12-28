@@ -10,6 +10,8 @@ import (
 )
 
 type claudeMessage struct {
+	Summary                      json.RawMessage
+	PrecedingToolIDs             []string `json:"preceding_tool_use_ids"`
 	Type, Subtype, Result, Error string
 	UUID, State                  string
 	PermissionMode               string `json:"permissionMode"`
@@ -115,6 +117,26 @@ func (st *claudeStream) handle(m claudeMessage) error {
 
 func (st *claudeStream) handleMessage(m claudeMessage) error {
 	switch m.Type {
+	case "tool_use_summary":
+		var text string
+		if json.Unmarshal(m.Summary, &text) != nil {
+			return nil
+		}
+		activity := toolActivity{Past: activityLabel(text, 200)}
+		if activity.Past == "" {
+			return nil
+		}
+		for _, id := range m.PrecedingToolIDs {
+			if !st.tools[id] {
+				continue
+			}
+			if activity.ID == "" {
+				activity.ID = id
+			}
+			if err := st.update(claudeJSON{"sessionUpdate": "tool_call_update", "toolCallId": id, "_meta": claudeJSON{toolActivityKey: activity}}, ""); err != nil {
+				return err
+			}
+		}
 	case "stream_event":
 		var e claudeStreamEvent
 		if err := json.Unmarshal(m.Event, &e); err != nil {
@@ -259,7 +281,12 @@ func (st *claudeStream) update(update claudeJSON, toolName string) error {
 		if toolName == "Agent" || toolName == "Task" {
 			meta["subagent"] = true
 		}
-		update["_meta"] = claudeJSON{"claudeCode": meta}
+		fields, _ := update["_meta"].(claudeJSON)
+		if fields == nil {
+			fields = claudeJSON{}
+		}
+		fields["claudeCode"] = meta
+		update["_meta"] = fields
 	}
 	return st.session.update(update)
 }

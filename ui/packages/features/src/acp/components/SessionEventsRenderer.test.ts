@@ -6,6 +6,160 @@ import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
 
 describe("SessionEventsRenderer", () => {
+  it("keeps an open run mounted as tools arrive, then folds the work above the final answer", async () => {
+    const message = agentMessageItem(3, "Checking the tests").event;
+    const answer = agentMessageItem(6, "All tests passed").event;
+    const command = (
+      id: string,
+      status: "completed" | "in_progress" = "completed",
+    ): SessionEvent => ({
+      eventKind: "tool_call",
+      toolCallId: id,
+      title: "exec_command",
+      kind: "execute",
+      status,
+      rawInput: { cmd: id },
+    });
+    const events = [command("pnpm lint"), command("pnpm test", "in_progress")];
+    const { rerender } = render(SessionEventsRendererHarness, {
+      props: { events, isPrompting: true, toolActivity: "grouped" },
+    });
+    const run = screen.getByRole("button", { name: "Running pnpm test…" });
+    expect(run).toHaveAttribute("aria-expanded", "false");
+    await fireEvent.click(run);
+    const updated = [events[0], command("pnpm test"), command("pnpm build")];
+    await rerender({
+      events: [...updated, message, command("pnpm check"), command("pnpm format")],
+    });
+    expect(screen.getByRole("button", { name: "Ran 3 commands" })).toBe(run);
+    expect(run).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Checking the tests")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Ran 2 commands" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    await rerender({
+      events: [...updated, message, command("pnpm check"), command("pnpm format"), answer],
+      turns: [
+        {
+          startIndex: 0,
+          endIndex: 6,
+          startedAt: "2026-01-01T00:00:00Z",
+          endedAt: "2026-01-01T00:02:14Z",
+        },
+      ],
+      isPrompting: false,
+    });
+    const work = screen.getByRole("button", { name: "Worked for 2m 14s" });
+    expect(work).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Checking the tests")).toBeNull();
+    expect(screen.getByText("All tests passed")).toBeVisible();
+    await fireEvent.click(work);
+    const earlier = screen.getByRole("button", { name: "Ran 3 commands" });
+    const progress = screen.getByText("Checking the tests");
+    const later = screen.getByRole("button", { name: "Ran 2 commands" });
+    expect(follows(progress, earlier)).toBe(true);
+    expect(follows(later, progress)).toBe(true);
+    await fireEvent.click(earlier);
+    expect(earlier).toHaveAttribute("aria-expanded", "true");
+    expect(later).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("All tests passed")).toBeVisible();
+  });
+
+  it("keeps adjacent provider headings distinct during streaming and inside completed work", async () => {
+    const transcript = new TurnMaterializer();
+    transcript.startTurn();
+    const activity = { id: "auth", summary: "Checking auth", past: "Checked auth" };
+    for (const toolCallId of ["a", "b"]) {
+      transcript.apply({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: toolCallId,
+        kind: "execute",
+        status: toolCallId === "a" ? "completed" : "in_progress",
+        _meta: { "camber/toolActivity": activity },
+      });
+    }
+    const { rerender } = render(SessionEventsRendererHarness, {
+      props: { events: [...transcript.events], isPrompting: true, toolActivity: "grouped" },
+    });
+    const first = screen.getByRole("button", { name: "Checking auth" });
+    transcript.apply({ sessionUpdate: "tool_call_update", toolCallId: "b", status: "completed" });
+    for (const toolCallId of ["c", "d"]) {
+      transcript.apply({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: toolCallId,
+        kind: "execute",
+        status: "completed",
+      });
+    }
+    await rerender({ events: [...transcript.events] });
+    expect(screen.getByRole("button", { name: "Checked auth" })).toBe(first);
+    expect(screen.getByRole("button", { name: "Ran 2 commands" })).toBeVisible();
+
+    // Claude reports a summary after the calls it describes.
+    for (const toolCallId of ["c", "d"]) {
+      transcript.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        _meta: { "camber/toolActivity": { id: "c", past: "Ran auth tests" } },
+      });
+    }
+    await rerender({ events: [...transcript.events] });
+    expect(screen.getByRole("button", { name: "Ran auth tests" })).toBeVisible();
+    await rerender({
+      events: [...transcript.events, agentMessageItem(4, "Done").event],
+      turns: [
+        {
+          startIndex: 0,
+          endIndex: 4,
+          startedAt: "2026-01-01T00:00:00Z",
+          endedAt: "2026-01-01T00:00:30Z",
+        },
+      ],
+      isPrompting: false,
+    });
+    expect(screen.queryByText("Checked auth")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Worked for 30s" }));
+    expect(follows(screen.getByText("Ran auth tests"), screen.getByText("Checked auth"))).toBe(
+      true,
+    );
+    expect(screen.getByText("Done")).toBeVisible();
+  });
+
+  it("shows one duration around a visible steer", () => {
+    const { container } = render(SessionEventsRendererHarness, {
+      props: {
+        toolActivity: "grouped",
+        events: [
+          toolCallItem(0, "run-1", "completed").event,
+          {
+            eventKind: "user_message",
+            messageId: "steer",
+            steer: true,
+            content: [{ type: "text", text: "Check the tests" }],
+          },
+          toolCallItem(2, "run-2", "completed").event,
+          agentMessageItem(3, "Done").event,
+        ],
+        turns: [
+          {
+            startIndex: 0,
+            endIndex: 3,
+            startedAt: "2026-01-01T00:00:00Z",
+            endedAt: "2026-01-01T00:00:42Z",
+          },
+        ],
+      },
+    });
+    const steer = screen.getByText("Check the tests");
+    expect(follows(steer, screen.getByRole("button", { name: "Ran 1 command" }))).toBe(true);
+    expect(follows(screen.getByRole("button", { name: "Worked for 42s" }), steer)).toBe(true);
+    expect(container.querySelectorAll("[data-tool-group-rule]")).toHaveLength(1);
+  });
+
   it("keeps earlier reasoning accessible when it overflows before any command folds", async () => {
     const command = (index: number) => toolCallItem(index, `inspect-${index}`, "completed").event;
     const events = [

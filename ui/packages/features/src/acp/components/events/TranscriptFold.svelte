@@ -6,8 +6,9 @@
   let {
     label,
     showRule = true,
+    nested = false,
     children,
-  }: { label: string; showRule?: boolean; children?: Snippet } = $props();
+  }: { label: string; showRule?: boolean; nested?: boolean; children?: Snippet } = $props();
   let open = $state(false);
   const expanded = $derived(open && children !== undefined);
 
@@ -46,7 +47,7 @@
     const head = headSentinelEl;
     const body = bodySentinelEl;
     const trigger = triggerEl;
-    if (!expanded || !head || !body || !trigger) {
+    if (nested || !expanded || !head || !body || !trigger) {
       lineLeaving = false;
       headerSettled = false;
       contentsPassing = false;
@@ -115,7 +116,7 @@
   No row gap: the trigger and the rule are parked by margins instead, so opening
   a fold moves nothing. The contents restore the gap.
 -->
-<div class="fold flex flex-col flex-wrap items-start">
+<div class={["fold flex max-w-full flex-col flex-wrap items-start", nested && "isolate w-full"]}>
   <!-- Marks the fold's own top for the stage observers; zero height, so it sits
        exactly there without displacing anything. -->
   <div bind:this={headSentinelEl} class="fold-sentinel" aria-hidden="true"></div>
@@ -135,7 +136,7 @@
     bind:this={triggerEl}
     class={[
       "fold-trigger flex w-full min-w-0 items-center",
-      expanded && "fold-trigger--pinned",
+      expanded && !nested && "fold-trigger--pinned",
       contentsPassing && "fold-trigger--opaque",
     ]}
   >
@@ -149,10 +150,10 @@
         onclick={toggle}
         aria-expanded={expanded}
         data-disclosure
-        class="hover:bg-psx-background-secondary text-psx-foreground-secondary hover:text-psx-foreground-primary bg-psx-editor-background group flex h-[24px] items-center gap-1 rounded-md text-xs transition-colors"
+        class="hover:bg-psx-background-secondary text-psx-foreground-secondary hover:text-psx-foreground-primary bg-psx-editor-background group flex h-[24px] max-w-full items-center gap-1 rounded-md text-xs transition-colors"
       >
         <span aria-hidden="true" class="opacity-60">•••</span>
-        <span class="text-sm">{label}</span>
+        <span class="truncate text-sm">{label}</span>
         <Icon
           name="chevron"
           class={["transition-all", !expanded && "-rotate-90 opacity-0 group-hover:opacity-100"]}

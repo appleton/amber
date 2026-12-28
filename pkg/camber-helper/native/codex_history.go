@@ -26,6 +26,7 @@ func (s *codexSession) replay(ctx context.Context) error {
 			if turn.ItemsView != "" && turn.ItemsView != "full" {
 				return errors.New("native Codex returned incomplete turn history")
 			}
+			t := &codexTurn{}
 			for _, raw := range turn.Items {
 				var item struct {
 					Type, ID string
@@ -35,11 +36,11 @@ func (s *codexSession) replay(ctx context.Context) error {
 					return err
 				}
 				if item.Type == "userMessage" {
+					t.activity = nil
 					if err := s.replayInput(item.ID, item.Content); err != nil {
 						return err
 					}
 				} else {
-					t := &codexTurn{}
 					if err := s.item(t, raw, false); err != nil {
 						return err
 					}
