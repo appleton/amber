@@ -131,6 +131,111 @@ describe("AcpChatPane", () => {
     expect(sessionRepo.cancel).toHaveBeenCalledWith({ sendQueuedPrompt: true });
   }, 10_000);
 
+  const codexQuestion = {
+    eventKind: "agent_message",
+    messageId: "call_123",
+    content: [{ type: "text", text: "Which tests?\n- Focused\n- All" }],
+    _meta: { codex: { questions: [{ title: "Which tests?", options: ["Focused", "All"] }] } },
+  };
+  const codexAnswer = `<send_user_message_question_reply>
+[{"answer":"Focused","questionItemId":"[\\"request_user_input_async\\",\\"call_123\\",0]","question":"Which tests?"}]
+</send_user_message_question_reply>`;
+
+  it.each([true, false])("answers async Codex questions when prompting is %s", async (active) => {
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "codex-acp",
+      isPrompting: active,
+      agents: { supportsSteering: () => true },
+      events: [codexQuestion],
+    });
+    const session = sessionRepo.getSessionByConversationId("conversation-current");
+    session.steerPrompt = vi.fn();
+    render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+    const submit = await screen.findByRole("button", { name: /Submit answers/ });
+    expect(submit).toBeDisabled();
+    expect(document.querySelector("[data-agent-message]")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "1. Focused" }));
+    await fireEvent.click(submit);
+    const send = active ? session.steerPrompt : session.send;
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const args = send.mock.calls[0];
+    expect(args[0]).toBe("Focused");
+    const content = args.at(-1);
+    expect(content).toHaveLength(1);
+    const body = (text: string) => JSON.parse(text.split("\n")[1]);
+    expect(body(content[0].text)).toEqual(body(codexAnswer));
+    expect(active ? session.send : session.steerPrompt).not.toHaveBeenCalled();
+  });
+
+  it("shows a Codex question answered from iOS as transcript history", async () => {
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "codex-acp",
+      events: [
+        codexQuestion,
+        {
+          eventKind: "user_message",
+          messageId: "u",
+          content: [{ type: "text", text: codexAnswer }],
+        },
+      ],
+    });
+    const { container } = render(Harness, {
+      props: { sessionRepo, conversationRepo: makeConversationRepo() },
+    });
+    await waitFor(() =>
+      expect(container.querySelector("[data-user-message]")).toHaveTextContent("Focused"),
+    );
+    expect(container).not.toHaveTextContent("send_user_message_question_reply");
+    expect(screen.queryByRole("button", { name: /Submit answers/ })).toBeNull();
+    expect(container.querySelector("[data-agent-message]")).toHaveTextContent("Which tests?");
+  });
+
+  it("gives blocking forms priority and queues the async reply when steering is unavailable", async () => {
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "codex-acp",
+      events: [codexQuestion],
+    });
+    const { component } = render(Harness, {
+      props: { sessionRepo, conversationRepo: makeConversationRepo() },
+    });
+    void component.elicitation.register({
+      elicitationId: "blocking",
+      mode: "form",
+      message: "Continue?",
+    });
+    await screen.findByText("Continue?");
+    expect(screen.queryByRole("button", { name: /Submit answers/ })).toBeNull();
+    component.elicitation.decline("blocking");
+    const input = await screen.findByPlaceholderText("Or type your own answer...");
+    await fireEvent.input(input, { target: { value: "Unit tests" } });
+    await fireEvent.click(screen.getByRole("button", { name: /Submit answers/ }));
+    await waitFor(() =>
+      expect(sessionRepo.enqueuePrompt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "Unit tests",
+          content: [{ type: "text", text: expect.stringContaining("call_123") }],
+        }),
+      ),
+    );
+  });
+
+  it("dismisses a message question without sending an answer", async () => {
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "codex-acp",
+      isPrompting: false,
+      events: [codexQuestion],
+    });
+    const { container } = render(Harness, {
+      props: { sessionRepo, conversationRepo: makeConversationRepo() },
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: /Dismiss/ }));
+    expect(screen.queryByRole("button", { name: /Submit answers/ })).toBeNull();
+    expect(container.querySelector("[data-agent-message]")).toHaveTextContent("Which tests?");
+    expect(
+      sessionRepo.getSessionByConversationId("conversation-current").send,
+    ).not.toHaveBeenCalled();
+  });
+
   it("claims the active conversation as visible and releases it on unmount", async () => {
     const release = vi.fn();
     const sessionRepo = makeSessionRepo({

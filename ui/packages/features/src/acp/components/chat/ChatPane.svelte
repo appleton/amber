@@ -74,6 +74,12 @@
     agentPickerIconProps,
   } from "./menus/config/agentConfig";
   import ElicitationPrompt from "./elicitation/ElicitationPrompt.svelte";
+  import { isCodexServer } from "../../codexNotice";
+  import {
+    codexQuestionReply,
+    displayCodexReply,
+    pendingCodexQuestions,
+  } from "../../codexQuestions";
   import { getElicitationContext } from "../../../elicitation";
   import AssistantTerminalPanel from "../AssistantTerminalPanel.svelte";
   import {
@@ -203,6 +209,46 @@
   let hasPendingElicitation = $derived(
     elicitation.hasPendingForChat(chatSession.sessionId, chatSession.sessionAgentServer),
   );
+  let dismissedQuestion = $state<string>();
+  const questions = $derived.by(() => {
+    const sessionId = chatSession.sessionId;
+    if (
+      !sessionId ||
+      !isCodexServer(chatSession.sessionAgentServer ?? undefined) ||
+      readOnlyPreview ||
+      chatSession.isReadOnly ||
+      hasPendingElicitation ||
+      hasPendingPermissionRequests ||
+      isSessionSetupPending ||
+      noAuthenticatedAgentAvailable ||
+      remoteDisconnected ||
+      (isTurnActive && !chatSession.canEnqueuePrompt)
+    )
+      return;
+    const request = pendingCodexQuestions(
+      chatSession.timelineEvents,
+      sessionId,
+      chatSession.queuedPrompts,
+    );
+    if (!request || request.id === dismissedQuestion) return;
+    return {
+      ...request,
+      dismiss: () => {
+        dismissedQuestion = request.id;
+      },
+      submit: async (values: Record<string, unknown>) => {
+        if (questions?.id !== request.id) return;
+        const { text, content } = codexQuestionReply(request, values);
+        onSubmit();
+        if (chatSession.canSteerPrompt) await chatSession.steerPrompt(text, content);
+        else if (isTurnActive)
+          chatSession.enqueuePrompt({ text, content, cwd: currentConversationCwd });
+        else await chatSession.send(text, undefined, undefined, currentConversationCwd, content);
+      },
+    };
+  });
+
+  const showingForm = $derived(hasPendingElicitation || !!questions);
 
   // Event-driven git working-tree tracking for the desktop/VS Code conversation
   // footer. The footer is purely git-based — no task/version system: the branch,
@@ -259,7 +305,7 @@
     showConversationOverlayStack
       ? Math.max(
           desktopConversationOverlaysHeight,
-          reserveReviewRow && !hasPendingPermissionRequests && !hasPendingElicitation ? 32 : 0,
+          reserveReviewRow && !hasPendingPermissionRequests && !showingForm ? 32 : 0,
         )
       : 0,
   );
@@ -937,7 +983,17 @@
             },
           ]
         : chatSession.timelineEvents,
-      items: pendingRemotePrompt ? undefined : chatSession.timelineItems,
+      // While the composer shows the question, don't repeat its fallback prose.
+      items: pendingRemotePrompt
+        ? undefined
+        : questions
+          ? chatSession.timelineItems.filter(
+              (item) =>
+                item.kind !== "event" ||
+                item.event.eventKind !== "agent_message" ||
+                item.event.messageId !== questions?.messageId,
+            )
+          : chatSession.timelineItems,
       expansion: chatSession.timelineExpansion,
       turns: chatSession.timelineTurns,
       isPrompting: !!pendingRemotePrompt || isTurnActive,
@@ -2608,7 +2664,7 @@
                     >
                       {#each chatSession.queuedPrompts as queuedPrompt, index}
                         <AcpEnqueuedInput
-                          content={queuedPrompt.content}
+                          content={queuedPrompt.content.map(displayCodexReply)}
                           position={index + 1}
                           total={chatSession.queuedPrompts.length}
                           turnActive={isTurnActive}
@@ -2637,7 +2693,7 @@
                     </Boundary>
                   {/if}
 
-                  {#if !hasPendingElicitation}
+                  {#if !showingForm}
                     {@render reviewRow()}
                   {/if}
                 </div>
@@ -2645,10 +2701,11 @@
               <ElicitationPrompt
                 sessionId={chatSession.sessionId}
                 agentServer={chatSession.sessionAgentServer}
+                {questions}
               />
               <!-- Keep the form and git bar in the height-limited composer while
                    answering. The queue and plan can still float above both. -->
-              {#if hasPendingElicitation && showConversationOverlayStack}
+              {#if showingForm && showConversationOverlayStack}
                 {@render reviewRow()}
               {/if}
             {/if}

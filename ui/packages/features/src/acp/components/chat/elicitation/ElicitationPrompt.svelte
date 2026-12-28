@@ -21,9 +21,16 @@
      */
     sessionId?: SessionId | null;
     agentServer?: string | null;
+    // Message-based questions use the same fields but have no approval to resolve.
+    questions?: {
+      id: string;
+      model: FormModel;
+      submit: (values: Record<string, unknown>) => Promise<void>;
+      dismiss: () => void;
+    };
   }
 
-  let { sessionId = null, agentServer = null }: Props = $props();
+  let { sessionId = null, agentServer = null, questions }: Props = $props();
 
   const elicitation = getElicitationContext();
 
@@ -53,27 +60,32 @@
           (pending.requestedSchema ?? { type: "object", properties: {} }) as FormSchema,
           pending._meta,
         )
-      : undefined,
+      : questions?.model,
   );
-  const elicitationId = $derived(pending?.elicitationId);
+  const elicitationId = $derived(pending?.elicitationId ?? questions?.id);
   const message = $derived(pending?.message ?? "");
+
+  function dismiss(id: string) {
+    if (questions?.id === id) questions.dismiss();
+    else elicitation.decline(id);
+  }
 </script>
 
 <svelte:window
   onkeydowncapture={(e) => {
-    if (!pending || !formVisible()) return;
+    if (!elicitationId || !formVisible()) return;
     // Keystrokes inside a modal overlay (e.g. the conversation search) belong
     // to that overlay: Escape there closes it, it must not decline the form.
     if (insideModalOverlay(e.target)) return;
     if (e.code === "Escape") {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (elicitationId) elicitation.decline(elicitationId);
+      dismiss(elicitationId);
     }
   }}
 />
 
-{#if pending && model && elicitationId}
+{#if model && elicitationId}
   {#key elicitationId}
     {@render FormBody(elicitationId, model)}
   {/key}
@@ -89,7 +101,9 @@
       FieldValue
     >,
     onSubmit: async ({ value }) => {
-      elicitation.accept(id, value as Record<string, unknown>);
+      if (id !== elicitationId) return;
+      if (questions?.id === id) await questions.submit(value);
+      else elicitation.accept(id, value as Record<string, unknown>);
     },
   }))}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -154,8 +168,9 @@
               listeners={{
                 // Save on every change rather than on submit: the point is to
                 // survive a conversation switch, which needs no submit to happen.
-                onChange: ({ value }) =>
-                  elicitation.rememberAnswer(id, entry.name, value as FieldValue),
+                onChange: ({ value }) => {
+                  if (!questions) elicitation.rememberAnswer(id, entry.name, value as FieldValue);
+                },
               }}
               validators={{
                 // onChange only: a failed submit runs every configured validator
@@ -196,11 +211,11 @@
           </Button>
           <Button
             type="button"
-            onclick={() => elicitation.decline(id)}
+            onclick={() => dismiss(id)}
             disabled={state.isSubmitting}
             class="justify-between gap-3"
           >
-            <span>Reject</span>
+            <span>{questions ? "Dismiss" : "Reject"}</span>
             <Kbd label="esc" />
           </Button>
         </div>

@@ -151,6 +151,7 @@ func (s *codexSession) item(t *codexTurn, raw json.RawMessage, complete bool) er
 		AgentThreadID, AgentPath, Kind  string
 		Summary                         []string
 		Content                         json.RawMessage
+		Questions                       []json.RawMessage
 		Changes                         []struct{ Path, Diff string }
 		ExitCode                        *int
 		Result, Error                   json.RawMessage
@@ -165,7 +166,23 @@ func (s *codexSession) item(t *codexTurn, raw json.RawMessage, complete bool) er
 	case "userMessage", "hookPrompt":
 		return nil
 	case "agentMessage", "plan":
-		if !complete || t.streamed[i.ID] {
+		if !complete {
+			return nil
+		}
+		// request_user_input_async is a message, not a server request.
+		// Keep its text for history and clients without a question form.
+		// If deltas already supplied it, only append the metadata.
+		if i.Type == "agentMessage" && i.ID != "" && len(i.Questions) > 0 {
+			if t.streamed[i.ID] {
+				i.Text = ""
+			}
+			return s.notify(codexObject{
+				"sessionUpdate": "agent_message_chunk", "messageId": i.ID,
+				"content": codexObject{"type": "text", "text": i.Text},
+				"_meta":   codexObject{"codex": codexObject{"questions": i.Questions}},
+			})
+		}
+		if t.streamed[i.ID] {
 			return nil
 		}
 		return s.chunk("agent_message_chunk", i.ID, i.Text)
