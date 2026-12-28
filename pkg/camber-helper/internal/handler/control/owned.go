@@ -106,18 +106,9 @@ func (d *OwnedSessions) HasLiveTurns() bool {
 	return busy
 }
 
-// HasLiveProjectTurns checks the conversations removed with the project.
-func (d *OwnedSessions) HasLiveProjectTurns(ctx context.Context, path string) (bool, error) {
-	ids, err := d.s.nav.ProjectConversationIDs(ctx, path)
-	if err != nil {
-		return false, err
-	}
-	for _, id := range ids {
-		if _, live := d.s.owned.live.Load(id); live {
-			return true, nil
-		}
-	}
-	return false, nil
+func (d *OwnedSessions) HasLiveTurn(id string) bool {
+	_, live := d.s.owned.live.Load(id)
+	return live
 }
 
 // WaitOwnedTurns drains settlement after admissions stop and the helper cancels its lifetime.

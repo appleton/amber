@@ -622,7 +622,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 			if err != nil {
 				return nil, err
 			}
-			return marshalOwnedResult(h.removeIdleProject(ctx, sessions, &p, host))
+			return marshalOwnedResult(h.acpNavHandler.RemoveProject(ctx, &p, host))
 		}
 		p, err := decodeDesktop[methods.ACPNavRemoveWorktreeParams](r.Params)
 		if err != nil {

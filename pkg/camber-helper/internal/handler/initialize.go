@@ -591,6 +591,12 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 		mode.debug = h.acpProxyHandler.EnableOwnedDebug(nil, settings.AgentInvalidated)
 		changed := make(chan struct{}, 1)
 		var pending sync.Map
+		h.acpNavHandler.SetConversationIdleCheck(func(id string) error {
+			if sessions.HasLiveTurn(id) {
+				return conversationError(methods.ConversationReasonBusy)
+			}
+			return nil
+		})
 		h.acpNavHandler.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: sessions.OwnedCompletionViewed, SessionCommands: control.ProjectOwnedSessionCommands, CommandsCommitted: func(agent string) {
 			pending.Store(agent, true)
 			select {

@@ -605,6 +605,30 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	var card methods.ConversationApprovalRequested
 	require.NoError(t, json.Unmarshal(data, &card))
 
+	// Registration has the write lock, but readers still see a standalone
+	// workspace. Removal must wait for registration before checking live turns.
+	_, err = db.ExecContext(ctx, "UPDATE projects SET parent_path=NULL WHERE path=?", other)
+	require.NoError(t, err)
+	registration, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer registration.Rollback()
+	_, err = registration.ExecContext(ctx, "UPDATE projects SET parent_path=? WHERE path=?", repo, other)
+	require.NoError(t, err)
+	removal, err := helper.conn.DispatchCall(ctx, methods.ACPNavRemoveProjectMethod, methods.ACPNavRemoveProjectParams{Path: repo})
+	require.NoError(t, err)
+	result := make(chan error, 1)
+	go func() { result <- removal.Wait(ctx, nil) }()
+	select {
+	case err := <-result:
+		t.Fatalf("removal returned before registration committed: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	require.NoError(t, registration.Commit())
+	require.ErrorContains(t, <-result, "BUSY")
+	var workspace string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT workspace_path FROM conversations WHERE id='active-chat'").Scan(&workspace))
+	require.Equal(t, other, workspace)
+
 	// The active child worktree protects its parent project, while an
 	// unrelated project can be removed with the turn still running.
 	unrelated := filepath.Join(root, "unrelated-project")

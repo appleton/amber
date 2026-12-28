@@ -62,6 +62,7 @@ type Store struct {
 	// archivedSessionCloser closes sessions of descendants archived by the
 	// cascade; see Server.SetArchivedSessionCloser.
 	archivedSessionCloser atomic.Pointer[ArchivedSessionCloser]
+	conversationIdleCheck atomic.Pointer[func(id string) error]
 }
 
 type controlLink struct {
@@ -1859,26 +1860,6 @@ func resolveConversationID(ctx context.Context, tx *sql.Tx, c *methods.ACPNavCon
 const projectConversationsWhere = `WHERE workspace_path = ?
    OR workspace_path IN (SELECT path FROM projects WHERE parent_path = ?)`
 
-// ProjectConversationIDs lists the conversation rows that RemoveProject would delete.
-func (s *Store) ProjectConversationIDs(ctx context.Context, path string) ([]string, error) {
-	path = cleanPath(path)
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM conversations `+projectConversationsWhere, path, path)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
 func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	path = cleanPath(path)
 	if path == "" {
@@ -1889,6 +1870,12 @@ func (s *Store) RemoveProject(ctx context.Context, path string) error {
 		return fmt.Errorf("starting tx: %w", err)
 	}
 	defer tx.Rollback()
+
+	// BEGIN IMMEDIATE keeps worktree registration from changing the set
+	// of conversations between the live-turn check and the delete.
+	if err := s.checkProjectConversations(ctx, tx, path); err != nil {
+		return err
+	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations `+projectConversationsWhere, path, path); err != nil {
 		return fmt.Errorf("deleting conversations for project: %w", err)
@@ -1903,6 +1890,28 @@ func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	}
 
 	return tx.Commit()
+}
+
+func (s *Store) checkProjectConversations(ctx context.Context, tx *sql.Tx, path string) error {
+	check := s.conversationIdleCheck.Load()
+	if check == nil {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM conversations `+projectConversationsWhere, path, path)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if err := (*check)(id); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) RemoveWorktree(ctx context.Context, path string) error {

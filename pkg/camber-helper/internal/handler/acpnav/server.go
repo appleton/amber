@@ -429,12 +429,17 @@ func (s *Server) createWorktree(ctx context.Context, req *methods.ACPNavCreateWo
 	return project, nil
 }
 
-// ProjectConversationIDs lists the conversation rows that RemoveProject would delete.
-func (s *Server) ProjectConversationIDs(ctx context.Context, path string) ([]string, error) {
+// SetConversationIdleCheck installs the current owner's guard on this store.
+// It runs under the write lock and must not re-enter the store.
+func (s *Server) SetConversationIdleCheck(check func(id string) error) {
 	if s.store == nil {
-		return nil, sql.ErrConnDone
+		return
 	}
-	return s.store.ProjectConversationIDs(ctx, path)
+	if check == nil {
+		s.store.conversationIdleCheck.Store(nil)
+		return
+	}
+	s.store.conversationIdleCheck.Store(&check)
 }
 
 func (s *Server) RemoveProject(ctx context.Context, req *methods.ACPNavRemoveProjectParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
