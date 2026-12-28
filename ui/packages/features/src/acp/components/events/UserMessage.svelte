@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { UserMessage as UserMessageEvent } from "../../types";
+  import { displayUserContent } from "../../codexQuestions";
+  import { getOptionalACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
   import UserMessageContext from "./UserMessageContext.svelte";
   import Tooltip from "../ui/Tooltip.svelte";
@@ -12,8 +14,10 @@
 
   let { event }: Props = $props();
 
+  const chatSession = getOptionalACPChatSessionScope();
+  const content = $derived(displayUserContent(event.content, chatSession?.sessionAgentServer));
   let textContent = $derived(
-    event.content
+    content
       .filter((b): b is { type: "text"; text: string } => b.type === "text")
       .map((b) => b.text)
       .join(""),
@@ -34,7 +38,7 @@
   data-steer-message={event.steer ? "" : undefined}
   class="group/message relative flex flex-col items-end"
 >
-  <UserMessageBubble content={event.content} variant={event.steer ? "steer" : "default"} />
+  <UserMessageBubble {content} variant={event.steer ? "steer" : "default"} />
 
   {#if textContent || hasContext}
     <div class="flex -translate-y-2 justify-end">

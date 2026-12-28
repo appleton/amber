@@ -44,6 +44,32 @@ func TestCodexQuestionOptions(t *testing.T) {
 	assert.Equal(t, codexObject{"answers": codexObject{}}, reply)
 }
 
+func TestCodexAsyncQuestions(t *testing.T) {
+	const questions = `[{"title":"Which tests?","options":["Focused","Full"]},{"title":"Notes?","options":null}]`
+	raw := json.RawMessage(`{"type":"agentMessage","delivery":"async","id":"ask","text":"Which tests?","questions":` + questions + `}`)
+	for _, tc := range []struct {
+		name     string
+		streamed bool
+		text     string
+	}{
+		{"complete or replayed", false, "Which tests?"},
+		{"already streamed", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &codexTestHost{}
+			s := codexSession{host: h, id: "thread"}
+			turn := &codexTurn{streamed: map[string]bool{"ask": tc.streamed}}
+			require.NoError(t, s.item(turn, raw, false))
+			assert.Empty(t, h.events())
+			require.NoError(t, s.item(turn, raw, true))
+			assert.JSONEq(t, `{"sessionId":"thread","update":{
+				"sessionUpdate":"agent_message_chunk","messageId":"ask",
+				"content":{"type":"text","text":"`+tc.text+`"},
+				"_meta":{"codex":{"questions":`+questions+`}}}}`, h.events())
+		})
+	}
+}
+
 func TestClaudeQuestionOptions(t *testing.T) {
 	h := &questionHost{t: t, reply: `{"action":"accept","content":{"q0":"Blue","q1":["Red","Green"]}}`}
 	s := claudeSession{driver: &claudeDriver{host: h}}
