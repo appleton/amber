@@ -69,7 +69,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     });
   });
 
-  it("closes the only chat in a split with Cmd+W and protects the final workspace chat", async () => {
+  it("closes a split with Cmd+W and requests a draft when the final workspace chat closes", async () => {
     const splitsCache = new DesktopSplitsCache();
     const onNewWorkspaceDraft = vi.fn();
     const onActiveConversationIdChange = vi.fn();
@@ -80,7 +80,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const controller = entry.mainController;
     const first = controller.allTabIds[0]!;
     const closeButtons = () => view.container.querySelectorAll(".splits-close");
-    expect(closeButtons()).toHaveLength(0);
+    expect(closeButtons()).toHaveLength(1);
     await view.rerender({ activeConversationId: "second" });
     await waitFor(() => expect(closeButtons()).toHaveLength(2));
     const second = controller.allTabIds[1]!;
@@ -112,16 +112,14 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
     expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
     await view.rerender({ activeConversationId: "conversation-test" });
-    expect(controller.closeTab(first)).toBe(false);
-    expect(closeButtons()).toHaveLength(0);
+    expect(closeButtons()).toHaveLength(1);
     expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
 
     window.dispatchEvent(
       new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
     );
     await screen.findByText("/workspace/main.ts");
-    expect(controller.closeTab(first)).toBe(false);
-    expect(closeButtons()).toHaveLength(1);
+    expect(closeButtons()).toHaveLength(2);
     expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
     await view.rerender({ activeConversationId: "second" });
     await waitFor(() => expect(closeButtons()).toHaveLength(3));
@@ -129,7 +127,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       view.container.querySelector(`[data-splits-tab-id="${first}"] .splits-close`)!,
     );
     expect(controller.allTabIds).not.toContain(first);
-    expect(closeButtons()).toHaveLength(1);
+    expect(closeButtons()).toHaveLength(2);
     expect(entry.descriptors[controller.selectedTab(main)!.id]).toEqual({
       kind: "chat",
       conversationId: "second",
@@ -137,8 +135,9 @@ describe("DesktopSplitsPane subagent tabs", () => {
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),
     );
-    expect(controller.allTabIds).toHaveLength(2);
-    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+    await waitFor(() => expect(onNewWorkspaceDraft).toHaveBeenCalledOnce());
+    expect(controller.allTabIds).toHaveLength(1);
+    expect(entry.descriptors[controller.allTabIds[0]!]?.kind).toBe("file");
   });
 
   it("moves the live composer through the tab menu without remounting it", async () => {
@@ -228,12 +227,11 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
     expect(controller.allPaneIds).toEqual([split]);
     expect(controller.allTabIds).toEqual([second]);
-    expect(view.container.querySelector(".splits-close")).toBeNull();
-    expect(controller.closeTab(second)).toBe(false);
+    expect(view.container.querySelector(".splits-close")).not.toBeNull();
   });
 
   it.each(["rightSidebarController", "bottomPanelController"] as const)(
-    "counts chats in %s and refreshes close buttons across surfaces",
+    "keeps the last chat closable after closing a chat in %s",
     async (surface) => {
       const splitsCache = new DesktopSplitsCache();
       const view = render(Harness, { props: { events: [], splitsCache } });
@@ -250,8 +248,9 @@ describe("DesktopSplitsPane subagent tabs", () => {
         view.container.querySelector(`[data-splits-tab-id="${second}"] .splits-close`);
       await waitFor(() => expect(closeSecond()).not.toBeNull());
       expect(other.closeTab(first)).toBe(true);
-      await waitFor(() => expect(closeSecond()).toBeNull());
-      expect(main.closeTab(second)).toBe(false);
+      await waitFor(() => expect(main.allTabIds).toEqual([second]));
+      expect(closeSecond()).not.toBeNull();
+      expect(main.closeTab(second)).toBe(true);
     },
   );
 

@@ -1217,7 +1217,7 @@ export class DesktopRuntime {
   // Where a user-initiated "New conversation" opens: on desktop, the
   // project/worktree of the conversation the user is currently in, or (across
   // restarts) the last one they used, so it lands where they left off.
-  // Auto-seeded landing drafts (e.g. after archiving) use
+  // Auto-seeded landing drafts (e.g. when removing a workspace) use
   // #defaultConversationCwd instead, which always resolves to a stable default.
   #newConversationDefaultCwd(): string {
     if (this.#isDesktop) {

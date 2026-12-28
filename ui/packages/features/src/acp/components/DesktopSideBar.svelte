@@ -196,6 +196,10 @@
     activeConversationId?: string | null;
     activeSession?: ACPSession | null;
     newTabAvailability?: DesktopNewTabAvailability;
+    onCloseConversationForRemoval?: (
+      hostId: string,
+      id: string,
+    ) => ConversationRollback | undefined;
     onActiveConversationIdChange?: (id: string | null) => string | null | void;
   }
 
@@ -256,6 +260,7 @@
     activeConversationId = null,
     activeSession = null,
     newTabAvailability,
+    onCloseConversationForRemoval,
     onActiveConversationIdChange,
   }: Props = $props();
 
@@ -426,7 +431,8 @@
     replacementWorkspaceKey?: string;
     remote?: HostedWorkspace;
   } & ({ conversationId: string } | { workspacePath: string });
-  const conversationSelectionRollbacks = new Map<string, SelectionRollback>();
+  type ConversationRollback = Promise<() => void>;
+  const conversationSelectionRollbacks = new Map<string, ConversationRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
   const SESSION_VISIBLE_LIMIT = 5;
   let canOpenWorkspace = $derived(Boolean($appState.environment.capabilities.openWorkspace));
@@ -1169,30 +1175,6 @@
     return sidebar.shouldInterruptSelectedSession(sessionId, agentServer);
   }
 
-  function nextSessionInGroup(
-    workspacePath: string,
-    conversationId: string,
-  ): ACPConversationSummary | undefined {
-    const currentSession = navSessions.find((session) => session.id === conversationId);
-    const candidateSessions =
-      currentSession && isACPChatConversation(currentSession)
-        ? navSessions.filter(
-            (session) =>
-              (session.id === conversationId || !exitingConversationIds.has(session.id)) &&
-              isACPChatConversation(session) &&
-              sessionMatchesSearch(session),
-          )
-        : navSessions.filter(
-            (session) =>
-              (session.id === conversationId || !exitingConversationIds.has(session.id)) &&
-              session.cwd === workspacePath &&
-              sessionMatchesSearch(session),
-          );
-    const archivedIndex = candidateSessions.findIndex((session) => session.id === conversationId);
-    const remainingSessions = candidateSessions.filter((session) => session.id !== conversationId);
-    return remainingSessions[archivedIndex] ?? remainingSessions[archivedIndex - 1];
-  }
-
   async function handleRemoveProject(path: string) {
     await removeProjectFromApp({ projects, worktrees, conversations }, path);
   }
@@ -1786,7 +1768,7 @@
     agentServer: string,
     conversationId: string,
     sessionToCancel: ACPSession | null = null,
-    selectionRollback?: SelectionRollback,
+    selectionRollback?: ConversationRollback,
   ): Promise<Set<string> | undefined> {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
@@ -1805,7 +1787,7 @@
         }),
         InfoMessageType.error,
       );
-      await restoreSelectionIfUnchanged(selectionRollback);
+      (await selectionRollback)?.();
       return undefined;
     } finally {
       conversationSelectionRollbacks.delete(conversationId);
@@ -1813,13 +1795,8 @@
     }
   }
 
-  function switchToFreshDraftIfSelected(
-    session: ACPConversationSummary,
-  ): SelectionRollback | undefined {
-    if (!isConversationSelected(session)) return;
-    const replacementConversationId = onActiveConversationIdChange?.(null);
-    if (replacementConversationId === undefined) return;
-    return { conversationId: session.id, replacementConversationId };
+  function closeConversationForRemoval(session: ACPConversationSummary) {
+    return onCloseConversationForRemoval?.(LOCAL_WORKSPACE_HOST, session.id);
   }
 
   // Sub-agents archived together with their parent, kept until the archive
@@ -1851,7 +1828,7 @@
           agentServer,
           child.id,
           sessionToCancel,
-          switchToFreshDraftIfSelected(child),
+          closeConversationForRemoval(child),
         );
       }),
     );
@@ -1864,7 +1841,7 @@
     session: ACPConversationSummary,
     agentServer: string,
     sessionToCancel: ACPSession | null,
-    selectionRollback: SelectionRollback | undefined,
+    selectionRollback: ConversationRollback | undefined,
     cascaded: ACPConversationSummary[],
   ) {
     const archived = await performArchiveSession(
@@ -1886,7 +1863,7 @@
       const remaining = [...cascaded, ...spawned].filter((child) => {
         if (!archived.has(child.id)) return true;
         setConversationExiting(child.id, false);
-        switchToFreshDraftIfSelected(child);
+        closeConversationForRemoval(child);
         return false;
       });
       await archiveCascadedDescendants(remaining);
@@ -1905,7 +1882,7 @@
     // Before the parent starts exiting: an exiting parent no longer hosts nested rows.
     const cascaded = beginCascade(session);
     setConversationExiting(session.id, true);
-    const selectionRollback = switchToFreshDraftIfSelected(session);
+    const selectionRollback = closeConversationForRemoval(session);
     if (selectionRollback) {
       conversationSelectionRollbacks.set(session.id, selectionRollback);
     }
@@ -1938,7 +1915,7 @@
       : null;
     const cascaded = beginCascade(session);
     cascadedArchives.delete(session.id);
-    const selectionRollback = switchToFreshDraftIfSelected(session);
+    const selectionRollback = closeConversationForRemoval(session);
     void archiveWithDescendants(session, agentServer, sessionToCancel, selectionRollback, cascaded);
   }
 
@@ -1952,37 +1929,42 @@
     cascadedArchives.delete(conversationId);
     const selectionRollback = conversationSelectionRollbacks.get(conversationId);
     conversationSelectionRollbacks.delete(conversationId);
-    void restoreSelectionIfUnchanged(selectionRollback);
+    void selectionRollback?.then((restore) => restore());
   }
 
-  async function handleDeleteSession(session: ACPConversationSummary, event?: Event) {
-    event?.preventDefault();
-    event?.stopPropagation();
+  async function deleteConversation(
+    repo: typeof conversations,
+    session: ACPConversationSummary,
+    hostId: string,
+    agentServer: string,
+  ) {
+    // Delete emits a session-close event synchronously. Finish switching tabs
+    // first so that event cannot clear the selection and seed a root draft.
+    const restore = await onCloseConversationForRemoval?.(hostId, session.id);
+    try {
+      const previous = repo.deleteState;
+      await repo.deleteConversation(session.id, session.sessionId, agentServer);
+      if (repo.deleteState !== previous && repo.deleteState.status === "failure")
+        throw repo.deleteState.error;
+    } catch (error) {
+      restore?.();
+      throw error;
+    }
+  }
+
+  async function handleDeleteSession(session: ACPConversationSummary) {
     const agentServer = getSessionAgentServer(session);
-    const selectedByKey = activeConversationId === session.id;
-    const shouldInterrupt = shouldInterruptSelectedSession(session.sessionId, agentServer);
-    const shouldSelectReplacement =
-      Boolean(selectedByKey) ||
-      sidebar.isSelectedSession(session.sessionId, session.id, agentServer) ||
-      shouldInterrupt;
-    const replacementSession = shouldSelectReplacement
-      ? nextSessionInGroup(session.cwd, session.id)
-      : undefined;
-    // Marked exiting so the row plays the same slide-out as an archive; the
-    // finally re-reveals it if the delete failed.
     setConversationExiting(session.id, true);
     try {
-      if (shouldInterrupt) {
+      if (shouldInterruptSelectedSession(session.sessionId, agentServer)) {
         await sidebar.cancelActiveSession();
       }
-      await conversations.deleteConversation(session.id, session.sessionId, agentServer);
-      if (!shouldSelectReplacement) return;
-
-      if (replacementSession) {
-        await sidebar.openSession(replacementSession, replacementSession.cwd);
-        return;
-      }
-      onActiveConversationIdChange?.(null);
+      await deleteConversation(conversations, session, LOCAL_WORKSPACE_HOST, agentServer);
+    } catch (error) {
+      rpc.showInfoMessage(
+        formatError(error, { prefix: "Failed to delete conversation" }),
+        InfoMessageType.error,
+      );
     } finally {
       setConversationExiting(session.id, false);
     }
@@ -2614,13 +2596,19 @@
     const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
     for (const id of keys) exitingRemote.add(id);
     const toastId = conversationArchiveToastId(key);
-    function cancel() {
+    const rollback = onCloseConversationForRemoval?.(host.id, session.id);
+    function finish() {
       conversationArchiveCountdown.cancel(key);
       sidebarToasts.dismiss(toastId);
       for (const id of keys) exitingRemote.delete(id);
     }
+    function cancel() {
+      finish();
+      void rollback?.then((restore) => restore());
+    }
     function archive() {
       sidebarToasts.dismiss(toastId);
+      let archived = false;
       void mutateRemote(host, async (core) => {
         const ids = await core.acpConversationRepo.archiveSession(
           session.workspacePath || session.cwd,
@@ -2628,8 +2616,12 @@
           session.agentServer,
           session.id,
         );
-        leaveRemoteIfSelected(host, ids);
-      }).finally(cancel);
+        archived = true;
+        if (!rollback) leaveRemoteIfSelected(host, ids);
+      }).finally(() => {
+        if (archived) finish();
+        else cancel();
+      });
     }
     if (immediate) return archive();
     sidebarToasts.addProgressToast(
@@ -3513,9 +3505,7 @@
       const { host, session } = target;
       if (host) {
         await mutateRemote(host, async ({ acpConversationRepo: repo }) => {
-          await repo.deleteConversation(session.id, session.sessionId, session.agentServer);
-          if (repo.deleteState.status === "failure") throw repo.deleteState.error;
-          leaveRemoteIfSelected(host, [session.id]);
+          await deleteConversation(repo, session, host.id, session.agentServer);
         });
       } else await handleDeleteSession(session);
       deleteConversationTarget = null;
