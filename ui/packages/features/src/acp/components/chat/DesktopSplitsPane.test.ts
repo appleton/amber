@@ -280,6 +280,31 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(controller.allTabIds).not.toContain(third);
   });
 
+  it("reopens a closed draft in the blank tab that replaced it", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const onActiveConversationIdChange = vi.fn();
+    const onNewWorkspaceDraft = vi.fn();
+    const view = render(Harness, {
+      props: {
+        events: [],
+        draftIds: ["saved", "blank"],
+        activeConversationId: "saved",
+        splitsCache,
+        onNewWorkspaceDraft,
+        onActiveConversationIdChange,
+      },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Close New conversation" }));
+    await waitFor(() => expect(onNewWorkspaceDraft).toHaveBeenCalledOnce());
+    await view.rerender({ activeConversationId: "blank" });
+    const entry = splitsCache.get("conversation-test")!;
+    const [replacement] = entry.mainController.allTabIds;
+    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+    await waitFor(() => expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("saved"));
+    expect(entry.mainController.allTabIds).toEqual([replacement]);
+    expect(entry.descriptors[replacement!]).toEqual({ kind: "chat", conversationId: "saved" });
+  });
+
   it("focuses the one draft in its split and reuses that slot for a saved draft", async () => {
     const splitsCache = new DesktopSplitsCache();
     const onNewWorkspaceDraft = vi.fn();

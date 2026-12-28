@@ -345,7 +345,9 @@
     canCloseTab(controller, tabId) {
       const target = splitsCache.entryForController(controller);
       const tab = (target === entry ? descriptors : target?.descriptors)?.[tabId];
-      if (tab?.kind !== "chat" || !tab.conversationId) return true;
+      if (tab?.kind !== "chat") return true;
+      // The startup placeholder has no session to replace yet.
+      if (!tab.conversationId) return false;
       // A draft can own a checkout or push in progress before its workspace exists.
       return (
         !workspaceComposer?.federation.workspacePushes.has(tab.conversationId) &&
@@ -3284,10 +3286,10 @@
     currentEntry.lastClosedTab = undefined;
     if (closedTab.descriptor.kind === "chat") {
       const id = closedTab.descriptor.conversationId;
-      const existing =
-        chatTabFor(currentEntry, id) ?? (isDraft(id) ? workspaceDraftTab(currentEntry) : undefined);
-      if (existing) {
-        focusWorkspaceTab(currentEntry, existing);
+      // Closing the final draft opens a blank one. Reuse its slot with the
+      // closed conversation ID so the original prompt is restored too.
+      if (chatTabFor(currentEntry, id) || (isDraft(id) && workspaceDraftTab(currentEntry))) {
+        openWorkspaceChat(currentEntry, id);
         return true;
       }
     }
