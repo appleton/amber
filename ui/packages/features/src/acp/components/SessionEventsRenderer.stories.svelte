@@ -60,7 +60,7 @@
 
   // A live turn in "grouped" streaming collapse: the finished reads fold into
   // one "Read 3 files" group, the interim message stays visible, and the
-  // running command renders live below it.
+  // second group shows the running command.
   const streamingByKind: SessionEvent[] = [
     {
       eventKind: "user_message",
@@ -103,6 +103,14 @@
     },
     {
       eventKind: "tool_call",
+      toolCallId: "edit-test",
+      title: "Edit token_test.go",
+      kind: "edit",
+      status: "completed",
+      rawInput: { path: "/repo/token_test.go" },
+    },
+    {
+      eventKind: "tool_call",
       toolCallId: "run-tests",
       title: "exec_command: go test ./pkg/auth/...",
       kind: "execute",
@@ -111,11 +119,21 @@
     },
   ];
 
-  // Real Pool-agent shapes: MCP tools (`<server>__<tool>` in _meta.tool_name),
-  // skills (tool_name "skill"), and shell all arrive as kind "execute" and are
-  // told apart only by _meta.tool_name. In "grouped" streaming they fold into
-  // their own category groups — "Used 2 MCP tools", "Used 2 skills",
-  // "Ran 2 commands" — with mcp/skills/terminal icons, not one shell run.
+  const titledRuns = streamingByKind.map((event) => {
+    if (event.eventKind !== "tool_call") return event;
+    const activity =
+      event.kind === "read"
+        ? { id: "files", past: "Checked token expiry settings" }
+        : {
+            id: "test",
+            summary: "Updating and testing token expiry",
+            past: "Updated and tested token expiry",
+          };
+    return { ...event, _meta: { "camber/toolActivity": activity } };
+  });
+
+  // MCP tools, skills and shell commands all arrive as kind "execute".
+  // Without a provider heading, the run counts each category separately.
   const mcpAndSkills: SessionEvent[] = [
     {
       eventKind: "user_message",
@@ -260,6 +278,10 @@
 <Story
   name="Streaming grouped collapse"
   args={{ events: streamingByKind, isPrompting: true, toolActivity: "grouped" }}
+/>
+<Story
+  name="Grouped with provider titles"
+  args={{ events: titledRuns, isPrompting: true, toolActivity: "grouped" }}
 />
 <Story
   name="Streaming compact collapse"

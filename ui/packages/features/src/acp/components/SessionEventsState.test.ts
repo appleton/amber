@@ -77,7 +77,7 @@ describe("SessionEventsState", () => {
     });
   });
 
-  it("summarizes tools on both sides of a steer as one completed turn", () => {
+  it("keeps steers visible between completed groups", () => {
     const state = new SessionEventsState({
       events: [
         tool("read-1", "read", "completed"),
@@ -100,20 +100,16 @@ describe("SessionEventsState", () => {
     });
 
     const groups = state.grouped.filter((item) => item.kind === "event_group");
-    expect(groups).toHaveLength(1);
-    expect(groups[0]).toMatchObject({
-      turn: { startIndex: 0, endIndex: 5 },
-      events: [
-        { index: 0 },
-        { index: 1 },
-        { index: 2, event: { eventKind: "user_message", steer: true } },
-        { index: 3 },
-        { index: 4 },
-      ],
-    });
+    expect(groups).toHaveLength(2);
+    expect(state.grouped).toMatchObject([
+      { events: [{ index: 0 }, { index: 1 }] },
+      { index: 2, event: { eventKind: "user_message", steer: true } },
+      { events: [{ index: 3 }, { index: 4 }] },
+      { index: 5 },
+    ]);
   });
 
-  it("folds an interrupted turn's automatic tail into its live group while idle", () => {
+  it("keeps an interrupted run together while idle", () => {
     const state = new SessionEventsState({
       events: [
         tool("read-1", "read", "completed"),
@@ -126,8 +122,6 @@ describe("SessionEventsState", () => {
       turns: [interruptedTurn(0, 3)],
     });
 
-    // The two-slot tail only stabilizes the live transcript. Once interrupted,
-    // its unpinned tools join the same live-style group.
     expect(state.grouped).toHaveLength(1);
     expect(state.grouped[0]).toMatchObject({
       kind: "event_group",
@@ -154,7 +148,7 @@ describe("SessionEventsState", () => {
     });
   });
 
-  it("folds a trailing steer prompt into an interrupted grouped turn", () => {
+  it("keeps a trailing steer visible in an interrupted grouped turn", () => {
     const state = new SessionEventsState({
       events: [
         tool("read-1", "read", "completed"),
@@ -167,17 +161,10 @@ describe("SessionEventsState", () => {
       turns: [interruptedTurn(0, 3)],
     });
 
-    expect(state.grouped).toHaveLength(1);
-    expect(state.grouped[0]).toMatchObject({
-      kind: "event_group",
-      live: true,
-      events: [
-        { index: 0 },
-        { index: 1 },
-        { index: 2 },
-        { index: 3, event: { eventKind: "user_message", steer: true } },
-      ],
-    });
+    expect(state.grouped).toMatchObject([
+      { kind: "event_group", live: true, events: [{ index: 0 }, { index: 1 }, { index: 2 }] },
+      { index: 3, event: { eventKind: "user_message", steer: true } },
+    ]);
   });
 
   it("folds tools before a trailing interrupted reply", () => {
@@ -221,8 +208,6 @@ describe("SessionEventsState", () => {
       turns: [interruptedTurn(0, 6)],
     });
 
-    // Grouped mode retains the streaming run boundaries around messages, while
-    // the automatic tail joins the second run once the interrupt settles.
     expect(state.grouped).toHaveLength(3);
     expect(state.grouped[0]).toMatchObject({
       kind: "event_group",
@@ -646,269 +631,113 @@ describe("SessionEventsState", () => {
   });
 
   describe("streaming grouped collapse", () => {
-    it("folds completed tools behind the tail while the running tool stays live", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-          tool("read-3", "read", "completed"),
-          tool("run-1", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
+    function rows(events: SessionEvent[], isPrompting = true) {
+      const state = new SessionEventsState({ events, isPrompting, toolActivity: "grouped" });
+      return state.grouped.map((item) =>
+        item.kind === "event" ? item.index : item.events.map((e) => e.index),
+      );
+    }
 
-      // read-3 and run-1 are the two-slot tail; only read-1 and read-2 fold.
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "read-3" },
-      });
-      expect(state.grouped[3]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "run-1" },
-      });
+    it("groups from the second tool, including pending and parallel calls", () => {
+      const first = tool("read", "read", "in_progress");
+      const second = tool("test", "execute", "pending");
+      expect(rows([first])).toEqual([0]);
+      expect(rows([first, second])).toEqual([[0, 1]]);
+      expect(rows([first, second, tool("edit", "edit", "in_progress")])).toEqual([[0, 1, 2]]);
+      expect(rows([tool("a", "read", "completed"), tool("b", "read", "completed")])).toEqual([
+        [0, 1],
+      ]);
     });
 
-    it("keeps one group across a change of kind", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-          tool("run-1", "execute", "completed"),
-          tool("run-2", "execute", "completed"),
-          tool("search-1", "search", "completed"),
-          tool("run-3", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // Reads and shells fold into the same group; search-1 and run-3 are the tail.
-      const groups = state.grouped.filter((item) => item.kind === "event_group");
-      expect(groups).toHaveLength(1);
-      expect(groups[0]).toMatchObject({
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }],
-      });
-    });
-
-    it("folds every kind of completed tool into one run", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          // A shell call the agent tagged "other" (Skill / Terminal / MCP shell),
-          // recognized MCP and skill calls, an opaque "other" tool, and a "think"
-          // pseudo-step: the kind never splits the run.
-          execCommandOther("other-1"),
-          mcpTool("mcp-1"),
-          skillTool("skill-1"),
-          opaqueOther("opaque-1"),
-          tool("think-1", "think", "completed"),
-          tool("read-2", "read", "completed"),
-          tool("run-1", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // Everything behind the tail (read-2, run-1) folds — "think" included,
-      // since visible activity follows it.
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [
-          { index: 1 },
-          { index: 2 },
-          { index: 3 },
-          { index: 4 },
-          { index: 5 },
-          { index: 6 },
-        ],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "read-2" },
-      });
-      expect(state.grouped[3]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "run-1", status: "in_progress" },
-      });
-    });
-
-    it("keeps agent messages visible and splits tool runs around them", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("run-1", "execute", "completed"),
-          tool("read-2", "read", "completed"),
-          agentMessage("Found the bug"),
-          tool("read-3", "read", "completed"),
-          tool("edit-1", "edit", "completed"),
-          tool("run-2", "execute", "completed"),
-          tool("read-4", "read", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // A group each side of the message; run-2 and read-4 hold the tail.
-      expect(state.grouped).toHaveLength(6);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "agent_message", content: [{ text: "Found the bug" }] },
-      });
-      expect(state.grouped[3]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 5 }, { index: 6 }],
-      });
-      expect(state.grouped[4]).toMatchObject({ event: { toolCallId: "run-2" } });
-      expect(state.grouped[5]).toMatchObject({ event: { toolCallId: "read-4" } });
-    });
-
-    it("keeps a steer prompt visible between live grouped tool runs", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-          steerMessage("Focus on the failing test"),
-          tool("read-3", "read", "completed"),
-          tool("edit-1", "edit", "completed"),
-          tool("run-1", "execute", "completed"),
-          tool("run-2", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      expect(state.grouped).toHaveLength(6);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        index: 3,
-        event: { eventKind: "user_message", steer: true },
-      });
-      expect(state.grouped[3]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 4 }, { index: 5 }],
-      });
-      expect(state.grouped[4]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(state.grouped[5]).toMatchObject({ event: { toolCallId: "run-2" } });
-    });
-
-    it("renders a trailing steer prompt after the currently active tools", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-          tool("read-3", "read", "completed"),
-          tool("edit-1", "edit", "completed"),
-          tool("run-1", "execute", "completed"),
-          tool("run-2", "execute", "in_progress"),
-          steerMessage("Stop the remaining wait"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      expect(state.grouped).toHaveLength(5);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }],
-      });
-      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "run-2" } });
-      expect(state.grouped[4]).toMatchObject({
-        kind: "event",
-        index: 7,
-        event: { eventKind: "user_message", steer: true },
-      });
-    });
-
-    it("folds thoughts into the group with the tools around them", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
+    it("keeps a single run across tool kinds, failed calls and settled reasoning", () => {
+      expect(
+        rows([
+          tool("read", "read", "completed"),
+          execCommandOther("shell"),
+          mcpTool("mcp"),
+          skillTool("skill"),
+          opaqueOther("other"),
+          tool("think", "think", "completed"),
           thought("Checking the config next"),
-          tool("read-2", "read", "completed"),
-          tool("read-3", "read", "completed"),
-          tool("run-1", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // The settled thought joins the fold rather than splitting it in two;
-      // read-3 and run-1 hold the tail.
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-      });
-      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-3" } });
-      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "run-1" } });
+          tool("search", "search", "failed"),
+          tool("edit", "edit", "cancelled"),
+          tool("run", "execute", "in_progress"),
+        ]),
+      ).toEqual([[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]);
     });
 
-    it("renders a markdown reply in full and starts a new fold beneath it", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          thought("Looking for the bug"),
-          tool("read-2", "read", "completed"),
+    it("starts a new run after Markdown and steer messages, ignoring blank chunks", () => {
+      const calls = [tool("read", "read", "completed"), tool("run", "execute", "completed")];
+      expect(
+        rows([
+          ...calls,
           agentMessage("Found the bug"),
-          tool("read-3", "read", "completed"),
-          thought("Now fixing it"),
-          tool("edit-1", "edit", "completed"),
-          tool("run-1", "execute", "completed"),
-          tool("read-4", "read", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
+          ...calls,
+          steerMessage("Check tests"),
+          calls[0],
+          blankAgentMessage(),
+          calls[1],
+          steerMessage("Stop"),
+        ]),
+      ).toEqual([[0, 1], 2, [3, 4], 5, [6, 8], 9]);
+    });
 
-      // One thought-and-tool fold each side of the uncollapsed message;
-      // run-1 and read-4 hold the tail.
-      expect(state.grouped).toHaveLength(6);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "agent_message", content: [{ text: "Found the bug" }] },
-      });
-      expect(state.grouped[3]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 5 }, { index: 6 }, { index: 7 }],
-      });
-      expect(state.grouped[4]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(state.grouped[5]).toMatchObject({ event: { toolCallId: "read-4" } });
+    it("leaves the current thought visible until the next tool arrives", () => {
+      const events = [
+        tool("a", "read", "completed"),
+        tool("b", "read", "completed"),
+        thought("Checking"),
+      ];
+      const state = new SessionEventsState({ events, isPrompting: true, toolActivity: "grouped" });
+      expect(state.grouped).toMatchObject([
+        { id: "group-0", live: true, events: [{ index: 0 }, { index: 1 }] },
+        { index: 2, liveThought: true },
+      ]);
+      expect(rows([...events, tool("c", "read", "pending")])).toEqual([[0, 1, 2, 3]]);
+    });
+
+    it("summarizes a single tool, consecutive updates and reasoning above the last reply", () => {
+      expect(rows([agentMessage("Answer")], false)).toEqual([0]);
+      expect(rows([tool("a", "read", "completed"), agentMessage("Answer")], false)).toEqual([
+        [0],
+        1,
+      ]);
+      expect(
+        rows(
+          [
+            thought("Checking"),
+            agentMessage("Update"),
+            agentMessage("Answer"),
+            blankAgentMessage(),
+          ],
+          false,
+        ),
+      ).toEqual([[0, 1], 2]);
+      expect(
+        rows(
+          [agentMessage("Update"), tool("a", "read", "completed"), agentMessage("Answer")],
+          false,
+        ),
+      ).toEqual([[0, 1], 2]);
+    });
+
+    it("keeps the last meaningful message when a turn ends with tools", () => {
+      expect(
+        rows([agentMessage("Partial"), tool("a", "read", "completed"), blankAgentMessage()], false),
+      ).toEqual([0, [1]]);
+    });
+
+    it("keeps earlier answers when metadata is absent and a new turn starts", () => {
+      const prompt: SessionEvent = { eventKind: "user_message", messageId: "u", content: [] };
+      const events: SessionEvent[] = [
+        agentMessage("Checking"),
+        agentMessage("First"),
+        prompt,
+        agentMessage("Looking"),
+        agentMessage("Second"),
+      ];
+      expect(rows(events)).toEqual([[0], 1, 2, 3, 4]);
+      expect(rows(events, false)).toEqual([[0], 1, 2, [3], 4]);
     });
 
     it("collapses thoughts into the end-of-turn summary", () => {
@@ -944,7 +773,7 @@ describe("SessionEventsState", () => {
       });
     });
 
-    it("folds settled thoughts and the automatic tail into an interrupted live group", () => {
+    it("folds settled thoughts into an interrupted live group", () => {
       const state = new SessionEventsState({
         events: [
           tool("read-1", "read", "completed"),
@@ -965,161 +794,6 @@ describe("SessionEventsState", () => {
         events: [{ index: 0 }, { index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }],
         turn: { startIndex: 0, endIndex: 4, interrupted: true },
       });
-    });
-
-    it("keeps a constant two-slot tail through the think cycle", () => {
-      const base = [
-        { eventKind: "user_message", messageId: "u1", content: [] },
-        tool("read-1", "read", "completed"),
-        tool("read-2", "read", "completed"),
-        tool("read-3", "read", "completed"),
-        tool("run-1", "execute", "completed"),
-      ] satisfies SessionEvent[];
-      const grouping = (events: SessionEvent[]) =>
-        new SessionEventsState({ events, isPrompting: true, toolActivity: "grouped" }).grouped;
-
-      // [last-1, last] — nothing trails the newest call, so two stay out.
-      const settled = grouping(base);
-      expect(settled).toHaveLength(4);
-      expect(settled[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(settled[2]).toMatchObject({ event: { toolCallId: "read-3" } });
-      expect(settled[3]).toMatchObject({ event: { toolCallId: "run-1" } });
-
-      // [last, thinking…] — the thought takes the second slot and read-3 folds
-      // in, so the tail is still exactly two rows.
-      const thinking = grouping([...base, thought("Deciding what to check next")]);
-      expect(thinking).toHaveLength(4);
-      expect(thinking[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-      });
-      expect(thinking[2]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(thinking[3]).toMatchObject({
-        liveThought: true,
-        event: { eventKind: "agent_thought" },
-      });
-
-      // The next call replaces the thought and read-3 does NOT pop back out:
-      // the fold boundary only ever advances.
-      const nextTool = grouping([...base, tool("read-4", "read", "in_progress")]);
-      expect(nextTool).toHaveLength(4);
-      expect(nextTool[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-      });
-      expect(nextTool[2]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(nextTool[3]).toMatchObject({ event: { toolCallId: "read-4" } });
-    });
-
-    it("holds completed tools in the tail rather than folding them instantly", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // Both calls are the tail, so nothing folds and no group forms yet.
-      expect(state.grouped).toHaveLength(3);
-      expect(state.grouped.every((item) => item.kind === "event")).toBe(true);
-    });
-
-    it("lets a streaming reply take the second tail slot", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-          tool("read-3", "read", "completed"),
-          agentMessage("Here is what I found"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // The message is visible activity, so only read-3 stays out of the fold.
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-3" } });
-      expect(state.grouped[3]).toMatchObject({ event: { eventKind: "agent_message" } });
-    });
-
-    it("folds failed and cancelled tools like completed ones", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("read-2", "read", "completed"),
-          tool("run-1", "execute", "failed"),
-          tool("read-3", "read", "cancelled"),
-          tool("read-4", "read", "completed"),
-          tool("run-2", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // The outcome never keeps a finished tool out of the fold; only the tail
-      // (read-4, run-2) stays visible.
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }],
-      });
-      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-4" } });
-      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "run-2" } });
-    });
-
-    it("keeps an unfinished tool out of the fold, whatever precedes it", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("run-1", "execute", "failed"),
-          tool("read-2", "read", "completed"),
-          tool("read-3", "read", "pending"),
-          tool("run-2", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      // read-3 is pending and run-2 is running: both render live and hold the
-      // two tail slots, so everything finished behind them folds.
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { toolCallId: "read-3", status: "pending" },
-      });
-      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "run-2" } });
-    });
-
-    it("leaves a single completed tool standalone", () => {
-      const state = new SessionEventsState({
-        events: [
-          { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
-          tool("run-1", "execute", "in_progress"),
-        ],
-        isPrompting: true,
-        toolActivity: "grouped",
-      });
-
-      expect(state.grouped).toHaveLength(3);
-      expect(state.grouped.every((item) => item.kind === "event")).toBe(true);
     });
 
     it("does not fold the live turn when the mode is off", () => {
@@ -1817,21 +1491,22 @@ describe("pinned expanded tools (PE-2402)", () => {
     ] satisfies SessionEvent[];
     const state = new SessionEventsState({ events, isPrompting: true, toolActivity: "grouped" });
 
-    // The user expanded read-2 while it was still in the tail; the boundary
-    // froze there, so only read-1 is behind it — too few to form a group.
     state.expansion.setOpen("read-2", true, { pin: true });
-    expect(state.grouped.filter((item) => item.kind === "event_group")).toHaveLength(0);
-    expect(state.grouped).toHaveLength(6);
-
-    // Collapsing releases the pin: the boundary jumps to the two-slot tail
-    // and the three oldest calls fold at once.
+    expect(state.grouped).toMatchObject([
+      { index: 0 },
+      { index: 1 },
+      { index: 2 },
+      { events: [{ index: 3 }, { index: 4 }, { index: 5 }] },
+    ]);
     state.expansion.setOpen("read-2", false);
-    expect(state.grouped).toHaveLength(4);
-    expect(state.grouped[1]).toMatchObject({
-      kind: "event_group",
-      live: true,
-      events: [{ index: 1 }, { index: 2 }, { index: 3 }],
-    });
+    expect(state.grouped).toMatchObject([
+      { index: 0 },
+      {
+        kind: "event_group",
+        live: true,
+        events: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }, { index: 5 }],
+      },
+    ]);
   });
 
   it("keeps a pinned tool and its successors out of the compact fold", () => {
@@ -1873,16 +1548,13 @@ describe("pinned expanded tools (PE-2402)", () => {
     ] satisfies SessionEvent[];
     const state = new SessionEventsState({ events, isPrompting: true, toolActivity: "grouped" });
 
-    // Unpinned, the think step folds with read-1 behind the two-slot tail.
-    expect(state.grouped.filter((item) => item.kind === "event_group")).toMatchObject([
-      { events: [{ index: 1 }, { index: 2 }] },
-    ]);
-
-    // Think steps hold no tail slot, so pinning one keeps only it out; read-1
-    // stays behind the boundary but is now too few to form a group.
+    expect(state.grouped).toHaveLength(2);
     state.expansion.setOpen("think-1", true, { pin: true });
-    expect(state.grouped.filter((item) => item.kind === "event_group")).toHaveLength(0);
-    expect(state.grouped).toHaveLength(5);
+    expect(state.grouped).toMatchObject([
+      { index: 0 },
+      { index: 1 },
+      { events: [{ index: 2 }, { index: 3 }, { index: 4 }] },
+    ]);
   });
 
   it("keeps a pinned tool out of an interrupted grouped turn's fold", () => {
@@ -1898,11 +1570,12 @@ describe("pinned expanded tools (PE-2402)", () => {
       turns: [interruptedTurn(0, 3)],
     });
 
-    // Without the pin the whole turn folds. Pinning read-2 holds it and every
-    // later tool outside the fold; read-1 alone is too small to form a group.
     state.expansion.setOpen("read-2", true, { pin: true });
-    expect(state.grouped).toHaveLength(4);
-    expect(state.grouped.every((item) => item.kind === "event")).toBe(true);
+    expect(state.grouped).toMatchObject([
+      { index: 0 },
+      { index: 1 },
+      { events: [{ index: 2 }, { index: 3 }] },
+    ]);
   });
 
   it("recomputes an interrupted compact fold when a pin changes", () => {

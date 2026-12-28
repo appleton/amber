@@ -92,6 +92,8 @@ func (s *codexSession) event(f codexFrame) error {
 		kind := "agent_message_chunk"
 		if strings.HasPrefix(f.Method, "item/reasoning/") {
 			kind = "agent_thought_chunk"
+		} else if strings.TrimSpace(e.Delta) != "" {
+			t.activity = nil
 		}
 		if e.Delta != "" {
 			t.streamed[e.ItemID] = true
@@ -145,16 +147,17 @@ func codexToolText(value string) []codexObject {
 
 func (s *codexSession) item(t *codexTurn, raw json.RawMessage, complete bool) error {
 	var i struct {
-		ID, Type, Status, Text          string
-		Command, AggregatedOutput, Path string
-		Server, Tool, Query, Review     string
-		AgentThreadID, AgentPath, Kind  string
-		Summary                         []string
-		Content                         json.RawMessage
-		Questions                       []json.RawMessage
-		Changes                         []struct{ Path, Diff string }
-		ExitCode                        *int
-		Result, Error                   json.RawMessage
+		ID, Type, Status, Text                 string
+		Command, AggregatedOutput, Path        string
+		Server, Tool, Query, Review, Namespace string
+		Arguments                              json.RawMessage
+		AgentThreadID, AgentPath, Kind         string
+		Summary                                []string
+		Content                                json.RawMessage
+		Questions                              []json.RawMessage
+		Changes                                []struct{ Path, Diff string }
+		ExitCode                               *int
+		Result, Error                          json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &i); err != nil {
 		return err
@@ -163,9 +166,15 @@ func (s *codexSession) item(t *codexTurn, raw json.RawMessage, complete bool) er
 	var locations []codexObject
 	meta := codexObject{}
 	switch i.Type {
-	case "userMessage", "hookPrompt":
+	case "userMessage", "steeringUserMessage":
+		t.activity = nil
+		return nil
+	case "hookPrompt":
 		return nil
 	case "agentMessage", "plan":
+		if strings.TrimSpace(i.Text) != "" || len(i.Questions) > 0 {
+			t.activity = nil
+		}
 		if !complete {
 			return nil
 		}
@@ -216,6 +225,14 @@ func (s *codexSession) item(t *codexTurn, raw json.RawMessage, complete bool) er
 			output = string(i.Error)
 		}
 	case "dynamicToolCall":
+		if i.Tool == codexActivityTool && i.Namespace == "" {
+			// The RPC reply runs concurrently. Use item order for both live
+			// turns and replay so parallel calls get the same heading.
+			if !complete {
+				t.activity = codexActivity(i.ID, i.Arguments)
+			}
+			return nil
+		}
 		title = i.Tool
 	case "webSearch":
 		kind, title = "search", "Search "+i.Query
@@ -233,8 +250,15 @@ func (s *codexSession) item(t *codexTurn, raw json.RawMessage, complete bool) er
 		title = "Compact context"
 	}
 	update := codexObject{"sessionUpdate": "tool_call", "toolCallId": i.ID, "kind": kind, "title": title, "status": "in_progress"}
+	fields := codexObject{}
 	if len(meta) > 0 {
-		update["_meta"] = codexObject{"codex": meta}
+		fields["codex"] = meta
+	}
+	if !complete && t.activity != nil {
+		fields[toolActivityKey] = t.activity
+	}
+	if len(fields) > 0 {
+		update["_meta"] = fields
 	}
 	if len(locations) > 0 {
 		update["locations"] = locations

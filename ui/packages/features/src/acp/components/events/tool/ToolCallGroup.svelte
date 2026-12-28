@@ -11,13 +11,20 @@
   import TranscriptFold from "../TranscriptFold.svelte";
   import type { WorkspaceFolder } from "@camber/rpc";
   import type { TurnMetadata } from "../../../TurnMaterializer";
-  import { summarizeLiveToolGroup, summarizeToolGroup } from "./toolGroupSummary";
+  import {
+    summarizeLiveToolGroup,
+    summarizeToolGroup,
+    summarizeToolRun,
+    summarizeWork,
+  } from "./toolGroupSummary";
+  import { toolRunRows } from "./toolActivity";
 
   interface Props {
     events: SessionEventGroupItem[];
     turn?: TurnMetadata;
-    /** Present on groups formed while the turn streams: uses count labels instead of turn summaries. */
+    /** Present on groups formed while the turn streams: uses run labels instead of turn summaries. */
     live?: boolean;
+    grouped?: boolean;
     /**
      * Draw the wavy rule under the trigger. Owned by the caller because it is a
      * per-turn decision, not a per-fold one: a turn should carry at most one
@@ -27,7 +34,7 @@
     workspaceFolders?: WorkspaceFolder[];
   }
 
-  let { events, turn, live, showRule, workspaceFolders = [] }: Props = $props();
+  let { events, turn, live, grouped, showRule, workspaceFolders = [] }: Props = $props();
 
   // Derived, not a prop default: a fold keeps its identity when the turn ends,
   // so `live` flips underneath a mounted component and a default evaluated once
@@ -38,9 +45,10 @@
   // not pin the live fold boundary the way standalone expands do.
   markInsideToolCallGroup();
 
-  let summaryLabel = $derived(
-    live ? summarizeLiveToolGroup(events) : summarizeToolGroup(events, turn),
-  );
+  const summaryLabel = $derived.by(() => {
+    if (grouped) return live ? summarizeToolRun(events) : summarizeWork(events, turn);
+    return live ? summarizeLiveToolGroup(events) : summarizeToolGroup(events, turn);
+  });
 </script>
 
 {#snippet renderItem(item: SessionEventGroupItem, headerClass?: string, itemClass?: string)}
@@ -73,8 +81,22 @@
 
 {#if events.length > 0}
   <TranscriptFold label={summaryLabel} showRule={rule}>
-    {#each events as item (item.index)}
-      {@render renderItem(item)}
-    {/each}
+    {#if grouped && !live}
+      {#each toolRunRows(events) as row (row[0].index)}
+        {#if row.length === 1}
+          {@render renderItem(row[0])}
+        {:else}
+          <TranscriptFold label={summarizeToolRun(row)} showRule={false} nested>
+            {#each row as item (item.index)}
+              {@render renderItem(item)}
+            {/each}
+          </TranscriptFold>
+        {/if}
+      {/each}
+    {:else}
+      {#each events as item (item.index)}
+        {@render renderItem(item)}
+      {/each}
+    {/if}
   </TranscriptFold>
 {/if}

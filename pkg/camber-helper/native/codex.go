@@ -279,6 +279,8 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 			method = "thread/resume"
 			params["threadId"] = p.SessionID
 			params["excludeTurns"] = true
+		} else {
+			params["dynamicTools"] = []codexObject{codexActivitySpec()}
 		}
 		var result codexThread
 		if err := s.rpc.call(ctx, method, params, &result); err != nil {

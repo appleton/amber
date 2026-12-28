@@ -398,6 +398,35 @@ func codexHandle(t *testing.T, d Driver, ctx context.Context, method, p string) 
 
 // TestCodexFakeCLI is re-executed by the fake CLI launcher. The fixture never
 // launches a real provider or needs credentials.
+func TestCodexActivity(t *testing.T) {
+	d, h, ctx := codexFake(t, "activity")
+	codexHandle(t, d, ctx, "session/new", `{}`)
+	codexHandle(t, d, ctx, "session/prompt", `{"sessionId":"native","prompt":[{"type":"text","text":"hello"}]}`)
+	log := h.trace(t)
+	assert.Contains(t, log, `"dynamicTools":[`)
+	assert.Contains(t, log, `"name":"update_running_summary"`)
+	assert.Contains(t, log, `"success":true`)
+	events := h.events()
+	assert.NotContains(t, events, codexActivityTool)
+	assert.NotContains(t, events, `"toolCallId":"heading"`)
+	assert.Equal(t, 2, strings.Count(events, `"camber/toolActivity":{"id":"heading","summary":"Checking auth","past":"Checked auth"}`))
+	assert.Contains(t, events, `"toolCallId":"later"`)
+}
+
+func TestCodexActivityReplay(t *testing.T) {
+	d, h, ctx := codexFake(t, "activity")
+	codexHandle(t, d, ctx, "session/load", `{"sessionId":"native","cwd":"/"}`)
+	assert.NotContains(t, h.trace(t), "dynamicTools")
+	assert.NotContains(t, h.events(), codexActivityTool)
+	assert.Equal(t, 2, strings.Count(h.events(), toolActivityKey))
+}
+
+func TestCodexActivityValidation(t *testing.T) {
+	for _, args := range []string{`{}`, `{"past":"Checked"}`, `{"summary":"Checking","past":"a\nb"}`, `{"summary":"Checking","past":"` + strings.Repeat("a", 51) + `"}`} {
+		assert.Nil(t, codexActivity("id", json.RawMessage(args)))
+	}
+}
+
 func TestCodexFakeCLI(t *testing.T) {
 	scenario := os.Getenv("AMBER_CODEX_FAKE")
 	if scenario == "" {
@@ -417,6 +446,8 @@ func TestCodexFakeCLI(t *testing.T) {
 	finish := func(status string) {
 		notify("turn/completed", codexObject{"turn": codexObject{"id": "turn", "status": status}})
 	}
+	heading := codexObject{"type": "dynamicToolCall", "id": "heading", "tool": "update_running_summary", "arguments": codexObject{"summary": "Checking auth", "past": "Checked auth"}}
+	activityItems := []codexObject{heading, {"type": "commandExecution", "id": "first", "command": "one"}, {"type": "commandExecution", "id": "second", "command": "two"}}
 	scan := bufio.NewScanner(os.Stdin)
 	for scan.Scan() {
 		_, err = trace.WriteString(scan.Text() + "\n")
@@ -451,6 +482,10 @@ func TestCodexFakeCLI(t *testing.T) {
 			notify("thread/goal/updated", codexObject{"goal": codexObject{"status": "paused", "objective": "sample"}})
 			reply(codexObject{})
 		case "thread/turns/list":
+			if scenario == "activity" {
+				reply(codexObject{"data": []codexObject{{"items": activityItems}, {"items": activityItems[1:]}}})
+				continue
+			}
 			if strings.Contains(string(f.Params), `"cursor"`) {
 				reply(json.RawMessage(`{"data":[{"items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
 			} else {
@@ -458,6 +493,11 @@ func TestCodexFakeCLI(t *testing.T) {
 			}
 		case "turn/start":
 			reply(json.RawMessage(`{"turn":{"id":"turn","status":"inProgress"}}`))
+			if scenario == "activity" {
+				notify("item/started", codexObject{"item": heading})
+				send(codexObject{"method": "item/tool/call", "id": "heading", "params": codexObject{"threadId": "native", "turnId": "turn", "callId": "heading", "tool": heading["tool"], "arguments": heading["arguments"]}})
+				continue
+			}
 			if scenario == "disconnect" {
 				return
 			}
@@ -476,6 +516,17 @@ func TestCodexFakeCLI(t *testing.T) {
 			reply(codexObject{})
 			finish("interrupted")
 		case "":
+			if scenario == "activity" {
+				notify("item/completed", codexObject{"item": heading})
+				for _, item := range activityItems[1:] {
+					notify("item/started", codexObject{"item": item})
+					notify("item/completed", codexObject{"item": item})
+				}
+				notify("item/agentMessage/delta", codexObject{"itemId": "msg", "delta": "done"})
+				notify("item/started", codexObject{"item": codexObject{"type": "commandExecution", "id": "later", "command": "later"}})
+				finish("completed")
+				continue
+			}
 			if scenario == "blocking" {
 				continue
 			}
