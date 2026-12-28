@@ -106,6 +106,11 @@ func (d *OwnedSessions) HasLiveTurns() bool {
 	return busy
 }
 
+func (d *OwnedSessions) HasLiveTurn(id string) bool {
+	_, live := d.s.owned.live.Load(id)
+	return live
+}
+
 // WaitOwnedTurns drains settlement after admissions stop and the helper cancels its lifetime.
 func (s *Service) WaitOwnedTurns() { s.owned.turns.Wait() }
 

@@ -62,6 +62,7 @@ type Store struct {
 	// archivedSessionCloser closes sessions of descendants archived by the
 	// cascade; see Server.SetArchivedSessionCloser.
 	archivedSessionCloser atomic.Pointer[ArchivedSessionCloser]
+	conversationIdleCheck atomic.Pointer[func(id string) error]
 }
 
 type controlLink struct {
@@ -1857,6 +1858,9 @@ func resolveConversationID(ctx context.Context, tx *sql.Tx, c *methods.ACPNavCon
 	return nil
 }
 
+const projectConversationsWhere = `WHERE workspace_path = ?
+   OR workspace_path IN (SELECT path FROM projects WHERE parent_path = ?)`
+
 func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	path = cleanPath(path)
 	if path == "" {
@@ -1868,11 +1872,13 @@ func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `
-DELETE FROM conversations
-WHERE workspace_path = ?
-   OR workspace_path IN (SELECT path FROM projects WHERE parent_path = ?)
-`, path, path); err != nil {
+	// BEGIN IMMEDIATE keeps worktree registration from changing the set
+	// of conversations between the live-turn check and the delete.
+	if err := s.checkProjectConversations(ctx, tx, path); err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations `+projectConversationsWhere, path, path); err != nil {
 		return fmt.Errorf("deleting conversations for project: %w", err)
 	}
 
@@ -1885,6 +1891,28 @@ WHERE workspace_path = ?
 	}
 
 	return tx.Commit()
+}
+
+func (s *Store) checkProjectConversations(ctx context.Context, tx *sql.Tx, path string) error {
+	check := s.conversationIdleCheck.Load()
+	if check == nil {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM conversations `+projectConversationsWhere, path, path)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if err := (*check)(id); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) RemoveWorktree(ctx context.Context, path string) error {
