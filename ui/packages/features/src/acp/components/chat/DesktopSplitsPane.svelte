@@ -1,6 +1,7 @@
 <script lang="ts">
   import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
+  import { getWorkspaceActions } from "../hosts/workspaceActions.svelte";
   import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
   import Icon, { type IconName } from "@camber/components/icon";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
@@ -185,7 +186,7 @@
     activeConversationId?: string | null;
     conversationFocusToken?: number;
     restoreWorkspace?: boolean;
-    onNewWorkspaceDraft?: () => unknown;
+    onNewWorkspaceDraft?: () => string | null | void | Promise<string | null | void>;
     onActiveConversationIdChange?: (key: string | null) => void;
     onNewTabAvailabilityChange?: (availability: DesktopNewTabAvailability) => void;
     navigationRequest?: DesktopSplitNavigationRequest;
@@ -303,6 +304,7 @@
   }: Props = $props();
 
   const acp = getACPContext();
+  const workspaceActions = getWorkspaceActions();
   const registry = getACPAgentRegistryRepo();
   const projects = getACPProjectRepo();
   const conversations = getACPConversationRepo();
@@ -342,12 +344,15 @@
   const delegate: SplitsDelegate<SplitsController> = {
     canCloseTab(controller, tabId) {
       const target = splitsCache.entryForController(controller);
-      if (!target) return true;
-      // Read the active layout's reactive descriptors so closing a chat in
-      // another surface also updates this tab bar's close buttons.
-      const tabs = target === entry ? descriptors : target.descriptors;
-      if (tabs[tabId]?.kind !== "chat") return true;
-      return allDesktopTabIds(target).some((id) => id !== tabId && tabs[id]?.kind === "chat");
+      const tab = (target === entry ? descriptors : target?.descriptors)?.[tabId];
+      if (tab?.kind !== "chat") return true;
+      // The startup placeholder has no session to replace yet.
+      if (!tab.conversationId) return false;
+      // A draft can own a checkout or push in progress before its workspace exists.
+      return (
+        !workspaceComposer?.federation.workspacePushes.has(tab.conversationId) &&
+        !workspaceActions?.creations.has(tab.conversationId)
+      );
     },
     shouldCloseTab(controller, tab, paneId) {
       if (tab.isClosable === false) return false;
@@ -424,10 +429,9 @@
       ) {
         requestDesktopTabFocus(targetEntry, controller, paneId, restored);
       }
-      if (descriptor?.kind === "chat" && pendingChatClose !== targetEntry) {
-        pendingChatClose = targetEntry;
+      if (descriptor?.kind === "chat" && pendingChatClose?.entry !== targetEntry) {
         // A move between surfaces closes and recreates the tab synchronously.
-        queueMicrotask(() => {
+        const replacement = Promise.resolve().then(() => {
           pendingChatClose = undefined;
           if (entry !== targetEntry || targetEntry.disposed || targetEntry.cacheKey !== layoutKey)
             return;
@@ -436,7 +440,7 @@
             (id) => targetEntry.descriptors[id]?.kind === "chat",
           );
           if (!remaining.length) {
-            void onNewWorkspaceDraft();
+            return onNewWorkspaceDraft();
           } else {
             // Prefer the next chat in the pane the user just closed a tab in.
             // Other splits may also have a selected chat.
@@ -465,8 +469,10 @@
             } else {
               focusWorkspaceTab(targetEntry, chatId);
             }
+            return chat?.kind === "chat" ? chat.conversationId : undefined;
           }
         });
+        pendingChatClose = { entry: targetEntry, replacement };
       }
       if (descriptor?.kind === "terminal" && descriptor.terminalId) {
         void deleteTerminal(descriptor.terminalId);
@@ -723,7 +729,9 @@
   let pendingGithubCreateOptions: GithubCreateOptions | undefined;
   let pendingDiffCreateOptions: DiffCreateOptions | undefined;
   let pendingChatId: string | undefined;
-  let pendingChatClose: DesktopSplitsEntry | undefined;
+  let pendingChatClose:
+    | { entry: DesktopSplitsEntry; replacement: Promise<string | null | void> }
+    | undefined;
   let pendingSubagentCreateOptions: SubagentCreateOptions | undefined;
   let diffOpenRequest = $state.raw<DiffOpenRequest>();
   let fileOpenToken = 0;
@@ -1887,7 +1895,7 @@
     mainController.updateTab(chatTabId, {
       title: chatTitle(activeConversationId ?? undefined),
       icon: "agent",
-      isClosable: true,
+      isClosable: !workspaceCreation,
     });
 
     const nextEntry: DesktopSplitsEntry = {
@@ -3239,6 +3247,22 @@
     if ((detail?.hostId ?? "local") === hostId) openDesktopDiffTab(detail);
   }
 
+  export function closeConversationForRemoval(owner: string, id: string) {
+    const target = entry;
+    if (hostId !== owner || activeConversationId !== id || !target || target.cacheKey !== layoutKey)
+      return;
+    const tab = chatTabFor(target, id);
+    if (!tab) return;
+    // Only ordinary closes belong in Reopen Closed Tab.
+    const previous = target.lastClosedTab;
+    if (!controllerForTab(target, tab)?.closeTab(tab)) return;
+    target.lastClosedTab =
+      previous?.descriptor.kind === "chat" && previous.descriptor.conversationId === id
+        ? undefined
+        : previous;
+    return pendingChatClose?.replacement;
+  }
+
   function closeActiveDesktopTab(): boolean {
     const currentEntry = entry;
     if (!currentEntry) return false;
@@ -3249,7 +3273,7 @@
 
     const selectedTab = controller.selectedTab(paneId);
     if (!selectedTab) return false;
-    // Consume the shortcut even when the last conversation is protected, so the window stays open.
+    // Consume the shortcut even if a workspace is still being created.
     controller.closeTab(selectedTab.id, paneId);
     return true;
   }
@@ -3262,10 +3286,10 @@
     currentEntry.lastClosedTab = undefined;
     if (closedTab.descriptor.kind === "chat") {
       const id = closedTab.descriptor.conversationId;
-      const existing =
-        chatTabFor(currentEntry, id) ?? (isDraft(id) ? workspaceDraftTab(currentEntry) : undefined);
-      if (existing) {
-        focusWorkspaceTab(currentEntry, existing);
+      // Closing the final draft opens a blank one. Reuse its slot with the
+      // closed conversation ID so the original prompt is restored too.
+      if (chatTabFor(currentEntry, id) || (isDraft(id) && workspaceDraftTab(currentEntry))) {
+        openWorkspaceChat(currentEntry, id);
         return true;
       }
     }

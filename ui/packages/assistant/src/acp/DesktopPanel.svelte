@@ -184,6 +184,7 @@
   });
   $effect(() => federation?.start());
 
+  let workspacePane = $state<ReturnType<typeof AcpDesktopSplitsPane>>();
   let hostsView = $state<ReturnType<typeof AcpHostsView>>();
 
   async function openAddHost() {
@@ -306,6 +307,27 @@
       federation.draftTargets.delete(id);
       federation.transferProgress.delete(id);
     }
+  }
+
+  function closeConversationForRemoval(hostId: string, id: string) {
+    const view = desktop.visibleWorkspace;
+    const replacement = workspacePane?.closeConversationForRemoval(hostId, id);
+    if (!replacement) return;
+    // A file or terminal can take focus without changing the active conversation.
+    return replacement.then(async (conversationId) => {
+      await tick();
+      const tabId = activeSplitNavigation?.tabId;
+      return () => {
+        if (
+          desktop.view === "chat" &&
+          desktop.visibleWorkspace === view &&
+          view.activeConversationId === conversationId &&
+          activeSplitNavigation?.tabId === tabId
+        ) {
+          view.openConversation(id);
+        }
+      };
+    });
   }
 
   function newWorkspaceConversation(cwd?: string) {
@@ -1033,6 +1055,7 @@
           onNewChat={newChat}
           onWorkspaceCreation={beginWorkspaceCreation}
           onSelectWorkspace={selectWorkspace}
+          onCloseConversationForRemoval={closeConversationForRemoval}
           federation={federation && {
             projects: federation.projects,
             model: federation,
@@ -1114,6 +1137,7 @@
       {/snippet}
       {#snippet workspace(view: DesktopRuntime, cache: DesktopSplitsCache)}
         <AcpDesktopSplitsPane
+          bind:this={workspacePane}
           layoutKey={view.workspaceLayoutKey}
           splitsCache={cache}
           terminalWorktreePath={view.terminalWorktreePath}
