@@ -1,77 +1,72 @@
 # Host context and identity rename verification
 
-The changes start at `372f648a`. The host-context fix and identity rename are
-separate local commits. No repository settings, external registrations, or real
-application data were changed.
+The PR starts directly at main commit `bb556e05`. The earlier local native/iPhone
+pairing and worktree-move commits are excluded. The host-context fix, identity
+rename, wording correction, and review fixes remain separate commits. No external
+registrations or real application data were changed during development.
 
-## Passing checks
+## Passing checks on the main-based branch
 
 | Check | Result |
 | --- | --- |
-| Focused host-context, native Claude, control, phone-sensitive proxy, and UI session-host tests | Passed before the rename. |
 | `go test -tags=fts5 ./...` | Passed: 66 tested packages; 31 packages without tests. Used an isolated Go cache. |
-| Native desktop `cargo test --lib` | Passed: 297 tests, one ignored. Used an isolated target directory, before starting the QA app. |
-| `pnpm check:types` | Passed: 34 tasks. |
-| `pnpm test:unit` | Passed: all 29 tasks, including 4,032 Vitest tests and the Node test suites; one Vitest test skipped. |
+| `golangci-lint run ./...` | Passed: zero issues. |
+| Native desktop `cargo test --lib` | Passed: 297 tests, one ignored. Used an isolated target directory with this worktree's QA app stopped. |
+| `pnpm check:types` | Passed: 34 tasks. Existing shared-assistant Svelte warnings remain non-fatal; desktop and mobile report zero errors and warnings. |
+| `pnpm test:unit` | Passed: all 29 tasks, including 4,018 Vitest tests and the Node test suites; one Vitest test skipped. |
 | `pnpm fix:format` and Go formatting check | Passed: 21 formatting tasks; no unformatted Go files. |
-| `SKIP_DESKTOP_TAURI_BUILD=1 pnpm build` | Passed: 18 tasks. Native release packaging deliberately excluded; native tests and the QA development app were built separately. |
+| `SKIP_DESKTOP_TAURI_BUILD=1 pnpm build` | Passed: 18 tasks. Native release packaging excluded; native tests and the QA development app were built separately. |
 | Desktop `build:web`, mobile `embed`, helper build, and CLI build | Passed. |
-| Generated helper API and method enums | Regenerated from their sources; type checks, unit tests, and builds passed. |
+| Generated helper API and method enums | Regenerated from the main-based sources. No binding changes were needed after the transplant. Orval emits the existing schema-name validation warning and completes successfully. |
 | Owned-conversation release smoke | Passed: protocol v2, stale raw ACP rejection, project icon persistence. |
 | `git diff --check` and identity audit | Passed. See [complete remaining-name accounting](amber-rename-audit.md). |
 
-Package/type builds and focused tests also passed between the package/path,
+Package builds and focused tests also passed between the package/path,
 runtime-identifier, and compatibility stages of the rename.
+
+## Review corrections
+
+- Added the missing old-key reads for saved desktop layouts, panel and terminal
+  sizes, recent conversations, opener choices, and the phone theme. New writes
+  use current keys; resets clear both spellings. Regression tests cover restoring
+  a legacy layout and phone theme without overwriting the old data.
+- Stopped the ACP metadata writer from adding compatibility aliases inside raw
+  tool input/output. The regression test reproduces the failure on the previous
+  implementation and passes with the fix.
+- Restored the legacy code-badge CSS alias, corrected the current remote-install
+  repository URL, and named a provider-specific constant after its actual provider.
+- Expanded the audit to cover both former names, including contents, binary
+  contents, symlink targets, and paths. Every retained match has a category and
+  file accounting in the generated report.
 
 ## Running-app check
 
-Started an isolated `amberqa desktop up` target as authorized, using temporary
-configuration, navigation DB, control discovery, credentials, agent caches, and
-a fixture Claude child. Created a temporary Git root project and worktree.
-No real Claude account was used. No Cargo commands ran after the app became live.
+Used an isolated `amberqa desktop up` target with temporary configuration,
+navigation DB, control discovery, credentials, caches, and a fixture Claude child.
+Created a temporary Git root project and worktree. No real Claude account was
+used. The earlier disposable target was stopped before rebasing and native tests;
+the main-based check uses a fresh profile rather than its incompatible DB.
 
-In the real desktop UI, sent a conversation from the worktree with fixture phone
-access enabled. The Claude child received Amber host instructions and the root
-project's `settings.userPrompt` in `initialize.appendSystemPrompt`. Its raw user
-message contained exactly the typed text. Approved the fixture tool interaction
-and observed the completed response.
+The desktop exercise verifies host and root-project instructions in
+`initialize.appendSystemPrompt` on creation and cold resume, without putting
+the host or project instruction body in user content. The protocol-neutral description is also
+checked. The separate CLI-origin context remains in prompt content, as it does
+on main. The QA web-error buffer was empty. Evidence is outside the repository:
+`/tmp/amber-pr-main-after.png` and `/tmp/amber-pr-main-evidence.json`. The
+screenshot is attached to the PR; no physical-phone before screenshot exists.
 
-Restarted only that isolated helper, sent another turn, and verified a new child
-was launched with `--resume` and the same session ID. The second initialize request
-again contained both instruction sets; the resumed raw user message again
-contained only typed text. The QA web-error buffer was empty.
+## Checks not performed and limitations
 
-Evidence is outside the repository: `/tmp/amber-rename-after.png`,
-`/tmp/amber-rename-after-snapshot.txt`, and `/tmp/amber-rename-qa-evidence.json`.
-The webview-only screenshot renderer timed out; the native window screenshot
-succeeded. The desktop's generic approval command does not expose a Playwright
-frame; clicking its visible permission button succeeded.
-
-## Findings and checks not performed
-
-`golangci-lint run ./...` completed with seven pre-existing staticcheck findings
-from the base: one QF1001 in `control/owned_open.go:155` and six ST1005 findings in
-`native/claude_phone.go:27,30,33,61,74,91`. Their expressions and user-facing
-messages were left unchanged.
-
-An initial sandboxed process-tree test could not signal its child; the Go suite
-passed with the required process permissions. The native shared build cache also
-had a missing Tauri permission artifact; using the isolated target directory
-resolved it. Initial UI test failures exposed a legacy archive fixture and a
-synchronous helper-API mock assumption; both were corrected before the passing
-full run.
-
-The installed real Claude CLI was inspected, but its isolated profile was not
-authenticated. No model-backed Claude resume or physical iPhone UI check was
-performed, and no before screenshot of the phone bug was captured. Stream-JSON
-fixture tests and the running desktop exercise creation and cold resume.
-Storybook/browser integration suites, native release packaging/signing, and
-external OAuth, installed-app upgrade, and mixed-version physical-device tests
-were not run.
+The installed real Claude CLI's isolated profile was unauthenticated. No
+model-backed Claude resume, physical iPhone UI test, or before screenshot of the
+phone bug was captured. Stream-JSON fixture tests and the running desktop cover
+creation and cold resume. Storybook/browser integration suites, native release
+packaging/signing, external OAuth, installed-app upgrade, and mixed-version
+physical-device tests were not run.
 
 Old raw Claude transcripts still contain their previously injected context.
-Caller-origin blocks from turns before a conversation became phone-sensitive
-can also remain in its raw transcript. Display stripping remains in place, and
-new phone-sensitive turns continue to omit caller tokens. See the
-[identity and compatibility notes](amber-rebrand.md) for the external bundle,
-OAuth, and GitHub decisions.
+Per-turn CLI-origin blocks can also appear in provider transcripts. Main does
+not have the separate first-party iPhone pairing or phone-sensitive suppression
+feature, and this PR does not introduce it. Display stripping stays in place.
+See [identity and compatibility](amber-rebrand.md) for external identities,
+storage behavior, and upgrade aliases.

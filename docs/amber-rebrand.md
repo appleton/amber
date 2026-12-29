@@ -18,9 +18,10 @@ creation and every cold resume, including control CLI sessions. Worktrees use
 their parent project's instructions. Other agents retain their embedded context.
 Amber still hides old injected blocks when displaying existing transcripts.
 The provider's raw transcripts are not rewritten: old context and caller-origin
-blocks can remain visible in the Claude phone app. Per-turn caller tokens stay
-in prompt context only for conversations that have never been phone-connected;
-`phoneSensitive` continues to suppress them after disconnect as well.
+blocks can remain visible in the Claude phone app. Per-turn CLI caller context
+remains prompt content and can also appear there. This PR is based directly on
+main and excludes the separate first-party iPhone pairing and phone-sensitive
+suppression work; it does not add or change that policy.
 
 ## External identities that require a separate decision
 
@@ -180,8 +181,7 @@ The control skill is named `amber`, both in this repository and in new
 symlinks are not overwritten or renamed; a link to a separate skills checkout
 continues to expose that checkout's name and contents until updated separately.
 The skill body is not injected with host context. Agents discover installed
-skills normally, and the per-turn CLI caller context points to `amber skill show`
-when the conversation's phone-sensitive protection permits that context.
+skills normally, and the per-turn CLI caller context points to `amber skill show`.
 Host context itself contains the app identity, version, and project instructions
 without assuming a provider transport.
 

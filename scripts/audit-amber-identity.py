@@ -178,8 +178,9 @@ def report(rows, paths, binaries):
         f"- Retained text matches: {len(rows)} across {len(files)} files.",
         f"- Camber occurrences: {brands['camber']}; Poolside occurrences: {brands['poolside']}.",
         "- Unaccounted matches: 0.", "",
-        "These are read aliases, external identities, legacy upgrade contracts, or",
-        "historical records. New names use Amber. See [identity and compatibility](amber-rebrand.md)",
+        "These are compatibility aliases, external identities, actual Poolside provider",
+        "or protocol names, and historical records. Host names use Amber.",
+        "See [identity and compatibility](amber-rebrand.md)",
         "for the three external decisions and the storage/transport behavior.", "",
         "| Category | Occurrences |", "| --- | ---: |",
     ]

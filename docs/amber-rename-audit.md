@@ -6,17 +6,18 @@ symlink targets and paths, including binary contents. Deleted paths are excluded
 
 - Matching paths: 0.
 - Binary files with matches: 0.
-- Retained text matches: 1493 across 246 files.
-- Camber occurrences: 504; Poolside occurrences: 989.
+- Retained text matches: 1494 across 245 files.
+- Camber occurrences: 504; Poolside occurrences: 990.
 - Unaccounted matches: 0.
 
-These are read aliases, external identities, legacy upgrade contracts, or
-historical records. New names use Amber. See [identity and compatibility](amber-rebrand.md)
+These are compatibility aliases, external identities, actual Poolside provider
+or protocol names, and historical records. Host names use Amber.
+See [identity and compatibility](amber-rebrand.md)
 for the three external decisions and the storage/transport behavior.
 
 | Category | Occurrences |
 | --- | ---: |
-| Audit contract | 53 |
+| Audit contract | 55 |
 | Compatibility and historical documentation | 41 |
 | Compatibility regression fixtures | 64 |
 | Environment input aliases | 85 |
@@ -31,7 +32,7 @@ for the three external decisions and the storage/transport behavior.
 | Phone recovery cookies, headers and fragments | 9 |
 | Poolside protocol extensions | 32 |
 | Poolside provider identity and behavior | 44 |
-| Provider and compatibility fixtures | 824 |
+| Provider and compatibility fixtures | 823 |
 | Published legacy artifacts and source revisions | 8 |
 | RPC and reserved metadata aliases | 25 |
 | Running QA and phone state aliases | 30 |
@@ -58,7 +59,7 @@ for the three external decisions and the storage/transport behavior.
 | `docs/acp-agent-configuration.md` | 1 | Compatibility and historical documentation |
 | `docs/amber-cli-plan.md` | 1 | Compatibility and historical documentation |
 | `docs/amber-rebrand.md` | 27 | Compatibility and historical documentation |
-| `docs/amber-rename-audit.md` | 27 | Audit contract |
+| `docs/amber-rename-audit.md` | 28 | Audit contract |
 | `docs/coding-with-agents.md` | 1 | Compatibility and historical documentation |
 | `docs/performance-audit-2026-09-07.md` | 31 | Historical measurements |
 | `docs/performance-audit/b4-measurements.json` | 46 | Historical measurements |
@@ -134,7 +135,6 @@ for the three external decisions and the storage/transport behavior.
 | `pkg/amber-helper/native/claude_history.go` | 2 | Saved transcript markers |
 | `pkg/amber-helper/native/codex.go` | 2 | Poolside protocol extensions |
 | `pkg/amber-helper/native/codex_test.go` | 1 | Provider and compatibility fixtures |
-| `pkg/amber-helper/native/phone_test.go` | 1 | Provider and compatibility fixtures |
 | `pkg/common/identity/identity.go` | 7 | Environment input aliases, RPC and reserved metadata aliases |
 | `pkg/common/identity/identity_test.go` | 10 | Compatibility regression fixtures |
 | `pkg/common/secrets/amber_secret_store.go` | 1 | Persisted profiles and credentials |
@@ -145,7 +145,7 @@ for the three external decisions and the storage/transport behavior.
 | `pkg/common/userconfig/migrate_test.go` | 22 | Provider and compatibility fixtures |
 | `pkg/common/userconfig/path.go` | 1 | Persisted storage and file-opener aliases |
 | `pkg/workspace/ignore/ignore.go` | 1 | Workspace skill and ignore aliases |
-| `scripts/audit-amber-identity.py` | 26 | Audit contract |
+| `scripts/audit-amber-identity.py` | 27 | Audit contract |
 | `scripts/build-macos-helper-runtime.sh` | 2 | Environment input aliases |
 | `scripts/download-helper-runtime.sh` | 2 | Environment input aliases |
 | `scripts/resolve-helper-release.sh` | 4 | Environment input aliases |
