@@ -14,7 +14,7 @@ Amber uses `~/.config/amber/assistant-v2.json`, or
 `$XDG_CONFIG_HOME/amber/assistant-v2.json` when `XDG_CONFIG_HOME` is nonempty.
 Existing `poolside` config is migrated once, with a compatibility link for older
 clients. See [configuration paths](./amber-rebrand.md#configuration-paths) for
-conflict handling and recovery. Set `CAMBER_ASSISTANT_CONFIG_PATH` to use an
+conflict handling and recovery. Set `AMBER_ASSISTANT_CONFIG_PATH` to use an
 explicit file path instead.
 
 New configuration files include the published

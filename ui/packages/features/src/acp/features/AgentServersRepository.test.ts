@@ -1,17 +1,17 @@
-import { isFailure, isSuccess } from "@camber/lib/async-state";
+import { isFailure, isSuccess } from "@amber/lib/async-state";
 import { get, writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appState, type AppState, type AppStore } from "../hostAdapter";
 import { ACPAgentServersRepository } from "./AgentServersRepository.svelte";
 import type { ACPSessionRepository } from "./SessionRepository.svelte";
 
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavListAgentServers: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavListAgentServers: vi.fn(),
 }));
 
 beforeEach(async () => {
-  const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-  vi.mocked(camberAcpNavListAgentServers).mockReset();
+  const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+  vi.mocked(amberAcpNavListAgentServers).mockReset();
 });
 
 type AppStateInput = Omit<Partial<AppState>, "environment" | "userSettings"> & {
@@ -102,14 +102,14 @@ describe("ACPAgentServersRepository", () => {
   it("keeps ready chats usable during background refreshes and transient failures", async () => {
     const appStore = createAppStore({});
     const { repo } = createRepo(appStore);
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
     const installed = { "codex-acp": { command: "npx" } };
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValueOnce({ agentServers: installed });
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValueOnce({ agentServers: installed });
     await repo.refresh();
     const ready = repo.state;
 
     let rejectRefresh!: (error: Error) => void;
-    vi.mocked(camberAcpNavListAgentServers).mockImplementationOnce(
+    vi.mocked(amberAcpNavListAgentServers).mockImplementationOnce(
       () =>
         new Promise((_, reject) => {
           rejectRefresh = reject;
@@ -126,7 +126,7 @@ describe("ACPAgentServersRepository", () => {
       expect(get(appStore).userSettings.acpAgentServers).toEqual(installed);
 
       const updated = { "codex-acp": { command: "codex-acp" } };
-      vi.mocked(camberAcpNavListAgentServers).mockResolvedValueOnce({ agentServers: updated });
+      vi.mocked(amberAcpNavListAgentServers).mockResolvedValueOnce({ agentServers: updated });
       await repo.refresh({ background: true });
       expect(repo.agentServers).toEqual(updated);
       expect(get(appStore).userSettings.acpAgentServers).toEqual(updated);
@@ -168,8 +168,8 @@ describe("ACPAgentServersRepository", () => {
         agentServers: { "settings-only": { command: "node" } },
       },
     });
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: { "codex-acp": { command: "npx" } },
     });
     const { repo, sessionRepo } = createRepo(appStore);
@@ -177,7 +177,7 @@ describe("ACPAgentServersRepository", () => {
     repo.refreshWhenReady();
     await vi.waitFor(() => expect(isSuccess(repo.state)).toBe(true));
 
-    expect(camberAcpNavListAgentServers).toHaveBeenCalledWith({});
+    expect(amberAcpNavListAgentServers).toHaveBeenCalledWith({});
     expect(get(appStore).userSettings.acpAgentServers).toEqual({
       "codex-acp": { command: "npx" },
     });
@@ -196,7 +196,7 @@ describe("ACPAgentServersRepository", () => {
 
     repo.refreshWhenReady();
     await flushPromises();
-    expect(camberAcpNavListAgentServers).toHaveBeenCalledTimes(1);
+    expect(amberAcpNavListAgentServers).toHaveBeenCalledTimes(1);
   });
 
   it("explicitly refreshes pool config-backed agent servers on demand", async () => {
@@ -206,8 +206,8 @@ describe("ACPAgentServersRepository", () => {
         acpAgentServers: {},
       },
     });
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers)
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers)
       .mockResolvedValueOnce({
         agentServers: { "codex-acp": { command: "npx" } },
       })
@@ -219,7 +219,7 @@ describe("ACPAgentServersRepository", () => {
     await repo.refresh();
     await repo.refresh();
 
-    expect(camberAcpNavListAgentServers).toHaveBeenCalledTimes(2);
+    expect(amberAcpNavListAgentServers).toHaveBeenCalledTimes(2);
     expect(get(appStore).userSettings.acpAgentServers).toEqual({
       "gemini-acp": { command: "node" },
     });
@@ -233,8 +233,8 @@ describe("ACPAgentServersRepository", () => {
       },
     });
     const error = new Error("assistant config: parsing assistant.json: invalid character");
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers).mockRejectedValue(error);
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers).mockRejectedValue(error);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const { repo } = createRepo(appStore);
 
@@ -250,7 +250,7 @@ describe("ACPAgentServersRepository", () => {
 
       repo.refreshWhenReady();
       await flushPromises();
-      expect(camberAcpNavListAgentServers).toHaveBeenCalledTimes(1);
+      expect(amberAcpNavListAgentServers).toHaveBeenCalledTimes(1);
     } finally {
       consoleError.mockRestore();
     }
@@ -264,8 +264,8 @@ describe("ACPAgentServersRepository", () => {
       },
     });
     const error = new Error("helper transport closed");
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers).mockRejectedValue(error);
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers).mockRejectedValue(error);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const { repo } = createRepo(appStore);
 
@@ -333,8 +333,8 @@ describe("ACPAgentServersRepository", () => {
       environment: { assistantHost: "desktop" },
       userSettings: { acpAgentServers: {} },
     });
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: { local: { type: "local" } as never, "codex-acp": { command: "codex-acp" } },
       defaultAgentServer: "local",
       default_agent_server_pinned: true,
@@ -354,8 +354,8 @@ describe("ACPAgentServersRepository", () => {
   it("re-reads the store on a change broadcast after its own writes settle, pre-warming new agents", async () => {
     const appStore = createAppStore({ environment: { assistantHost: "desktop" } });
     const { repo, sessionRepo } = createRepo(appStore);
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValueOnce({
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValueOnce({
       agentServers: { "codex-acp": { command: "npx" } },
     });
     await repo.refresh();
@@ -365,17 +365,17 @@ describe("ACPAgentServersRepository", () => {
       () => new Promise<void>((resolve) => (settle = resolve)),
     );
     const installed = { "codex-acp": { command: "npx" }, gemini: { type: "registry" } };
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValueOnce({ agentServers: installed });
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValueOnce({ agentServers: installed });
     const listener = vi.fn();
     repo.onDidChange(listener);
 
     const handled = repo.handleDidChange();
     await flushPromises();
-    expect(camberAcpNavListAgentServers).toHaveBeenCalledTimes(1);
+    expect(amberAcpNavListAgentServers).toHaveBeenCalledTimes(1);
     settle();
     await handled;
 
-    expect(camberAcpNavListAgentServers).toHaveBeenCalledTimes(2);
+    expect(amberAcpNavListAgentServers).toHaveBeenCalledTimes(2);
     expect(get(appStore).userSettings.acpAgentServers).toEqual(installed);
     expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledTimes(1);
     expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("gemini", "/", {
@@ -387,13 +387,13 @@ describe("ACPAgentServersRepository", () => {
   it("coalesces a burst of change broadcasts into one trailing re-read", async () => {
     const appStore = createAppStore({ environment: { assistantHost: "vscode" } });
     const { repo, sessionRepo } = createRepo(appStore);
-    const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    const { amberAcpNavListAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: { "codex-acp": { command: "npx" } },
     });
     await repo.refresh();
-    vi.mocked(camberAcpNavListAgentServers).mockClear();
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    vi.mocked(amberAcpNavListAgentServers).mockClear();
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: { "codex-acp": { command: "npx" }, gemini: { type: "registry" } },
     });
 
@@ -404,7 +404,7 @@ describe("ACPAgentServersRepository", () => {
     expect(third).toBe(first);
     await first;
 
-    expect(camberAcpNavListAgentServers).toHaveBeenCalledTimes(2);
+    expect(amberAcpNavListAgentServers).toHaveBeenCalledTimes(2);
     // Pre-warming is the desktop's job; other hosts only re-read.
     expect(sessionRepo.agents.refreshCachedConfig).not.toHaveBeenCalled();
   });

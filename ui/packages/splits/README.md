@@ -1,4 +1,4 @@
-# @camber/splits
+# @amber/splits
 
 Svelte split-pane tabs for JavaScript and Svelte.
 
@@ -6,7 +6,7 @@ Svelte split-pane tabs for JavaScript and Svelte.
 
 ```svelte
 <script lang="ts">
-  import { SplitsController, SplitsView } from "@camber/splits";
+  import { SplitsController, SplitsView } from "@amber/splits";
 
   const controller = new SplitsController();
 

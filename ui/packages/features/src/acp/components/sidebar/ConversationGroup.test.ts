@@ -20,7 +20,7 @@ vi.stubGlobal(
 
 const sidebar = vi.hoisted(() => ({
   renameTarget: null,
-  reviewSessionKey: vi.fn(() => "camber:conversation-1"),
+  reviewSessionKey: vi.fn(() => "amber:conversation-1"),
   liveSessionFor: vi.fn(() => null),
   isRenamingConversation: vi.fn(() => false),
   getSessionAgentServer: vi.fn(() => "poolside"),

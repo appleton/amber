@@ -4,9 +4,9 @@
 
 <script lang="ts">
   import type { ContentBlock } from "@agentclientprotocol/sdk";
-  import { InfoMessageType } from "@camber/rpc";
-  import Icon from "@camber/components/icon";
-  import * as Prompt from "@camber/components/prompt";
+  import { InfoMessageType } from "@amber/rpc";
+  import Icon from "@amber/components/icon";
+  import * as Prompt from "@amber/components/prompt";
   import {
     flushSync,
     onDestroy,

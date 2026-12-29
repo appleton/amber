@@ -140,12 +140,12 @@
     type FileTreeIconConfig,
     type RemappedIcon,
   } from "@pierre/trees";
-  import { getLanguages, getThemeContext, type FileIconTheme } from "@camber/components/providers";
-  import { isAppleUser } from "@camber/components";
+  import { getLanguages, getThemeContext, type FileIconTheme } from "@amber/components/providers";
+  import { isAppleUser } from "@amber/components";
   import { onMount, tick, untrack } from "svelte";
-  import { getUnknownErrorMessage } from "@camber/lib/errors";
-  import { basename, dirname, normalize, relative } from "@camber/lib/path";
-  import { InfoMessageType } from "@camber/rpc";
+  import { getUnknownErrorMessage } from "@amber/lib/errors";
+  import { basename, dirname, normalize, relative } from "@amber/lib/path";
+  import { InfoMessageType } from "@amber/rpc";
   import type { RPCClient } from "../../hostRpc";
   import {
     performDesktopFilesTreeAction,
@@ -171,7 +171,7 @@
   import { readDesktopFilesTreePrefs, writeDesktopFilesTreePrefs } from "./desktopFilesTreePrefs";
   import { visibleChangedTreePaths } from "./desktopFilesTreeChangedFilter";
   import DesktopChangesList from "./DesktopChangesList.svelte";
-  import type { GitStatusOutput } from "@camber/helperapi";
+  import type { GitStatusOutput } from "@amber/helperapi";
   import {
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     DESKTOP_GIT_CHANGED_EVENT,
@@ -233,10 +233,9 @@
   const desktopRpc = rpc as DesktopFilesRPC;
   const languages = getLanguages();
   const theme = getThemeContext();
-  const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
-  const DESKTOP_OPEN_FILE_TAB_EVENT = "camber:desktop-open-file-tab";
-  const DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT =
-    "camber:desktop-file-tree-context-menu-action";
+  const DESKTOP_SETTINGS_CHANGED_EVENT = "amber:desktop-settings-changed";
+  const DESKTOP_OPEN_FILE_TAB_EVENT = "amber:desktop-open-file-tab";
+  const DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT = "amber:desktop-file-tree-context-menu-action";
   const FILE_CHANGE_CREATED = 1;
   const FILE_CHANGE_CHANGED = 2;
   const FILE_CHANGE_DELETED = 3;
@@ -309,7 +308,7 @@
       background: color-mix(in srgb, currentColor 12%, transparent);
     }
 
-    [data-camber-loading='true'] > [data-item-section='icon']::after {
+    [data-amber-loading='true'] > [data-item-section='icon']::after {
       position: absolute;
       inset: 4px;
       border: 1px solid currentColor;
@@ -317,14 +316,14 @@
       border-radius: 999px;
       content: "";
       opacity: 0.7;
-      animation: camber-file-tree-spin 0.7s linear infinite;
+      animation: amber-file-tree-spin 0.7s linear infinite;
     }
 
-    [data-camber-loading='true'] > [data-item-section='icon'] > svg {
+    [data-amber-loading='true'] > [data-item-section='icon'] > svg {
       opacity: 0.25;
     }
 
-    @keyframes camber-file-tree-spin {
+    @keyframes amber-file-tree-spin {
       to {
         transform: rotate(360deg);
       }
@@ -1658,7 +1657,7 @@
 
     const version = loadVersion;
     const includeGitIgnored = showGitIgnored;
-    row.dataset.camberLoading = "true";
+    row.dataset.amberLoading = "true";
     loadingDirectoryPaths = new Set([...loadingDirectoryPaths, relativePath]);
     expandedDirectoryPaths = new Set([...expandedDirectoryPaths, relativePath]);
 
@@ -1677,7 +1676,7 @@
     } catch (error) {
       console.debug("Unable to load file tree directory", error);
     } finally {
-      row.dataset.camberLoading = "false";
+      row.dataset.amberLoading = "false";
       loadingDirectoryPaths = new Set(
         Array.from(loadingDirectoryPaths).filter((path) => path !== relativePath),
       );
@@ -1848,7 +1847,7 @@
 
   function fileTreeIconSymbolId(iconName: string) {
     const slug = iconName.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "icon";
-    return `camber-file-icon-${slug}-${hashString(iconName)}`;
+    return `amber-file-icon-${slug}-${hashString(iconName)}`;
   }
 
   function hashString(value: string) {

@@ -9,13 +9,13 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
 
-	"github.com/appleton/camber/pkg/camber-helper/server"
+	"github.com/appleton/amber/pkg/amber-helper/server"
 )
 
 func rootCommand() *cobra.Command {
 	var rootCmd = &cobra.Command{
 		Use:   "amber-helper",
-		Short: "Runs camber Helper",
+		Short: "Runs amber Helper",
 	}
 
 	useStdin := rootCmd.Flags().Bool("stdin", true, "run lsp server against stdin (default)")

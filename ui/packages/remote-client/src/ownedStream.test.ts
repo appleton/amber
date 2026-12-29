@@ -10,8 +10,8 @@ import { CONNECTION_LOST_MESSAGE } from "./wsRpc";
 
 const storeId = "87197113-4f71-4fc7-afbf-91452f9b397e";
 const capability = { mode: "owned", protocolVersion: 2, storeId };
-const subscribeMethod = "camber/conversation/subscribeV2";
-const activateMethod = "camber/conversation/activateSubscription";
+const subscribeMethod = "amber/conversation/subscribeV2";
+const activateMethod = "amber/conversation/activateSubscription";
 const subscriptionId = "3354b522-3201-4fae-bf50-76a3e339a974";
 
 class FakeSocket {
@@ -54,7 +54,11 @@ function bootstrap(mode: unknown, callbacks: RemoteHostCallbacks = {}) {
     vi.fn(async (url: string) => {
       if (url === "/api/me") return Response.json({ deviceId: "device" });
       expect(url).toBe("/api/ws-ticket");
-      return Response.json({ ticket: "single+use", conversationCapability: mode });
+      return Response.json({
+        ticket: "single+use",
+        rpcNamespace: "amber",
+        conversationCapability: mode,
+      });
     }),
   );
   return new RemoteHost(callbacks);

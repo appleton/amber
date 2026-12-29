@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon, { type IconName } from "@camber/components/icon";
+  import Icon, { type IconName } from "@amber/components/icon";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";

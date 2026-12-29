@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { appState } from "../../hostAdapter";
   import "./promptFooterLabel.css";

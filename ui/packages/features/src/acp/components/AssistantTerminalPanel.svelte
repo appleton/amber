@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { untrack } from "svelte";
   import AssistantTerminalView from "./AssistantTerminalView.svelte";
   import { getAssistantTerminalRepo } from "../features/AssistantTerminalRepository.svelte";

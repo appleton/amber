@@ -1,4 +1,4 @@
-import { appState } from "@camber/features/acp";
+import { appState } from "@amber/features/acp";
 import { render, waitFor } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -8,8 +8,8 @@ import RegisterSyncEffectsHarness from "./registerSyncEffects.test.svelte";
 const refreshACPNavState = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const wireACPSessionSync = vi.hoisted(() => vi.fn(() => vi.fn()));
 
-vi.mock("@camber/features/acp", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/features/acp")>()),
+vi.mock("@amber/features/acp", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/features/acp")>()),
   refreshACPNavState,
   wireACPSessionSync,
 }));

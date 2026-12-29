@@ -4,7 +4,7 @@
 
 import type { Page } from "playwright";
 
-export const CAMBER_DEV_PORT = parseInt(process.env.VITE_DEV_PORT || "5173", 10);
+export const AMBER_DEV_PORT = parseInt(process.env.VITE_DEV_PORT || "5173", 10);
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

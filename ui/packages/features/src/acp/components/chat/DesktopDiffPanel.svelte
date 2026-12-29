@@ -1,12 +1,12 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
   import type {
     GitDiffOpenOutput,
     GitDiffScope,
     GitDiffStats as GitDiffStatsValue,
     GitStatusOutput,
-  } from "@camber/helperapi";
+  } from "@amber/helperapi";
   import { onDestroy, untrack } from "svelte";
   import { extractErrorMessage } from "../../errors";
   import {
@@ -133,7 +133,7 @@
     const path = worktreePath;
     if (!path) return;
     void api
-      .camberGitStatus({ path })
+      .amberGitStatus({ path })
       .then((git) => {
         if (path !== worktreePath) return;
         gitStatus = git;
@@ -192,7 +192,7 @@
       closeAllEntries();
     }
     try {
-      const result = await api.camberGitDiffOpen({
+      const result = await api.amberGitDiffOpen({
         path: worktreePath,
         scope,
         targetPath: relativePath,
@@ -274,7 +274,7 @@
     statsPollTimer = setTimeout(async () => {
       statsPollTimer = undefined;
       try {
-        const result = await api.camberGitDiffStats({ sessionId });
+        const result = await api.amberGitDiffStats({ sessionId });
         if (token !== diffToken || diffState.status !== "ready") return;
         if (diffState.diff.sessionId !== sessionId) return;
         if (result.ready && result.stats) {
@@ -289,7 +289,7 @@
   }
 
   function closeSession(sessionId: string): void {
-    void api.camberGitDiffClose({ sessionId }).catch(() => undefined);
+    void api.amberGitDiffClose({ sessionId }).catch(() => undefined);
   }
 
   /**

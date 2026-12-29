@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { CodeSymbol } from "@camber/rpc";
-  import type { IconName } from "@camber/components/icon";
-  import * as Prompt from "@camber/components/prompt";
+  import type { CodeSymbol } from "@amber/rpc";
+  import type { IconName } from "@amber/components/icon";
+  import * as Prompt from "@amber/components/prompt";
   import { getContextRepoContext } from "../../../../context";
   import { getFilenameFromPath } from "../../../shared/paths";
   import { getHostScope } from "../../../hostScope";

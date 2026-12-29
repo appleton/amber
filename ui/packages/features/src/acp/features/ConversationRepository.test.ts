@@ -1,5 +1,5 @@
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
-import type { AppRemoveAgentServerOutput } from "@camber/helperapi/schemas";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
+import type { AppRemoveAgentServerOutput } from "@amber/helperapi/schemas";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
 import { ACP_DESKTOP_CONVERSATIONS_EVENT, ACP_SESSION_CLOSE_EVENT } from "../navTypes";
@@ -106,14 +106,14 @@ describe("ACPConversationRepositoryWriter", () => {
       nickname: "Renamed session",
     };
     const jsonrpcCall = vi.fn(async (method: string) =>
-      method === "camber/acpNav/list" ? { conversations: [renamed] } : { seq: 1 },
+      method === "amber/acpNav/list" ? { conversations: [renamed] } : { seq: 1 },
     );
     initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
     const repo = new ACPConversationRepositoryWriter();
     repo.replaceConversations([{ ...renamed, nickname: "" }]);
     await repo.renameConversation("s-new", "  Renamed session ");
     expect(jsonrpcCall).toHaveBeenCalledWith(
-      "camber/conversation/rename",
+      "amber/conversation/rename",
       expect.objectContaining({ conversationId: "s-new", title: "Renamed session" }),
     );
     expect(repo.sessions[0]).toMatchObject({
@@ -124,10 +124,10 @@ describe("ACPConversationRepositoryWriter", () => {
 
   it("refreshes conversations when rename persistence fails", async () => {
     const jsonrpcCall = vi.fn().mockImplementation((method: string) => {
-      if (method === "camber/conversation/rename") {
+      if (method === "amber/conversation/rename") {
         return Promise.reject(new Error("rename failed"));
       }
-      if (method === "camber/acpNav/list") {
+      if (method === "amber/acpNav/list") {
         return Promise.resolve({
           projects: [],
           conversations: [
@@ -154,7 +154,7 @@ describe("ACPConversationRepositoryWriter", () => {
 
     await expect(repo.renameConversation("s-new", "Optimistic")).rejects.toThrow("rename failed");
 
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/list", {});
+    expect(jsonrpcCall).toHaveBeenCalledWith("amber/acpNav/list", {});
     expect(repo.sessions[0]?.title).toBe("Original");
     expect(repo.sessions[0]?.nickname).toBeNull();
   });
@@ -162,7 +162,7 @@ describe("ACPConversationRepositoryWriter", () => {
   it("applies a disabled agent's archive from the helper's shared remove operation", async () => {
     const archivedState = {
       projects: [],
-      conversations: [navConversation("camber-conv", "poolside", "s-camber")],
+      conversations: [navConversation("amber-conv", "poolside", "s-amber")],
     };
     const jsonrpcCall = vi.fn().mockImplementation(emptyHelperResponse);
     initializeHelperApi({
@@ -171,7 +171,7 @@ describe("ACPConversationRepositoryWriter", () => {
     });
     const repo = new ACPConversationRepositoryWriter();
     repo.replaceConversations([
-      navConversation("camber-conv", "poolside", "s-camber"),
+      navConversation("amber-conv", "poolside", "s-amber"),
       navConversation("echo-conv", "echo", "s-echo"),
       navConversation("echo-pending", "echo"),
     ]);
@@ -201,7 +201,7 @@ describe("ACPConversationRepositoryWriter", () => {
 
     expect(remove).toHaveBeenCalledOnce();
     expect(removed.archived).toHaveLength(2);
-    expect(repo.sessions.map((session) => session.id)).toEqual(["camber-conv"]);
+    expect(repo.sessions.map((session) => session.id)).toEqual(["amber-conv"]);
     // The archive happened helper-side; the repository makes no calls of its own.
     expect(jsonrpcCall).not.toHaveBeenCalled();
     expect(closed).toHaveBeenCalledTimes(2);
@@ -217,7 +217,7 @@ describe("ACPConversationRepositoryWriter", () => {
       const listState = {
         projects: [],
         conversations: [
-          navConversation("camber-conv", "poolside", "s-camber"),
+          navConversation("amber-conv", "poolside", "s-amber"),
           navConversation("echo-conv", "echo", "s-echo"),
         ],
       };
@@ -236,16 +236,16 @@ describe("ACPConversationRepositoryWriter", () => {
         archiveError: "archive failed",
       }));
       expect(consoleError).toHaveBeenCalled();
-      expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/list", {});
+      expect(jsonrpcCall).toHaveBeenCalledWith("amber/acpNav/list", {});
 
       // The removal itself failed: re-read and rethrow.
       jsonrpcCall.mockClear();
       await expect(
         repo.archiveAgentServer("echo", () => Promise.reject(new Error("remove failed"))),
       ).rejects.toThrow("remove failed");
-      expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/list", {});
+      expect(jsonrpcCall).toHaveBeenCalledWith("amber/acpNav/list", {});
       expect(repo.sessions.map((session) => session.id).sort()).toEqual([
-        "camber-conv",
+        "amber-conv",
         "echo-conv",
       ]);
     } finally {
@@ -320,7 +320,7 @@ describe("ACPConversationRepositoryWriter", () => {
     await repo.archiveSession("/repo", "s-echo", "echo", "echo-conv");
 
     expect(jsonrpcCall).toHaveBeenCalledWith(
-      "camber/conversation/manage",
+      "amber/conversation/manage",
       expect.objectContaining({ action: "archive", conversationId: "echo-conv" }),
     );
   });
@@ -336,7 +336,7 @@ describe("ACPConversationRepositoryWriter", () => {
     await repo.archiveSession("/repo", null, "echo", "echo-pending");
 
     expect(jsonrpcCall).toHaveBeenCalledWith(
-      "camber/conversation/manage",
+      "amber/conversation/manage",
       expect.objectContaining({ action: "archive", conversationId: "echo-pending" }),
     );
   });
@@ -358,7 +358,7 @@ describe("ACPConversationRepositoryWriter", () => {
 
     for (const conversationId of ["echo-conv", "echo-pending"]) {
       expect(jsonrpcCall).toHaveBeenCalledWith(
-        "camber/conversation/manage",
+        "amber/conversation/manage",
         expect.objectContaining({ action: "delete", conversationId }),
       );
     }
@@ -550,7 +550,7 @@ function deferredPromise<T>() {
 }
 
 function emptyHelperResponse(method: string, params: { commandId?: string }) {
-  if (method === "camber/conversation/manage") {
+  if (method === "amber/conversation/manage") {
     return Promise.resolve({ commandId: params.commandId, seq: 1 });
   }
   return Promise.resolve({ projects: [], conversations: [] });

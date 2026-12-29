@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ContentBlock } from "@agentclientprotocol/sdk";
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";

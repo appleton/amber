@@ -37,7 +37,7 @@
     onProjectRepo,
   }: Props = $props();
 
-  const SUB_AGENTS_EXPANDED_KEY = "camber.desktop.expandedSubAgents.v1";
+  const SUB_AGENTS_EXPANDED_KEY = "amber.desktop.expandedSubAgents.v1";
   if (expandedSubAgents) {
     globalThis.localStorage?.setItem(SUB_AGENTS_EXPANDED_KEY, JSON.stringify(expandedSubAgents));
     onDestroy(() => globalThis.localStorage?.removeItem(SUB_AGENTS_EXPANDED_KEY));

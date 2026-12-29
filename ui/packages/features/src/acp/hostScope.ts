@@ -1,4 +1,4 @@
-import * as api from "@camber/helperapi";
+import * as api from "@amber/helperapi";
 import { getContext, setContext, type Component, type Snippet } from "svelte";
 import { appState, type AppStore } from "./hostAdapter";
 import { rpc, type HostMessageSender, type RPCClient } from "./hostRpc";

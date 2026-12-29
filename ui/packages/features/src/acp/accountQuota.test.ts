@@ -1,15 +1,15 @@
-import { camberAcpQuotaRead } from "@camber/helperapi";
+import { amberAcpQuotaRead } from "@amber/helperapi";
 import { get } from "svelte/store";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAccountQuota, getAccountQuota } from "./accountQuota";
 
-vi.mock("@camber/helperapi", () => ({ camberAcpQuotaRead: vi.fn() }));
+vi.mock("@amber/helperapi", () => ({ amberAcpQuotaRead: vi.fn() }));
 
 afterEach(() => vi.useRealTimers());
 
 it("shares an in-flight quota read and the result across subscribers", async () => {
   vi.useFakeTimers();
-  vi.mocked(camberAcpQuotaRead).mockResolvedValue({ buckets: [], availableResets: 2 });
+  vi.mocked(amberAcpQuotaRead).mockResolvedValue({ buckets: [], availableResets: 2 });
   const pool = { ensureReady: vi.fn().mockResolvedValue(undefined) };
   const firstQuota = getAccountQuota("codex-acp", pool);
   const secondQuota = getAccountQuota("codex-acp", pool);
@@ -23,7 +23,7 @@ it("shares an in-flight quota read and the result across subscribers", async () 
   await vi.advanceTimersByTimeAsync(0);
   secondQuota.refresh();
 
-  expect(camberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
+  expect(amberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
   expect(pool.ensureReady).toHaveBeenCalledExactlyOnceWith("codex-acp");
   const result = { buckets: [], availableResets: 2, loading: false, unavailable: false };
   expect(first).toHaveBeenLastCalledWith(result);
@@ -57,7 +57,7 @@ it.each(["while reading", "during cooldown"])(
 
 it("reads quota once per owned host through its ready handle", async () => {
   vi.useFakeTimers();
-  vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [], availableResets: 1 });
+  vi.mocked(amberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [], availableResets: 1 });
   const host = { ensureReady: vi.fn(async () => {}) };
   const shared = getAccountQuota("codex-acp", host);
   expect(getAccountQuota("codex-acp", host)).toBe(shared);
@@ -66,6 +66,6 @@ it("reads quota once per owned host through its ready handle", async () => {
   shared.refresh();
   await vi.advanceTimersByTimeAsync(0);
   expect(host.ensureReady).toHaveBeenCalledExactlyOnceWith("codex-acp");
-  expect(camberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
+  expect(amberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
   expect(get(shared).availableResets).toBe(1);
 });

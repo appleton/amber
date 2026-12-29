@@ -57,7 +57,7 @@ export class RemoteTerminals {
     try {
       // Stale tab IDs can outnumber the helper's live terminal cap on reconnect.
       for (let offset = 0; offset < sessions.length; offset += 8) {
-        const result = (await this.request("camber/remoteTerminal/attach", {
+        const result = (await this.request("amber/remoteTerminal/attach", {
           sessions: sessions.slice(offset, offset + 8),
         })) as {
           sessions: RemoteTerminalAttachResult[];
@@ -96,7 +96,7 @@ export class RemoteTerminals {
 
   async handle(method: string, args: unknown[]): Promise<unknown> {
     switch (method) {
-      // Worktree terminals are helper-side PTYs (camber/remoteTerminal/*),
+      // Worktree terminals are helper-side PTYs (amber/remoteTerminal/*),
       // so the shared terminal repository — and worktree setup/teardown
       // scripts run through it — work against the desktop machine.
       case "createAssistantTerminal": {
@@ -111,8 +111,8 @@ export class RemoteTerminals {
         ];
         const result = (await this.request(
           commandMode === "agentLogin"
-            ? "camber/remoteTerminal/createLogin"
-            : "camber/remoteTerminal/create",
+            ? "amber/remoteTerminal/createLogin"
+            : "amber/remoteTerminal/create",
           {
             cwd: cwd ?? worktreePath,
             ...(cwd && cwd !== worktreePath ? { worktreePath } : {}),
@@ -128,7 +128,7 @@ export class RemoteTerminals {
         return result.tab;
       }
       case "listAssistantTerminals": {
-        const result = (await this.request("camber/remoteTerminal/list", {})) as {
+        const result = (await this.request("amber/remoteTerminal/list", {})) as {
           tabs?: RemoteTerminalTab[];
         };
         const tabs = (result.tabs ?? []).filter(
@@ -153,28 +153,28 @@ export class RemoteTerminals {
         return tabs;
       }
       case "writeAssistantTerminal":
-        await this.request("camber/remoteTerminal/write", {
+        await this.request("amber/remoteTerminal/write", {
           terminalId: args[0],
           data: args[1],
         });
         return undefined;
       case "resizeAssistantTerminal":
-        await this.request("camber/remoteTerminal/resize", {
+        await this.request("amber/remoteTerminal/resize", {
           terminalId: args[0],
           cols: args[1],
           rows: args[2],
         });
         return undefined;
       case "clearAssistantTerminal":
-        await this.request("camber/remoteTerminal/clear", { terminalId: args[0] });
+        await this.request("amber/remoteTerminal/clear", { terminalId: args[0] });
         return undefined;
       case "deleteAssistantTerminal":
-        await this.request("camber/remoteTerminal/delete", { terminalId: args[0] });
+        await this.request("amber/remoteTerminal/delete", { terminalId: args[0] });
         this.#terminals.delete(String(args[0]));
         return undefined;
       case "closeAssistantTerminalsForWorktree":
       case "closeAssistantTerminalsForProject":
-        await this.request("camber/remoteTerminal/closeForPath", { path: args[0] });
+        await this.request("amber/remoteTerminal/closeForPath", { path: args[0] });
         return undefined;
 
       default:
@@ -197,14 +197,14 @@ export class RemoteTerminals {
 
   notification(method: string, params: unknown): boolean {
     switch (method) {
-      case "camber/remoteTerminal/didWrite": {
+      case "amber/remoteTerminal/didWrite": {
         const write = params as RemoteTerminalWrite;
         const pending = this.#attachWrites.get(write.terminalId);
         if (pending) pending.push(write);
         else this.#forwardTerminalWrite(write);
         return true;
       }
-      case "camber/remoteTerminal/didExit": {
+      case "amber/remoteTerminal/didExit": {
         const exit = params as { terminalId: string; exitCode?: number };
         void this.emit("assistantTerminalDidExit", [exit]);
         return true;

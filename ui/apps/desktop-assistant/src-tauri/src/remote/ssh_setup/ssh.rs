@@ -93,7 +93,7 @@ impl Ssh {
     pub fn new(target: String) -> Result<Self, String> {
         // Keep the socket path short enough for macOS Unix-domain sockets.
         let control_dir = tempfile::Builder::new()
-            .prefix("camber-ssh-")
+            .prefix("amber-ssh-")
             .tempdir_in("/tmp")
             .map_err(|_| "Could not create a private SSH control directory")?;
         Ok(Self {

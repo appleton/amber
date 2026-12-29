@@ -29,7 +29,7 @@ describe("makeTauriDragDropCallbacks", () => {
     const callbacks = makeTauriDragDropCallbacks(runtime);
 
     const dispatched: string[] = [];
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    window.addEventListener("amber:desktop-file-prompt-chip", (event) => {
       dispatched.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
@@ -46,7 +46,7 @@ describe("makeTauriDragDropCallbacks", () => {
     const callbacks = makeTauriDragDropCallbacks(runtime);
 
     const dispatched: string[] = [];
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    window.addEventListener("amber:desktop-file-prompt-chip", (event) => {
       dispatched.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
@@ -71,12 +71,12 @@ describe("makeTauriDragDropCallbacks", () => {
 
     const imageEvents: Array<{ name: string; data: string; mimeType: string }> = [];
     const chipEvents: string[] = [];
-    window.addEventListener("camber:desktop-image-attachment", (event) => {
+    window.addEventListener("amber:desktop-image-attachment", (event) => {
       imageEvents.push(
         (event as CustomEvent<{ name: string; data: string; mimeType: string }>).detail,
       );
     });
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    window.addEventListener("amber:desktop-file-prompt-chip", (event) => {
       chipEvents.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
@@ -95,8 +95,8 @@ describe("makeTauriDragDropCallbacks", () => {
     const reader = vi.fn(async () => new ArrayBuffer(4));
     const chip = vi.fn();
     const video = vi.fn((event: Event) => event.preventDefault());
-    window.addEventListener("camber:desktop-video-attachment", video, { once: true });
-    window.addEventListener("camber:desktop-file-prompt-chip", chip);
+    window.addEventListener("amber:desktop-video-attachment", video, { once: true });
+    window.addEventListener("amber:desktop-file-prompt-chip", chip);
     try {
       callbacks.onDrop([path], reader);
       expect(chip).not.toHaveBeenCalled();
@@ -110,8 +110,8 @@ describe("makeTauriDragDropCallbacks", () => {
       expect((await detail.load()).type).toBe("video/quicktime");
       expect(reader).toHaveBeenCalledWith(path);
     } finally {
-      window.removeEventListener("camber:desktop-file-prompt-chip", chip);
-      window.removeEventListener("camber:desktop-video-attachment", video);
+      window.removeEventListener("amber:desktop-file-prompt-chip", chip);
+      window.removeEventListener("amber:desktop-video-attachment", video);
     }
   });
 
@@ -123,7 +123,7 @@ describe("makeTauriDragDropCallbacks", () => {
     const callbacks = makeTauriDragDropCallbacks(runtime, { rpc });
 
     const chipEvents: string[] = [];
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    window.addEventListener("amber:desktop-file-prompt-chip", (event) => {
       chipEvents.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 

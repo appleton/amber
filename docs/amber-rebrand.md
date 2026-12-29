@@ -4,60 +4,88 @@ Amber is the macOS desktop app. Amber Remote is its mobile web companion.
 The desktop bundle is `Amber.app` and includes the `amber` CLI. The app opens
 its changelog and license notices through `amber://` links.
 
-## Rename the GitHub repository
+## Current names
 
-In [repository settings](https://github.com/appleton/camber/settings), change
-the repository name to `amber` and click **Rename**. GitHub redirects existing
-clone, fetch, and push URLs. Leave the old repository name unused to keep that
-redirect. [GitHub's repository rename guide](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)
+The Go module is `github.com/appleton/amber`; helper and CLI packages live in
+`pkg/amber-helper` and `pkg/amber-cli`. Private UI packages use `@amber`.
+New helper RPC methods and metadata keys use `amber/*`, environment variables
+use `AMBER_*` and `AMBERQA_*`, and context resources use
+`amber://host-context.md`, `<amber-system-instructions>`, and
+`amber://handoff/*` / `<amber-handoff>`.
 
-Update each clone's origin after the rename:
+Claude host and project instructions travel through `appendSystemPrompt` on
+creation and every cold resume, including control CLI sessions. Worktrees use
+their parent project's instructions. Other agents retain their embedded context.
+Amber still hides old injected blocks when displaying existing transcripts.
+The provider's raw transcripts are not rewritten: old context and caller-origin
+blocks can remain visible in the Claude phone app. Per-turn caller tokens stay
+in prompt context only for conversations that have never been phone-connected;
+`phoneSensitive` continues to suppress them after disconnect as well.
 
-```sh
-git remote set-url origin git@github.com:appleton/amber.git
-git remote -v
-```
+## External identities that require a separate decision
 
-Release scripts use `appleton/amber` by default. To download helper releases
-while the repository is still named `camber`, set
-`CAMBER_HELPER_REPOSITORY=appleton/camber` for the build command.
+| Identity | Current treatment | Recommendation and required work |
+| --- | --- | --- |
+| macOS bundle ID `io.github.appleton.camber` | Kept, including its URL registration name, to retain preferences and OS identity. | Keep it unless there is a distribution reason to change it. A replacement requires preference and window-state migration, signed-bundle/entitlement review and an upgrade test with an installed app. |
+| Registered OAuth redirect `camber://oauth/callback` | Kept; the desktop registers both URL schemes. | Register `amber://oauth/callback` with each OAuth provider first, then introduce and test dual callbacks before retiring old registrations. Changing code alone breaks sign-in. |
+| GitHub repository | No repository settings or remotes changed. This checkout's origin already names `appleton/amber`; old `appleton/camber` links and CI gates remain valid compatibility references. | If a repository still uses the old name, its owner must rename it in GitHub settings, preserve redirects, update clones and review release/CI destinations. |
 
-## Compatibility
+Release scripts default to `appleton/amber`. An installation fetching releases
+from the old destination can use `AMBER_HELPER_REPOSITORY=appleton/camber`.
+The old environment spelling is still accepted. No external registrations or
+repository settings are changed by this source rename.
 
-- The macOS bundle identifier `io.github.appleton.camber` preserves desktop
-  preferences. OAuth clients with a registered `camber://oauth/callback` and
-  existing `camber://` context resources keep those addresses.
-- The Go module path `github.com/appleton/camber`, private package scope
-  `@camber`, `pkg/camber-helper`, and `CAMBER_*` environment variables remain stable.
-- The QA tool and skill are now `amberqa`. [Rerun the installer](coding-with-agents.md#install-amberqa)
-  to update existing links. AmberQA keeps the `CAMBERQA_*` environment variables,
-  bridge messages, and state paths so it can still reach running sessions.
-- Original Poolside copyright notices, LICENSE, NOTICE, and origin attribution.
-- The upstream `poolside` ACP registry entry, `pool` executable, upstream model
-  IDs (`poolside/Laguna-*`), download URLs, provider account descriptions, and the `POOLSIDE_STANDALONE_*` /
-  `POOLSIDE_API_KEY` environment variables passed to that external agent.
-  Poolside is available through the ACP registry. The legacy `default` ID still
-  identifies Poolside in saved conversations.
-- `_poolside/*` ACP extension methods understood by the upstream agent. Amber's
-  own helper methods use `camber/*`; embedded upstream extension names stay intact.
-- External `github.com/poolsideai/acp-go-sdk` and `github.com/poolsideai/glsp`
-  dependencies and their checksums/licenses. These require a separate dependency
-  replacement or fork if upstream distribution becomes unavailable.
-- Legacy storage paths, viewer IDs, and skill roots remain readable through
-  the migrations below. Historical
-  transcripts and user metadata keep their original text. Project checkouts
-  outside Amber-managed storage are never moved.
-- Historical performance measurements and test cases exercising those contracts.
+## Compatibility boundaries
 
-Quit Camber before replacing it with Amber. The two builds use the same desktop
-preferences, helper state, and user data.
+- Initialization, WebSocket tickets, and authenticated writer readiness select
+  the RPC namespace before operations. Only the read-only CLI handshake may
+  retry a legacy method name; operation errors are never retried. Servers accept
+  `camber/*` before authorization and dispatch, retaining the same deny lists,
+  authenticated writer source and caller identity. Each connection receives one
+  notification in its negotiated spelling, including phone subscriptions.
+- Reserved old metadata keys, native authentication IDs and saved event methods
+  remain readable. SQL projections include legacy message and compaction keys.
+  External ACP adapters receive legacy aliases for Amber metadata. User text and
+  historical transcripts are not renamed.
+- Amber environment values take precedence, including explicitly empty values;
+  `CAMBER_*`, `CAMBERQA_*` and corresponding Vite variables remain input aliases.
+  Desktop launches also supply old names when an older helper needs them.
+  The CI release gate accepts `AMBER_RELEASES_ENABLED` and its old spelling.
+- Browser preferences, pairing tokens, recovery cookies/headers, handoff
+  fragments and viewport caches read their former names. New preferences use
+  Amber keys; sign-out/reset removes both spellings. Existing browser databases
+  are copied without overwriting newer Amber entries or deleting the old DB.
+- Desktop control discovery reads both directories and publishes an alias for
+  its own new endpoint. Writer locks keep the same inode; socket aliases allow
+  mixed versions to find the same authenticated owner. The older unauthenticated
+  writer protocol still receives an explicit restart response.
+- `amberqa` uses `AMBERQA_*`, Amber bridge names and `/tmp/amber*` paths. Shared
+  QA directories are linked without moving active leases. Separate existing
+  directories are never silently merged. Old state files, port keys, bridge
+  commands, branch prefixes and installed `camberqa` links remain readable.
+- Fresh daemon profiles use Amber paths. Existing `Camber Helper Daemon` and
+  `camber-helper-daemon` profiles stay in place and are selected when the new
+  profile is absent, including SSH setup. Encrypted credentials read the old
+  `camber-secrets-v1` format and write the Amber format on the next mutation.
+  Native remote-device Keychain writes use the Amber service, with a read
+  fallback to `io.github.appleton.camber.remote-device`; removal clears both.
+- `.camber/skills`, `.poolside/skills` and `.camberignore` remain read aliases.
+  `.amber/skills` and `.amberignore` have higher priority. Installed-skill
+  ownership markers and old helper archive names remain recognized.
+- Poolside registry entries, executable/model IDs, `_poolside/*` extensions,
+  third-party module paths, copyright, licences and origin attribution retain
+  their meaning. Historical performance records retain their measured names.
+
+The following sections describe the earlier Poolside storage migration, which
+is unchanged by this rename. Real user data is never moved by development QA;
+tests use temporary profiles.
 
 ## Configuration paths
 
 The default agent configuration file is `~/.config/amber/assistant.json`.
 With a nonempty `XDG_CONFIG_HOME`, it is
 `$XDG_CONFIG_HOME/amber/assistant.json`. A nonempty
-`CAMBER_ASSISTANT_CONFIG_PATH` still overrides the full path in both the desktop
+`AMBER_ASSISTANT_CONFIG_PATH` overrides (with `CAMBER_ASSISTANT_CONFIG_PATH` as an input alias) the full path in both the desktop
 app and helper. Overrides outside the default config tree are not moved;
 overrides through the legacy path continue to work through its compatibility link.
 Other explicit overrides, including model directories, keep their existing meaning.
@@ -152,11 +180,11 @@ directories in place. User config skills move with the config root, while shared
 The old desktop update endpoint and signing public key are removed. Update checks
 return no update while no endpoint is configured. Updater artifact creation is
 disabled until a new signing key and feed are configured. Release jobs are gated
-on the repository variable `CAMBER_RELEASES_ENABLED=true`; this should remain
+on the repository variable `AMBER_RELEASES_ENABLED=true`; this should remain
 unset until personal publishing credentials and destinations are configured.
 
 Helper downloads target this fork, which publishes `helper/v*` runtime releases.
-Use `CAMBER_DESKTOP_LOCAL_HELPER=1` to build from source instead. Old upstream
+Use `AMBER_DESKTOP_LOCAL_HELPER=1` to build from source instead. Old upstream
 binaries speak the previous helper protocol and are not compatible.
 
 ## App artwork

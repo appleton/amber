@@ -54,12 +54,12 @@ describe("AcpAgentRegistryRepository", () => {
       ),
     );
 
-    expect(localStorage.getItem("camber.acp.agentRegistry")).toContain('"id":"gemini"');
+    expect(localStorage.getItem("amber.acp.agentRegistry")).toContain('"id":"gemini"');
   });
 
   it("falls back to the cached registry when fetching fails", async () => {
     localStorage.setItem(
-      "camber.acp.agentRegistry",
+      "amber.acp.agentRegistry",
       JSON.stringify({
         agents: [
           {

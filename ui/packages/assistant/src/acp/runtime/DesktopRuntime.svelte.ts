@@ -23,8 +23,8 @@ import {
   type DesktopSplitsCache,
   type FirstPromptSubmission,
   type RemoteWorkspaceTarget,
-} from "@camber/features/acp";
-import { auditUnwiredCommands } from "@camber/features/keybindings";
+} from "@amber/features/acp";
+import { auditUnwiredCommands } from "@amber/features/keybindings";
 import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
@@ -51,9 +51,9 @@ import {
 import { PendingSessionBootstrap } from "./shared/PendingSessionBootstrap.svelte";
 import type { Runtime } from "./shared/types";
 
-const DESKTOP_OPEN_SETTINGS_PANEL_EVENT = "camber:desktop-open-settings-panel";
-const DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY = "camber:desktop-open-target-opener-id";
-const DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY = "camber.desktop.workspacePanelState.v1";
+const DESKTOP_OPEN_SETTINGS_PANEL_EVENT = "amber:desktop-open-settings-panel";
+const DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY = "amber:desktop-open-target-opener-id";
+const DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY = "amber.desktop.workspacePanelState.v1";
 
 interface DesktopWorkspacePanelState {
   rightSidebarVisible: boolean;
@@ -701,7 +701,7 @@ export class DesktopRuntime {
     const isCurrent = this.#captureNewConversationRequest();
     const cwd = await createACPChatWorkingDirectory(
       conversationId,
-      this.#host.api.camberAcpNavCreateChat,
+      this.#host.api.amberAcpNavCreateChat,
     );
     if (!isCurrent()) return null;
     return this.#createNewConversation(cwd, { conversationId, isChat: true });
@@ -727,7 +727,7 @@ export class DesktopRuntime {
     const conversationId = newConversationID();
     const cwd = await createACPChatWorkingDirectory(
       conversationId,
-      this.#host.api.camberAcpNavCreateChat,
+      this.#host.api.amberAcpNavCreateChat,
     );
     if (
       this.#viewState.view !== "chat" ||
@@ -755,7 +755,7 @@ export class DesktopRuntime {
     const conversationId = newConversationID();
     const cwd = await createACPChatWorkingDirectory(
       conversationId,
-      this.#host.api.camberAcpNavCreateChat,
+      this.#host.api.amberAcpNavCreateChat,
     );
     if (!isCurrent()) return null;
     return await this.#createNewConversation(cwd, { conversationId, isChat: true });
@@ -1047,10 +1047,7 @@ export class DesktopRuntime {
     const existing = acpRepo.getSessionByConversationId(conversationId);
     const cwd = isChat
       ? ((existing?.isChat ? existing.pendingCwd : undefined) ??
-        (await createACPChatWorkingDirectory(
-          conversationId,
-          this.#host.api.camberAcpNavCreateChat,
-        )))
+        (await createACPChatWorkingDirectory(conversationId, this.#host.api.amberAcpNavCreateChat)))
       : workspacePath;
     if (!isCurrent()) throw new Error("The destination conversation changed.");
     const session =

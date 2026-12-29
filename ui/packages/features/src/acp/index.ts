@@ -1,11 +1,11 @@
 export { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "./agentServers";
+export { amberqaSlotForWorktree, amberqaSlotMobileUrl } from "./amberqaMobile";
+export type { MobileAmberQAInstance, MobileAmberQASlot } from "./amberqaMobile";
 export {
   ASSISTANT_CONFIG_DISPLAY_PATH,
   canOpenAssistantConfigFile,
   openAssistantConfigFile,
 } from "./assistantConfig";
-export { camberqaSlotForWorktree, camberqaSlotMobileUrl } from "./camberqaMobile";
-export type { MobileCamberQAInstance, MobileCamberQASlot } from "./camberqaMobile";
 export { createACPChatWorkingDirectory } from "./chatWorkspaces";
 export { default as AgentConfigurationSection } from "./components/AgentConfigurationSection.svelte";
 export { default as AcpAgentConfigurationView } from "./components/AgentConfigurationView.svelte";
@@ -327,7 +327,7 @@ export {
   initializeStatefulModule as initializeACPHostRpc,
 } from "./hostRpc";
 export type { HelperAPIClient, HostMessageSender, RPCClient } from "./hostRpc";
-export { CAMBER_ROUNDEL_ICON_URL } from "./localAgentIcon";
+export { AMBER_ROUNDEL_ICON_URL } from "./localAgentIcon";
 export { markdownHost } from "./markdownHost";
 export {
   ACP_DESKTOP_CONVERSATIONS_EVENT,

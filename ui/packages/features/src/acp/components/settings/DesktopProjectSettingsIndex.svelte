@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { slide } from "svelte/transition";

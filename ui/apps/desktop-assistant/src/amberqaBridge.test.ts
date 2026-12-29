@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { startAmberQABridge } from "./amberqaBridge";
 
-vi.mock("@camber/features/acp", () => ({ appState: {} }));
+vi.mock("@amber/features/acp", () => ({ appState: {} }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -10,8 +10,8 @@ afterEach(() => {
 });
 
 it("runs dump, load and restart commands against the mounted debug API", async () => {
-  vi.stubEnv("VITE_CAMBERQA_BRIDGE_URL", "https://qa.test");
-  vi.stubEnv("VITE_CAMBERQA_BRIDGE_TOKEN", "fixture");
+  vi.stubEnv("VITE_AMBERQA_BRIDGE_URL", "https://qa.test");
+  vi.stubEnv("VITE_AMBERQA_BRIDGE_TOKEN", "fixture");
   const commands = [
     { id: "1", command: "getACPDump", args: [] },
     { id: "2", command: "loadACPDump", args: ["fixture dump"] },

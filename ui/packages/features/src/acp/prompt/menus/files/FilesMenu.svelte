@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { get } from "svelte/store";
-  import type { SearchFileMenuControl, SearchFilesOutput } from "@camber/helperapi/schemas";
-  import { InfoMessageType, type SearchFile } from "@camber/rpc";
-  import * as Prompt from "@camber/components/prompt";
-  import { getItems, getMenus, getPrompt } from "@camber/components/prompt";
-  import { closeMatch, getMatchDecorationState, type Command } from "@camber/components/editor";
-  import { basename, joinPath, type ClassifiedQuery } from "@camber/lib/path-query";
+  import type { SearchFileMenuControl, SearchFilesOutput } from "@amber/helperapi/schemas";
+  import { InfoMessageType, type SearchFile } from "@amber/rpc";
+  import * as Prompt from "@amber/components/prompt";
+  import { getItems, getMenus, getPrompt } from "@amber/components/prompt";
+  import { closeMatch, getMatchDecorationState, type Command } from "@amber/components/editor";
+  import { basename, joinPath, type ClassifiedQuery } from "@amber/lib/path-query";
   import {
     navigationTarget,
     parentQuery,
@@ -321,7 +321,7 @@
     let result: Awaited<ReturnType<typeof searchProjectFiles>>;
     try {
       result = await searchProjectFiles({
-        searchFiles: api.camberSearchFiles,
+        searchFiles: api.amberSearchFiles,
         query: search,
         appState: $appState,
         activeWorkspaceCwd: acpChatSession?.activeWorkspaceCwd,

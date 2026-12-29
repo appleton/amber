@@ -1,4 +1,4 @@
-import { classifyQuery } from "@camber/lib/path-query";
+import { classifyQuery } from "@amber/lib/path-query";
 import { describe, expect, it } from "vitest";
 import {
   folderContextQuery,

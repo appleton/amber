@@ -57,13 +57,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # PRs use their base repository until the migration destination has
           # releases; pushes and manual runs use the public canonical runtime.
-          CAMBER_HELPER_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name || github.repository }}
-        run: pnpm -F @camber/desktop-assistant download:binaries aarch64-apple-darwin
+          AMBER_HELPER_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name || github.repository }}
+        run: pnpm -F @amber/desktop-assistant download:binaries aarch64-apple-darwin
 
       # tauri-build embeds the isolation app (dist-isolation) at compile time,
       # even for a dev-profile test build.
       - name: Build isolation assets
-        run: pnpm -F @camber/desktop-assistant build:isolation
+        run: pnpm -F @amber/desktop-assistant build:isolation
 
       - name: Test
         working-directory: ui/apps/desktop-assistant/src-tauri
@@ -81,10 +81,10 @@ jobs:
       - name: Setup UI
         uses: ./.github/actions/ui-setup
         with:
-          pnpm_install_args: --filter @camber/desktop-assistant... --filter .
+          pnpm_install_args: --filter @amber/desktop-assistant... --filter .
 
       - name: Build desktop workspace dependencies
-        run: pnpm exec turbo build --filter='@camber/desktop-assistant^...'
+        run: pnpm exec turbo build --filter='@amber/desktop-assistant^...'
 
       - name: Type-check desktop source
-        run: pnpm -F @camber/desktop-assistant check:types
+        run: pnpm -F @amber/desktop-assistant check:types

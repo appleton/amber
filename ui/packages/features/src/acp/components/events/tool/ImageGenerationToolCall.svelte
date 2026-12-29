@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
   import Tooltip from "../../ui/Tooltip.svelte";
   import ToolFooter from "../../shared/ToolFooter.svelte";
   import ToolRoot from "../../shared/ToolRoot.svelte";
@@ -106,8 +106,8 @@
           class="max-h-80 max-w-full object-contain"
           {src}
           alt="Generated result"
-          data-camber-image-path={openPath ?? undefined}
-          data-camber-image-name={preview?.title}
+          data-amber-image-path={openPath ?? undefined}
+          data-amber-image-name={preview?.title}
         />
       </button>
     {:else if loadingPreview}

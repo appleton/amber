@@ -1,4 +1,4 @@
-import { annotations } from "@camber/storybook-config";
+import { annotations } from "@amber/storybook-config";
 import { setProjectAnnotations } from "@storybook/svelte-vite";
 import * as preview from "./preview.js";
 

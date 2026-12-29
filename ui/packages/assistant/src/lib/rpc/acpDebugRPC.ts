@@ -1,6 +1,6 @@
 import type { DebugRPCHandler } from "./debugRPC.js";
 
-// camberqa imports these method names in Node, outside the Svelte application.
+// amberqa imports these method names in Node, outside the Svelte application.
 interface ACPDebugCommands {
   dumpJSON(agentServer?: string): string;
   restartServer(agentServer?: string): Promise<void>;

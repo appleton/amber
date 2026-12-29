@@ -3,7 +3,7 @@ import type {
   SessionConfigSelectGroup,
   SessionConfigSelectOption,
 } from "@agentclientprotocol/sdk";
-import type { IconName } from "@camber/components/icon";
+import type { IconName } from "@amber/components/icon";
 import {
   fastToggleState,
   isFastConfigOption,

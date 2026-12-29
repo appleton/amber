@@ -11,7 +11,7 @@ import {
   type ClassifiedQuery,
   hasTrailingPathSeparator,
   lastSeparatorIndex,
-} from "@camber/lib/path-query";
+} from "@amber/lib/path-query";
 
 export interface FileLike {
   path: string;

@@ -6,7 +6,7 @@ it("routes concurrent helper requests by their originating host, including reent
   api.initializeStatefulModule(local);
   const a = {
     jsonrpcCall: vi.fn(async () => {
-      await api.camberAcpNavList({});
+      await api.amberAcpNavList({});
       return { projects: [] };
     }),
     jsonrpcNotify: vi.fn(),
@@ -15,15 +15,15 @@ it("routes concurrent helper requests by their originating host, including reent
   const first = api.bindMethods(a, api);
   const second = api.bindMethods(b, api);
   await Promise.all([
-    first.camberAcpNavList({}),
-    second.camberGithubAuthStatus(),
-    api.camberGithubAuthStatus(),
+    first.amberAcpNavList({}),
+    second.amberGithubAuthStatus(),
+    api.amberGithubAuthStatus(),
   ]);
-  expect(a.jsonrpcCall).toHaveBeenCalledExactlyOnceWith("camber/acpNav/list", {});
-  expect(b.jsonrpcCall).toHaveBeenCalledExactlyOnceWith("camber/github/authStatus", {});
+  expect(a.jsonrpcCall).toHaveBeenCalledExactlyOnceWith("amber/acpNav/list", {});
+  expect(b.jsonrpcCall).toHaveBeenCalledExactlyOnceWith("amber/github/authStatus", {});
   expect(local.jsonrpcCall.mock.calls).toEqual([
-    ["camber/acpNav/list", {}],
-    ["camber/github/authStatus", {}],
+    ["amber/acpNav/list", {}],
+    ["amber/github/authStatus", {}],
   ]);
 });
 
@@ -32,7 +32,7 @@ it("every public helper binding dispatches to its client before yielding", async
   api.initializeStatefulModule(local);
   const remote = { jsonrpcCall: vi.fn(), jsonrpcNotify: vi.fn() };
   for (const [name, method] of Object.entries(api.bindMethods(remote, api))) {
-    if (!name.startsWith("camber") || typeof method !== "function") continue;
+    if (!name.startsWith("amber") || typeof method !== "function") continue;
     remote.jsonrpcCall.mockClear();
     remote.jsonrpcNotify.mockClear();
     const reply = (method as (param: object) => Promise<unknown>)({});

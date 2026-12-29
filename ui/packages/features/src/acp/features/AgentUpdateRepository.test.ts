@@ -1,8 +1,8 @@
 import {
-  camberAcpNavCheckNativeProviders,
-  camberAcpNavInstallNativeProvider,
-} from "@camber/helperapi";
-import type { ACPAgentServers } from "@camber/rpc";
+  amberAcpNavCheckNativeProviders,
+  amberAcpNavInstallNativeProvider,
+} from "@amber/helperapi";
+import type { ACPAgentServers } from "@amber/rpc";
 import { get, writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPRegistryAgent } from "../agentRegistry";
@@ -11,10 +11,10 @@ import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelt
 import { ACPAgentUpdateRepository, remoteAgentSettingsCall } from "./AgentUpdateRepository.svelte";
 import type { ACPSessionRepository } from "./SessionRepository.svelte";
 
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavCheckNativeProviders: vi.fn(async () => ({ offers: [] })),
-  camberAcpNavInstallNativeProvider: vi.fn(async () => ({ installed: true })),
-  camberAcpNavInstallAgentServer: vi.fn(async () => ({ installed: true })),
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavCheckNativeProviders: vi.fn(async () => ({ offers: [] })),
+  amberAcpNavInstallNativeProvider: vi.fn(async () => ({ installed: true })),
+  amberAcpNavInstallAgentServer: vi.fn(async () => ({ installed: true })),
 }));
 
 vi.mock("../hostRpc", () => ({
@@ -54,7 +54,7 @@ function createAppStore(state: AppStateInput): AppStore {
 
 function createRepo(
   agentServers: ACPAgentServers,
-  agents: ACPRegistryAgent[] = [camberAgent("1.0.5")],
+  agents: ACPRegistryAgent[] = [amberAgent("1.0.5")],
 ) {
   const appStore = createAppStore({
     userSettings: { acpAgentServers: agentServers },
@@ -84,7 +84,7 @@ function createRepo(
   };
 }
 
-function camberAgent(version: string): ACPRegistryAgent {
+function amberAgent(version: string): ACPRegistryAgent {
   return {
     id: "poolside",
     name: "Poolside",
@@ -116,7 +116,7 @@ function npxAgent(id: string, name: string, pkg: string): ACPRegistryAgent {
   };
 }
 
-function camberConfig(version: string): ACPAgentServers {
+function amberConfig(version: string): ACPAgentServers {
   return {
     poolside: {
       type: "registry",
@@ -168,15 +168,15 @@ describe("ACPAgentUpdateRepository", () => {
 
   it("keeps migrated native updates out of the registry and sidebar", async () => {
     const { repo, sessionRepo } = nativeRepo();
-    vi.mocked(camberAcpNavCheckNativeProviders).mockResolvedValueOnce({ offers: [offer] });
+    vi.mocked(amberAcpNavCheckNativeProviders).mockResolvedValueOnce({ offers: [offer] });
     await repo.checkNativeProviders();
     expect(repo.refresh()).toEqual([]);
     expect(repo.updates).toEqual([]);
     expect(repo.hasUpdate("codex-acp")).toBe(false);
     expect(repo.nativeFor("codex-native")?.offer).toEqual(offer);
-    expect(camberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
+    expect(amberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
     await repo.applyNative(repo.nativeFor("codex-native")!.offer);
-    expect(camberAcpNavInstallNativeProvider).toHaveBeenCalledExactlyOnceWith(offer);
+    expect(amberAcpNavInstallNativeProvider).toHaveBeenCalledExactlyOnceWith(offer);
     for (const id of ["codex-acp", "codex-native"]) {
       expect(sessionRepo.agents.restart).toHaveBeenCalledWith(id);
       expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith(id, "/", {
@@ -214,9 +214,9 @@ describe("ACPAgentUpdateRepository", () => {
     const busy = vi.mocked(sessionRepo.hasActiveConversationsForAgent);
     busy.mockImplementation((id) => id === "codex-native");
     await expect(repo.applyNative(offer)).rejects.toThrow(/Wait/);
-    expect(camberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
+    expect(amberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
     busy.mockReturnValue(false);
-    vi.mocked(camberAcpNavInstallNativeProvider).mockImplementationOnce(async () => {
+    vi.mocked(amberAcpNavInstallNativeProvider).mockImplementationOnce(async () => {
       busy.mockReturnValue(true);
       return { installed: true };
     });
@@ -229,7 +229,7 @@ describe("ACPAgentUpdateRepository", () => {
     await repo.applyNative(restart.offer);
     expect(sessionRepo.agents.restart).toHaveBeenCalledTimes(2);
     expect(sessionRepo.agents.restart).toHaveBeenCalledWith("codex-native");
-    expect(camberAcpNavInstallNativeProvider).toHaveBeenCalledOnce();
+    expect(amberAcpNavInstallNativeProvider).toHaveBeenCalledOnce();
   });
 
   it("defers a merged Claude restart if a preview turn starts during the first restart", async () => {
@@ -256,7 +256,7 @@ describe("ACPAgentUpdateRepository", () => {
     busy.mockReturnValue(false);
     await repo.applyNative(retry.offer);
     expect(sessionRepo.agents.restart).toHaveBeenCalledWith("claude-native");
-    expect(camberAcpNavInstallNativeProvider).toHaveBeenCalledOnce();
+    expect(amberAcpNavInstallNativeProvider).toHaveBeenCalledOnce();
     expect(repo.nativeFor("claude-acp")).toBeUndefined();
   });
 
@@ -276,12 +276,12 @@ describe("ACPAgentUpdateRepository", () => {
       await repo.applyNative(offer);
       expect(repo.nativeFor("codex-acp")).toBeUndefined();
     }
-    expect(camberAcpNavCheckNativeProviders).not.toHaveBeenCalled();
-    expect(camberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
+    expect(amberAcpNavCheckNativeProviders).not.toHaveBeenCalled();
+    expect(amberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
   });
 
   it("detects registry updates for the Poolside agent", () => {
-    const { repo } = createRepo(camberConfig("1.0.4"));
+    const { repo } = createRepo(amberConfig("1.0.4"));
 
     repo.refresh();
 
@@ -290,7 +290,7 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   function runningAgent(version = "1.0.4") {
-    const context = createRepo(camberConfig("1.0.5"));
+    const context = createRepo(amberConfig("1.0.5"));
     vi.mocked(context.sessionRepo.agents.isConnectedTo).mockReturnValue(true);
     vi.mocked(context.sessionRepo.agents.getInitializeResponse).mockReturnValue({
       protocolVersion: 1,
@@ -343,13 +343,13 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   it("does not offer a downgrade from an older cached registry", () => {
-    const { repo } = createRepo(camberConfig("1.0.6"));
+    const { repo } = createRepo(amberConfig("1.0.6"));
     repo.refresh();
     expect(repo.hasUpdate("poolside")).toBe(false);
   });
 
   it("restarts an installed update without reinstalling and refreshes models afterwards", async () => {
-    const { camberAcpNavInstallAgentServer } = await import("@camber/helperapi");
+    const { amberAcpNavInstallAgentServer } = await import("@amber/helperapi");
     const { repo, sessionRepo } = runningAgent();
     vi.mocked(sessionRepo.agents.refreshCachedConfig).mockImplementationOnce(async () => {
       expect(sessionRepo.agents.restart).toHaveBeenCalledWith("poolside");
@@ -359,7 +359,7 @@ describe("ACPAgentUpdateRepository", () => {
       });
     });
     await repo.update("poolside");
-    expect(camberAcpNavInstallAgentServer).not.toHaveBeenCalled();
+    expect(amberAcpNavInstallAgentServer).not.toHaveBeenCalled();
     expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("poolside", "/", {
       fresh: true,
     });
@@ -588,7 +588,7 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   it("updates a legacy Codex agent to the current registry config", async () => {
-    const { camberAcpNavInstallAgentServer } = await import("@camber/helperapi");
+    const { amberAcpNavInstallAgentServer } = await import("@amber/helperapi");
     const { rpc } = await import("../hostRpc");
     const { repo, appStore, sessionRepo } = createRepo(
       {
@@ -617,7 +617,7 @@ describe("ACPAgentUpdateRepository", () => {
         mode: "full-access",
       },
     });
-    expect(camberAcpNavInstallAgentServer).toHaveBeenCalledWith({
+    expect(amberAcpNavInstallAgentServer).toHaveBeenCalledWith({
       agentServer: "codex-acp",
       config: expect.objectContaining({
         type: "registry",
@@ -633,16 +633,16 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   it("updates through helper install and preserves local default config options", async () => {
-    const { camberAcpNavInstallAgentServer } = await import("@camber/helperapi");
+    const { amberAcpNavInstallAgentServer } = await import("@amber/helperapi");
     const { rpc } = await import("../hostRpc");
-    const { repo, appStore, sessionRepo } = createRepo(camberConfig("1.0.4"));
+    const { repo, appStore, sessionRepo } = createRepo(amberConfig("1.0.4"));
 
     repo.refresh();
     const update = repo.update("poolside");
     await vi.advanceTimersByTimeAsync(500);
     await update;
 
-    expect(camberAcpNavInstallAgentServer).toHaveBeenCalledWith({
+    expect(amberAcpNavInstallAgentServer).toHaveBeenCalledWith({
       agentServer: "poolside",
       config: expect.objectContaining({
         binary: expect.objectContaining({
@@ -677,8 +677,8 @@ describe("ACPAgentUpdateRepository", () => {
   it("updates a remote registry agent by ID and reads back its host's configuration", async () => {
     const { getHostScope } = await import("../hostScope");
     const scope = getHostScope();
-    const current = camberConfig("1.0.4");
-    const updated = camberConfig("1.0.5");
+    const current = amberConfig("1.0.4");
+    const updated = amberConfig("1.0.5");
     const remoteStore = createAppStore({ userSettings: { acpAgentServers: current } });
     const jsonrpc = vi.fn(async () => ({}));
     const listAgentServers = vi.fn(async () => ({ agentServers: updated }));
@@ -687,12 +687,12 @@ describe("ACPAgentUpdateRepository", () => {
       hostId: "remote-test",
       appState: remoteStore,
       rpc: { ...scope.rpc, jsonrpc } as typeof scope.rpc,
-      api: { ...scope.api, camberAcpNavListAgentServers: listAgentServers },
+      api: { ...scope.api, amberAcpNavListAgentServers: listAgentServers },
     };
     const { repo, appStore, sessionRepo } = createRepo({});
     await repo.update("poolside");
 
-    expect(jsonrpc).toHaveBeenCalledExactlyOnceWith("camber/app/updateAgentServer", {
+    expect(jsonrpc).toHaveBeenCalledExactlyOnceWith("amber/app/updateAgentServer", {
       agentServer: "poolside",
     });
     expect(listAgentServers).toHaveBeenCalledOnce();
@@ -705,13 +705,13 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   it.each([
-    "method not supported: camber/app/updateAgentServer",
-    new Error("method not supported: camber/app/updateAgentServer"),
+    "method not supported: amber/app/updateAgentServer",
+    new Error("method not supported: amber/app/updateAgentServer"),
     { code: -32601, message: "Unknown RPC" },
   ])("explains how to update an older remote helper for %s", async (error) => {
     const { getHostScope } = await import("../hostScope");
     const scope = getHostScope();
-    const current = camberConfig("1.0.4");
+    const current = amberConfig("1.0.4");
     const remoteStore = createAppStore({ userSettings: { acpAgentServers: current } });
     const jsonrpc = vi.fn().mockRejectedValue(error);
     remoteScope.value = {
@@ -736,7 +736,7 @@ describe("ACPAgentUpdateRepository", () => {
     const failure = new Error("Could not write agent configuration");
     const jsonrpc = vi
       .fn()
-      .mockRejectedValueOnce({ message: "method not supported: camber/app/saveCustomAgentServer" })
+      .mockRejectedValueOnce({ message: "method not supported: amber/app/saveCustomAgentServer" })
       .mockRejectedValueOnce(failure);
     const rpc = { ...scope.rpc, jsonrpc } as typeof scope.rpc;
     await expect(remoteAgentSettingsCall(rpc, "saveCustomAgentServer", {})).rejects.toThrow(
@@ -746,14 +746,14 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   it("preserves diagnostic messages from serialized helper errors", async () => {
-    const { camberAcpNavInstallAgentServer } = await import("@camber/helperapi");
+    const { amberAcpNavInstallAgentServer } = await import("@amber/helperapi");
     const message =
       "invalid request params: unexpected property config.binary.darwin-aarch64.sha256";
-    vi.mocked(camberAcpNavInstallAgentServer).mockRejectedValueOnce({
+    vi.mocked(amberAcpNavInstallAgentServer).mockRejectedValueOnce({
       code: -32602,
       message,
     });
-    const { repo } = createRepo(camberConfig("1.0.4"));
+    const { repo } = createRepo(amberConfig("1.0.4"));
 
     repo.refresh();
 

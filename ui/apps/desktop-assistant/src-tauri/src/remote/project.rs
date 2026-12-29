@@ -22,11 +22,11 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use uuid::Uuid;
 
 // Desktop operation. The raw helper RPCs stay behind this projection.
-const LIST_AGENTS: &str = "camber/acpNav/listAgents";
-const VERIFY_AGENT: &str = "camber/acpNav/verifyAgent";
-const LIST_AGENT_SERVERS: &str = "camber/acpNav/listAgentServers";
-const AGENT_STATE: &str = "camber/conversation/agent/state";
-const REFRESH_AGENT_CONFIG: &str = "camber/conversation/agent/refreshConfig";
+const LIST_AGENTS: &str = "amber/acpNav/listAgents";
+const VERIFY_AGENT: &str = "amber/acpNav/verifyAgent";
+const LIST_AGENT_SERVERS: &str = "amber/acpNav/listAgentServers";
+const AGENT_STATE: &str = "amber/conversation/agent/state";
+const REFRESH_AGENT_CONFIG: &str = "amber/conversation/agent/refreshConfig";
 
 // The branch prefix belongs to the initiating desktop. Scope it to this
 // operation so other clients of the remote helper retain their own settings.
@@ -38,7 +38,7 @@ pub(super) async fn with_branch_prefix(
     apply_branch_prefix(
         method,
         params,
-        send_helper_request(app, "camber/acpNav/getWorktreeBranchPrefix", json!({})),
+        send_helper_request(app, "amber/acpNav/getWorktreeBranchPrefix", json!({})),
     )
     .await
 }
@@ -50,10 +50,10 @@ async fn apply_branch_prefix(
 ) -> Result<Value, Error> {
     if matches!(
         method,
-        "camber/acpNav/prepareWorktree"
-            | "camber/acpNav/createWorktree"
-            | "camber/acpNav/renameProject"
-            | "camber/acpNav/importWorkspace"
+        "amber/acpNav/prepareWorktree"
+            | "amber/acpNav/createWorktree"
+            | "amber/acpNav/renameProject"
+            | "amber/acpNav/importWorkspace"
             | super::git_transfer::PREPARE_DESTINATION
     ) {
         let state = preference.await?;
@@ -113,21 +113,21 @@ fn authorize(label: &str, method: &str) -> Result<(), Error> {
     match method {
         LIST_AGENTS
         | VERIFY_AGENT
-        | "camber/workspaceFiles/list"
-        | "camber/github/worktreeStatuses"
-        | "camber/github/prUrl"
-        | "camber/github/prDetail"
-        | "camber/acpNav/renameProject"
-        | "camber/acpNav/removeWorktree"
-        | "camber/acpNav/list"
-        | "camber/acpNav/verifyWorkspaceImport"
-        | "camber/acpNav/workspaceRevision"
-        | "camber/acpNav/workspaceBundleBase"
-        | "camber/acpNav/exportWorkspace"
-        | "camber/acpNav/readWorkspaceBundle"
-        | "camber/acpNav/writeWorkspaceBundle"
-        | "camber/acpNav/importWorkspace"
-        | "camber/acpNav/releaseWorkspaceBundle" => Ok(()),
+        | "amber/workspaceFiles/list"
+        | "amber/github/worktreeStatuses"
+        | "amber/github/prUrl"
+        | "amber/github/prDetail"
+        | "amber/acpNav/renameProject"
+        | "amber/acpNav/removeWorktree"
+        | "amber/acpNav/list"
+        | "amber/acpNav/verifyWorkspaceImport"
+        | "amber/acpNav/workspaceRevision"
+        | "amber/acpNav/workspaceBundleBase"
+        | "amber/acpNav/exportWorkspace"
+        | "amber/acpNav/readWorkspaceBundle"
+        | "amber/acpNav/writeWorkspaceBundle"
+        | "amber/acpNav/importWorkspace"
+        | "amber/acpNav/releaseWorkspaceBundle" => Ok(()),
         _ => Err(Error::method_not_found()),
     }
 }
@@ -164,11 +164,11 @@ pub async fn project_host_call(
         return send_helper_request(app, &method, params).await;
     }
     let id = Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
-    let background = method == "camber/github/worktreeStatuses"
-        || (method == "camber/acpNav/list" && !request_keychain_access.unwrap_or(false));
+    let background = method == "amber/github/worktreeStatuses"
+        || (method == "amber/acpNav/list" && !request_keychain_access.unwrap_or(false));
     let connection = project_connection(app, id, background).await?;
     let params = with_branch_prefix(app, &method, params).await?;
-    let list = method == "camber/acpNav/list";
+    let list = method == "amber/acpNav/list";
     let request = tokio::time::timeout(
         Duration::from_secs(210),
         bridge::call(connection.sender, method, params, false),
@@ -344,6 +344,7 @@ async fn project_connection(
     let _lock = registry.lifecycle.lock().await;
     session.check_current(app, &registry)?;
     let (sender, requests) = mpsc::channel(128);
+    let _ = sender.try_send(bridge::Command::Namespace(session.legacy_rpc));
     tauri::async_runtime::spawn(async move {
         let _lease = session.tunnel;
         bridge::run(ws, requests, Duration::from_secs(12), true).await;
@@ -372,6 +373,7 @@ async fn project_connection(
 }
 
 pub(super) struct Session {
+    pub(super) legacy_rpc: bool,
     id: Uuid,
     slot: Slot,
     client: ClientOrigin,
@@ -441,6 +443,7 @@ impl Session {
         })?;
         Ok((
             Self {
+                legacy_rpc: capability["rpcNamespace"] != "amber",
                 id,
                 slot,
                 client,
@@ -536,7 +539,7 @@ mod tests {
         ] {
             for prefix in ["andy/", ""] {
                 let result = apply_branch_prefix(
-                    &format!("camber/acpNav/{method}"),
+                    &format!("amber/acpNav/{method}"),
                     json!({"path":"repo", "branchPrefix":"old/"}),
                     async { Ok(json!({"prefix":prefix})) },
                 )
@@ -545,7 +548,7 @@ mod tests {
                 assert_eq!(result, json!({"path":"repo", "branchPrefix":prefix}));
             }
         }
-        let unchanged = apply_branch_prefix("camber/acpNav/list", json!({}), async {
+        let unchanged = apply_branch_prefix("amber/acpNav/list", json!({}), async {
             panic!("unrelated RPC read the local preference")
         })
         .await
@@ -587,30 +590,30 @@ mod tests {
             "importWorkspace",
             "releaseWorkspaceBundle",
         ] {
-            let method = format!("camber/acpNav/{method}");
+            let method = format!("amber/acpNav/{method}");
             assert!(authorize("main", &method).is_ok());
             for label in ["remote-abc-1", "licenses", "changelog", "main-2"] {
                 assert!(authorize(label, &method).is_err());
             }
         }
-        assert!(authorize("main", "camber/workspaceFiles/list").is_ok());
-        assert!(authorize("remote-abc-1", "camber/workspaceFiles/list").is_err());
-        assert!(authorize("main", "camber/workspaceFiles/write").is_err());
+        assert!(authorize("main", "amber/workspaceFiles/list").is_ok());
+        assert!(authorize("remote-abc-1", "amber/workspaceFiles/list").is_err());
+        assert!(authorize("main", "amber/workspaceFiles/write").is_err());
         for method in ["worktreeStatuses", "prUrl", "prDetail"] {
-            let method = format!("camber/github/{method}");
+            let method = format!("amber/github/{method}");
             assert!(authorize("main", &method).is_ok());
             assert!(authorize("remote-abc-1", &method).is_err());
         }
         for method in [
-            "camber/github/setToken",
-            "camber/jsonrpc/request",
+            "amber/github/setToken",
+            "amber/jsonrpc/request",
             LIST_AGENT_SERVERS,
             AGENT_STATE,
             REFRESH_AGENT_CONFIG,
-            "camber/acpNav/prepareGitSource",
-            "camber/acpNav/prepareGitDestination",
+            "amber/acpNav/prepareGitSource",
+            "amber/acpNav/prepareGitDestination",
             "list",
-            "camber/acpNav/importWorkspace/",
+            "amber/acpNav/importWorkspace/",
         ] {
             assert!(authorize("main", method).is_err());
         }

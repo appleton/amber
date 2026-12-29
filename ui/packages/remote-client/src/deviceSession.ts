@@ -1,3 +1,4 @@
+import { removeStoredItem, storedItem } from "@amber/lib/storage";
 // Silent session recovery. The helper keeps remote session tokens in memory
 // with a 12h TTL, so every helper restart (any desktop app restart) and every
 // long gap invalidates the cookie. The device token from pairing is persisted
@@ -6,10 +7,10 @@
 // flow (a page reload throws away the transcript, cursors, and scroll state
 // over nothing more than an expired cookie).
 
-const BROWSER_PROOF_KEY = "camber-remote-browser-proof";
-export const DEVICE_TOKEN_STORAGE_KEY = "camber-remote-device-token";
+const BROWSER_PROOF_KEY = "amber-remote-browser-proof";
+export const DEVICE_TOKEN_STORAGE_KEY = "amber-remote-device-token";
 
-// CamberQA worktree development: each worktree slot's mobile app is a
+// AmberQA worktree development: each worktree slot's mobile app is a
 // different origin (same host, different port), so localStorage — and with it
 // the device token — does not carry across a slot jump, even though every
 // worktree helper accepts the same token (they share one paired-device state
@@ -17,7 +18,7 @@ export const DEVICE_TOKEN_STORAGE_KEY = "camber-remote-device-token";
 // never sent to the server, so the token stays out of request lines, proxy
 // logs, and helper logs; the receiving app adopts it into localStorage and
 // immediately scrubs it from the address bar and history.
-export const DEVICE_TOKEN_HANDOFF_PARAM = "camberDeviceToken";
+export const DEVICE_TOKEN_HANDOFF_PARAM = "amberDeviceToken";
 
 /**
  * The hash fragment carrying this origin's device token for a cross-origin
@@ -25,7 +26,7 @@ export const DEVICE_TOKEN_HANDOFF_PARAM = "camberDeviceToken";
  * screen — correct, since we have nothing to hand over).
  */
 export function deviceTokenHandoffHash(): string {
-  const token = localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY);
+  const token = storedItem(localStorage, DEVICE_TOKEN_STORAGE_KEY);
   if (!token) return "";
   return `#${DEVICE_TOKEN_HANDOFF_PARAM}=${encodeURIComponent(token)}`;
 }
@@ -45,7 +46,7 @@ export function adoptHandoffDeviceToken(
   const hash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
   if (!hash) return false;
   const params = new URLSearchParams(hash);
-  const token = params.get(DEVICE_TOKEN_HANDOFF_PARAM);
+  const token = params.get(DEVICE_TOKEN_HANDOFF_PARAM) ?? params.get("camberDeviceToken");
   if (!token) return false;
   localStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, token);
   params.delete(DEVICE_TOKEN_HANDOFF_PARAM);
@@ -63,13 +64,17 @@ export type SessionRecovery =
   | { status: "unavailable" };
 
 export async function recoverSession(fetchFn: typeof fetch = fetch): Promise<SessionRecovery> {
-  const deviceToken = localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY);
-  const browserProof = localStorage.getItem(BROWSER_PROOF_KEY);
+  const deviceToken = storedItem(localStorage, DEVICE_TOKEN_STORAGE_KEY);
+  const browserProof = storedItem(localStorage, BROWSER_PROOF_KEY);
   if (!deviceToken && !browserProof) return { status: "unauthorized" };
   try {
     const resp = await fetchFn("/api/session", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Camber-Browser-Recovery": "1" },
+      headers: {
+        "Content-Type": "application/json",
+        "Amber-Browser-Recovery": "1",
+        "Camber-Browser-Recovery": "1",
+      },
       credentials: "same-origin",
       body: JSON.stringify(deviceToken ? { deviceToken } : { browserProof }),
     });
@@ -78,8 +83,8 @@ export async function recoverSession(fetchFn: typeof fetch = fetch): Promise<Ses
     const body = (await resp.json()) as { deviceId?: string; browserProof?: string };
     if (typeof body.browserProof === "string" && body.browserProof.length === 22) {
       localStorage.setItem(BROWSER_PROOF_KEY, body.browserProof);
-      if (deviceToken === localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY))
-        localStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY);
+      if (deviceToken === storedItem(localStorage, DEVICE_TOKEN_STORAGE_KEY))
+        removeStoredItem(localStorage, DEVICE_TOKEN_STORAGE_KEY);
     }
     return {
       status: "recovered",

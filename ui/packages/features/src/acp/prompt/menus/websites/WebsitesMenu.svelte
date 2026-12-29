@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { InfoMessageType } from "@camber/rpc";
-  import * as Prompt from "@camber/components/prompt";
-  import { getItems } from "@camber/components/prompt";
-  import type { InsertChipActionProps } from "@camber/components/prompt";
+  import { InfoMessageType } from "@amber/rpc";
+  import * as Prompt from "@amber/components/prompt";
+  import { getItems } from "@amber/components/prompt";
+  import type { InsertChipActionProps } from "@amber/components/prompt";
   import { tick } from "svelte";
   import { getContextRepoContext } from "../../../../context";
   import { getHostScope } from "../../../hostScope";

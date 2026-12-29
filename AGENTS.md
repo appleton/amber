@@ -26,21 +26,21 @@ ACP client. Desktop, phone and CLI consume its conversation state.
 | Area | Where |
 | --- | --- |
 | Helper entry point | `cmd/amber-helper/readme.md` |
-| Helper implementation and JSON-RPC handlers | `pkg/camber-helper/README.md` |
+| Helper implementation and JSON-RPC handlers | `pkg/amber-helper/README.md` |
 | ACP types and extensions | `pkg/acp/README.md` |
 | Conversation ownership, delivery and upgrade | `docs/thick-helper/README.md` |
-| Event log and navigation store | `pkg/camber-helper/internal/handler/acpnav/` |
-| Writer election and forwarding | `pkg/camber-helper/internal/handler/ownedwriter/` |
-| Helper-owned provider connections | `pkg/camber-helper/internal/handler/acpproxy/` |
-| `amber` control CLI | `docs/amber-cli.md`, `cmd/amber/`, `pkg/camber-cli/` |
-| Helper control dispatcher (CLI actions) | `pkg/camber-helper/internal/handler/control/` |
+| Event log and navigation store | `pkg/amber-helper/internal/handler/acpnav/` |
+| Writer election and forwarding | `pkg/amber-helper/internal/handler/ownedwriter/` |
+| Helper-owned provider connections | `pkg/amber-helper/internal/handler/acpproxy/` |
+| `amber` control CLI | `docs/amber-cli.md`, `cmd/amber/`, `pkg/amber-cli/` |
+| Helper control dispatcher (CLI actions) | `pkg/amber-helper/internal/handler/control/` |
 | UI workspace | `ui/README.md`, `ui/AGENTS.md` |
 | Desktop assistant | `ui/apps/desktop-assistant/README.md` |
 | Shared assistant webview | `ui/packages/assistant/README.md` |
 | Shared ACP UI/state | `ui/packages/features/src/acp/` |
 | Mobile remote app | `ui/apps/mobile-remote/README.md` |
 | Remote client transport | `ui/packages/remote-client/README.md` |
-| Helper remote access server | `pkg/camber-helper/internal/handler/remoteaccess/` |
+| Helper remote access server | `pkg/amber-helper/internal/handler/remoteaccess/` |
 | Host/webview RPC | `ui/packages/rpc/README.md` |
 | Helper API bindings | `ui/packages/helperapi/README.md` |
 | UI automation | `ui/packages/amberqa/README.md` |
@@ -53,11 +53,11 @@ the area touched.
 
 Common entry points:
 
-- Helper: `scripts/build-helper.sh bin/amber-helper`, `go test -tags=fts5 ./pkg/camber-helper/...`
+- Helper: `scripts/build-helper.sh bin/amber-helper`, `go test -tags=fts5 ./pkg/amber-helper/...`
 - Go static analysis: `golangci-lint run ./...`
 - UI workspace: `pnpm test`, `pnpm build`
-- Desktop unit tests: `pnpm -F @camber/desktop-assistant test:unit`
-- Desktop assistant: `pnpm -F @camber/desktop-assistant check:types`
+- Desktop unit tests: `pnpm -F @amber/desktop-assistant test:unit`
+- Desktop assistant: `pnpm -F @amber/desktop-assistant check:types`
 
 For UI changes, verify in the running app with amberqa. Attach before/after
 screenshots directly to the PR with `gh pr create --attach` or
@@ -80,7 +80,7 @@ workspace, Svelte patterns, and apps.
 - This project uses Node.js and pnpm. Check the root `.tool-versions` file for
   versions.
 - Always use `pnpm`, never `npm`.
-- Prefer scoped installs such as `pnpm install --filter @camber/<app>...`
+- Prefer scoped installs such as `pnpm install --filter @amber/<app>...`
   (note the trailing `...`) over a top-level install when working on one app or
   package.
 - Read the relevant README under `ui/` before working there.
@@ -88,11 +88,11 @@ workspace, Svelte patterns, and apps.
   `pnpm check:types`.
 - Fix formatting issues with `pnpm fix:format`.
 - Run unit tests with `pnpm test:unit` or a focused package command such as
-  `pnpm -F @camber/desktop-assistant test:unit`.
+  `pnpm -F @amber/desktop-assistant test:unit`.
 - Run unit tests in watch mode with `pnpm test:unit:watch`, or scope the same
   script with `pnpm -F <package>`.
 - Run Storybook development servers with a scoped package command such as
-  `pnpm -F @camber/assistant storybook`, or with
+  `pnpm -F @amber/assistant storybook`, or with
   `pnpm exec turbo storybook --affected` when using the Turbo task directly.
   Run Storybook tests with `pnpm test:storybook` and watch mode with
   `pnpm test:storybook:watch`.

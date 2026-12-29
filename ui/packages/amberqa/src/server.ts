@@ -1,3 +1,4 @@
+import { amberCommand, legacyStateFile } from "./compat.js";
 /**
  * AmberQA server — persistent VS Code + Playwright daemon.
  *
@@ -17,13 +18,18 @@ import { handlePanelCommand } from "./commands/panels.js";
 import { handleReadCommand } from "./commands/read.js";
 import { DesktopTarget } from "./targets/desktop.js";
 import type { AmberQATarget, WindowBounds } from "./targets/types.js";
-import { CAMBER_DEV_PORT, stripQuotes } from "./utils.js";
+import { AMBER_DEV_PORT, stripQuotes } from "./utils.js";
 
 const AUTH_TOKEN = crypto.randomUUID();
-const CAMBERQA_PORT = parseInt(process.env.CAMBERQA_PORT || "0", 10);
-const INSTANCE_SUFFIX = CAMBERQA_PORT ? `-${CAMBERQA_PORT}` : "";
-const STATE_FILE = process.env.CAMBERQA_STATE_FILE || `/tmp/camberqa-server${INSTANCE_SUFFIX}.json`;
-const IDLE_TIMEOUT_MS = parseInt(process.env.CAMBERQA_IDLE_TIMEOUT || "0", 10);
+const AMBERQA_PORT = parseInt((process.env.AMBERQA_PORT ?? process.env.CAMBERQA_PORT) || "0", 10);
+const INSTANCE_SUFFIX = AMBERQA_PORT ? `-${AMBERQA_PORT}` : "";
+const STATE_FILE =
+  (process.env.AMBERQA_STATE_FILE ?? process.env.CAMBERQA_STATE_FILE) ||
+  `/tmp/amberqa-server${INSTANCE_SUFFIX}.json`;
+const IDLE_TIMEOUT_MS = parseInt(
+  (process.env.AMBERQA_IDLE_TIMEOUT ?? process.env.CAMBERQA_IDLE_TIMEOUT) || "0",
+  10,
+);
 
 function validateAuth(req: http.IncomingMessage): boolean {
   const header = req.headers["authorization"];
@@ -116,8 +122,8 @@ const DESKTOP_BRIDGE_COMMANDS = new Set([
   "createWorktree",
   "removeWorktree",
   "openWorktree",
-  "camberqaDebugGo",
-  "camberqaProfileRustCpu",
+  "amberqaDebugGo",
+  "amberqaProfileRustCpu",
 ]);
 
 let target: AmberQATarget = new DesktopTarget();
@@ -175,7 +181,8 @@ function readACPDumpInput(args: string[]): string {
 async function handleCommand(
   body: any,
 ): Promise<{ status: number; contentType: string; body: string }> {
-  const { command, args = [] } = body;
+  const { args = [] } = body;
+  const command = typeof body.command === "string" ? amberCommand(body.command) : body.command;
 
   if (!command) {
     return {
@@ -186,7 +193,7 @@ async function handleCommand(
   }
 
   try {
-    if (command === "camberqaRuntimeInfo" && isDesktopRuntimeInfoTarget(target)) {
+    if (command === "amberqaRuntimeInfo" && isDesktopRuntimeInfoTarget(target)) {
       return {
         status: 200,
         contentType: "application/json",
@@ -215,7 +222,7 @@ async function handleCommand(
     // Guard: ensure webview is visible before dispatching commands that need it.
     if (
       command !== "status" &&
-      command !== "focusCamber" &&
+      command !== "focusAmber" &&
       command !== "quit" &&
       command !== "screenshot" &&
       command !== "webErrors" &&
@@ -243,7 +250,7 @@ async function handleCommand(
       const alive = await target.checkAlive();
       let devStatus: string;
       try {
-        const resp = await fetch(`http://localhost:${CAMBER_DEV_PORT}/`, {
+        const resp = await fetch(`http://localhost:${AMBER_DEV_PORT}/`, {
           signal: AbortSignal.timeout(1000),
         });
         devStatus = resp.ok || resp.status === 404 ? "running" : "not running";
@@ -255,7 +262,7 @@ async function handleCommand(
       const lines = [
         `${target.kind === "desktop" ? "Desktop" : "VS Code"}: ${alive ? "running" : "not running"}`,
         `Webview: ${webviewStatus}`,
-        `Dev server: ${devStatus} (port ${CAMBER_DEV_PORT})`,
+        `Dev server: ${devStatus} (port ${AMBER_DEV_PORT})`,
       ];
 
       // Add actionable guidance when something is wrong
@@ -278,7 +285,7 @@ async function handleCommand(
       }
 
       result = lines.join("\n");
-    } else if (command === "focusCamber") {
+    } else if (command === "focusAmber") {
       await target.focusWebview();
       result = "Amber sidebar opened.";
     } else if (command === "quit") {
@@ -378,12 +385,15 @@ async function findPort(): Promise<number> {
       });
     });
 
-  if (CAMBERQA_PORT) {
-    if (await tryPort(CAMBERQA_PORT)) return CAMBERQA_PORT;
-    throw new Error(`[amberqa] Port ${CAMBERQA_PORT} is in use`);
+  if (AMBERQA_PORT) {
+    if (await tryPort(AMBERQA_PORT)) return AMBERQA_PORT;
+    throw new Error(`[amberqa] Port ${AMBERQA_PORT} is in use`);
   }
 
-  const start = parseInt(process.env.CAMBERQA_PORT_START || "9500", 10);
+  const start = parseInt(
+    (process.env.AMBERQA_PORT_START ?? process.env.CAMBERQA_PORT_START) || "9500",
+    10,
+  );
   for (let port = start; port < start + 10; port++) {
     if (await tryPort(port)) return port;
   }
@@ -418,9 +428,10 @@ async function launchTarget() {
     }
   }
 
-  if (process.env.CAMBER_WORKTREE_SLOT) {
-    opts.worktreeSlot = parseInt(process.env.CAMBER_WORKTREE_SLOT, 10);
-    opts.worktreeId = process.env.CAMBER_WORKTREE_ID;
+  const worktreeSlot = process.env.AMBER_WORKTREE_SLOT ?? process.env.CAMBER_WORKTREE_SLOT;
+  if (worktreeSlot) {
+    opts.worktreeSlot = parseInt(worktreeSlot, 10);
+    opts.worktreeId = process.env.AMBER_WORKTREE_ID ?? process.env.CAMBER_WORKTREE_ID;
   }
 
   target = new DesktopTarget();
@@ -431,7 +442,7 @@ async function launchTarget() {
       worktreeSlot: opts.worktreeSlot,
       worktreeId: opts.worktreeId,
       color: opts.desktopColor,
-      bridgeUrl: `http://127.0.0.1:${CAMBERQA_PORT || process.env.CAMBERQA_PORT || "9500"}/desktop-bridge`,
+      bridgeUrl: `http://127.0.0.1:${AMBERQA_PORT || (process.env.AMBERQA_PORT ?? process.env.CAMBERQA_PORT) || "9500"}/desktop-bridge`,
       bridgeToken: AUTH_TOKEN,
     });
   }
@@ -552,6 +563,14 @@ async function start() {
       });
 
       console.log(`[amberqa] Server running on http://127.0.0.1:${port} (PID: ${process.pid})`);
+      const legacyFile = legacyStateFile(STATE_FILE);
+      if (legacyFile !== STATE_FILE) {
+        try {
+          fs.symlinkSync(STATE_FILE, legacyFile);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+      }
       console.log(`[amberqa] State file: ${STATE_FILE}`);
       if (IDLE_TIMEOUT_MS > 0) {
         console.log(`[amberqa] Idle timeout: ${IDLE_TIMEOUT_MS / 1000}s`);

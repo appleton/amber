@@ -1,4 +1,4 @@
-import { ACP_WORKTREE_RENAMED_EVENT } from "@camber/features/acp/nav";
+import { ACP_WORKTREE_RENAMED_EVENT } from "@amber/features/acp/nav";
 import { render } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
 import type { Repositories } from "./Repositories.svelte";

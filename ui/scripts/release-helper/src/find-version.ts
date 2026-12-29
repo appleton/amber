@@ -766,7 +766,7 @@ function buildHelperReleasePlan(
   const helperSourceSha = existing?.sourceSha ?? sourceSha;
   const tagAnnotation = JSON.stringify({
     schema: 1,
-    kind: "camber-helper-release",
+    kind: "amber-helper-release",
     tag,
     version,
     sourceSha: helperSourceSha,

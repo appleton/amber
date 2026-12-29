@@ -7,5 +7,5 @@ in `clientHelpers.ts`.
 Regenerate the bindings from the repository root:
 
 ```sh
-pnpm -F @camber/helperapi codegen
+pnpm -F @amber/helperapi codegen
 ```

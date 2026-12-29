@@ -1,6 +1,6 @@
 <script lang="ts">
-  import * as Prompt from "@camber/components/prompt";
-  import { Spinner } from "@camber/components/spinner";
+  import * as Prompt from "@amber/components/prompt";
+  import { Spinner } from "@amber/components/spinner";
   import { getSecretsContext } from "../../../../secrets";
   import Button from "../../../components/ui/AmberButton.svelte";
   import { getSecretsMenuState } from "./secretsMenuState.svelte";

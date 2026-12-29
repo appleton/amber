@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appState } from "../../hostAdapter";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import type { SessionHandoff } from "../../types";
   import { agentIconUrl, agentName } from "../chat/menus/config/agentConfig";

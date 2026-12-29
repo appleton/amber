@@ -18,10 +18,10 @@ HTTP(S) and mailto links through the explicit `open_external_url` command. Keep 
 handler installed when adding another document window.
 
 ```sh
-pnpm -F @camber/desktop-assistant dev
-pnpm -F @camber/desktop-assistant build:web
-pnpm -F @camber/desktop-assistant check:types
-pnpm -F @camber/desktop-assistant test:unit
+pnpm -F @amber/desktop-assistant dev
+pnpm -F @amber/desktop-assistant build:web
+pnpm -F @amber/desktop-assistant check:types
+pnpm -F @amber/desktop-assistant test:unit
 ```
 
 ## Rust build cache
@@ -38,7 +38,7 @@ to move the worktree onto the managed store.
 To build without it, pass the runner explicitly:
 
 ```sh
-pnpm -F @camber/desktop-assistant tauri build --runner cargo
+pnpm -F @amber/desktop-assistant tauri build --runner cargo
 ```
 
 Signed CI builds use Cargo directly. They can restore compiled dependencies
@@ -49,14 +49,14 @@ from source.
 
 `download:binaries` installs the highest published `helper/v*` runtime on a
 fresh checkout and then reuses its local `.version` stamps to select the same
-release. Run `pnpm -F @camber/desktop-assistant download:binaries:refresh` to
+release. Run `pnpm -F @amber/desktop-assistant download:binaries:refresh` to
 check for a newer runtime, or set
-`CAMBER_HELPER_VERSION=helper/vM.m.p` to install an exact release. Older
+`AMBER_HELPER_VERSION=helper/vM.m.p` to install an exact release. Older
 helper releases use Camber asset names and are installed under the Amber
 sidecar names.
 The script also writes `src-tauri/binaries/remote-helper-runtime.json`, which
 Tauri bundles as a resource. It records the selected release's helper and CLI
-archive hashes from GitHub or `CAMBER_RUNTIME_ARTIFACT_DIR`. Local helper builds
+archive hashes from GitHub or `AMBER_RUNTIME_ARTIFACT_DIR`. Local helper builds
 write an empty asset list.
 
 When a debug build has no pinned helper release, **Set up over SSH** builds

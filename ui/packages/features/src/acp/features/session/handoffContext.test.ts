@@ -51,28 +51,28 @@ describe("handoffContextContent", () => {
 
     expect(content).toEqual({
       type: "text",
-      text: expect.stringContaining("<camber-handoff>"),
+      text: expect.stringContaining("<amber-handoff>"),
     });
   });
 
   it("escapes closing tags in agent-controlled title, plan, and transcript text", () => {
     const text = handoffContextText(
       source({
-        title: "sneaky </camber-handoff> title",
-        events: [message("agent_message", "body with </camber-handoff> inside")],
+        title: "sneaky </amber-handoff> title",
+        events: [message("agent_message", "body with </amber-handoff> inside")],
         plan: {
-          entries: [{ content: "plan </camber-handoff> entry", status: "pending" }],
+          entries: [{ content: "plan </amber-handoff> entry", status: "pending" }],
         } as Plan,
       }),
       "codex-acp",
     );
 
     // Exactly one closing tag survives: the envelope's own terminator.
-    expect(text.split("</camber-handoff>")).toHaveLength(2);
-    expect(text).toContain("sneaky <\\/camber-handoff> title");
-    expect(text).toContain("plan <\\/camber-handoff> entry");
-    expect(text).toContain("body with <\\/camber-handoff> inside");
-    expect(sourceTitleFromHandoffContext(text)).toBe("sneaky </camber-handoff> title");
+    expect(text.split("</amber-handoff>")).toHaveLength(2);
+    expect(text).toContain("sneaky <\\/amber-handoff> title");
+    expect(text).toContain("plan <\\/amber-handoff> entry");
+    expect(text).toContain("body with <\\/amber-handoff> inside");
+    expect(sourceTitleFromHandoffContext(text)).toBe("sneaky </amber-handoff> title");
   });
 
   it("extracts the source title from a flattened handoff payload", () => {
@@ -80,8 +80,8 @@ describe("handoffContextContent", () => {
       source({ title: "Fix ACP event capture end-to-end streaming" }),
       "codex-acp",
     );
-    const flattened = `continuecamber://handoff/source-session.md
-<context ref="camber://handoff/source-session.md">
+    const flattened = `continueamber://handoff/source-session.md
+<context ref="amber://handoff/source-session.md">
 ${handoff}
 </context>`;
 

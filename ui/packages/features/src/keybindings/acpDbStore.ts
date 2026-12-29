@@ -5,14 +5,14 @@
 // it once at startup, reads serve from memory, and every edit writes the whole
 // map back to the helper (fire-and-forget — a failed write only loses persistence,
 // never the in-session binding). The helper persists it under a single
-// `keybindings` metadata key; see pkg/camber-helper/internal/handler/acpnav.
+// `keybindings` metadata key; see pkg/amber-helper/internal/handler/acpnav.
 
 import type { KeyChord } from "./chord";
 import type { CommandId } from "./commands";
 import type { KeybindingOverrideStore } from "./service";
 
-const GET_METHOD = "camber/acpNav/getKeybindings";
-const SET_METHOD = "camber/acpNav/setKeybindings";
+const GET_METHOD = "amber/acpNav/getKeybindings";
+const SET_METHOD = "amber/acpNav/setKeybindings";
 
 /** Minimal helper-RPC surface — satisfied by `createHelperApiClient()`. */
 export interface KeybindingRpcClient {

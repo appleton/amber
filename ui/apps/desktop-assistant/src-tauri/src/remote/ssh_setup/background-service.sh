@@ -34,7 +34,7 @@ running() {
 
 if running; then
     if [ ! -f "$marker" ]; then
-        printf 'CAMBER_SERVICE_SKIPPED\n'
+        printf 'AMBER_SERVICE_SKIPPED\n'
         exit 0
     fi
     kill "$pid"

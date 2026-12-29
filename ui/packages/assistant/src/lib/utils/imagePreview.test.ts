@@ -1,4 +1,4 @@
-import { imageFilePathFromUri } from "@camber/components/assistant-ui";
+import { imageFilePathFromUri } from "@amber/components/assistant-ui";
 import { describe, expect, it } from "vitest";
 
 describe("image preview utilities", () => {

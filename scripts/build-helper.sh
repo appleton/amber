@@ -15,7 +15,7 @@ fi
 ldflags="-s -w"
 if [[ -n "$version" ]]; then
   [[ "$version" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]] || { echo "Invalid version: $version" >&2; exit 1; }
-  pkg=github.com/appleton/camber/pkg/common/version
+  pkg=github.com/appleton/amber/pkg/common/version
   commit=$(git rev-parse HEAD)
   build_time=$(date -u +%Y%m%d.%H%M%S)
   ldflags+=" -X $pkg.Tag=$version -X $pkg.Commit=$commit -X $pkg.BuildTime=$build_time"

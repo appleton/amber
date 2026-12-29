@@ -10,7 +10,7 @@ use std::{
 use tauri::{async_runtime, AppHandle, Emitter, ExitRequestApi, Manager, State, Window};
 use tokio::sync::{oneshot, MutexGuard};
 
-const CONFIRM_EXIT_EVENT: &str = "camber:confirm-app-exit";
+const CONFIRM_EXIT_EVENT: &str = "amber:confirm-app-exit";
 
 #[derive(Default)]
 pub struct AppExitState {
@@ -44,7 +44,7 @@ pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, Stri
 }
 
 pub fn cancel_confirmation(app: &AppHandle) {
-    let _ = app.emit("camber:cancel-app-exit", ());
+    let _ = app.emit("amber:cancel-app-exit", ());
 }
 
 fn editor_windows(app: &AppHandle) -> Vec<Window> {
@@ -181,7 +181,7 @@ async fn finish_shutdown(app: &AppHandle) {
     // No editor may be released until every window has approved exit and
     // any update has succeeded. Keep the transport alive through cleanup.
     for window in editor_windows(app) {
-        request_window(app, &window, "camber:release-app-editors", 5).await;
+        request_window(app, &window, "amber:release-app-editors", 5).await;
     }
     app.state::<crate::remote::State>().shutdown();
     app.state::<crate::control::ControlState>().shutdown();

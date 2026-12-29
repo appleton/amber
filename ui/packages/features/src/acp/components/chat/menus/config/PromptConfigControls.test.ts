@@ -694,7 +694,7 @@ describe("PromptConfigControls native menu", () => {
       configOptions: [modelOption(), fastOption(), effortOption()],
       // Sonnet is pinned while Opus is the CURRENT value: the checkmark and
       // the filled star sit on different rows. The agent default is pinned to
-      // the app-wide default (camber).
+      // the app-wide default (amber).
       pinnedConfigOptions: { model: "sonnet" },
       defaultAgentServerPinned: true,
     });

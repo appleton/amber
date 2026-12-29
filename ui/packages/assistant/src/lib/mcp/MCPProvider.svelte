@@ -4,7 +4,7 @@
     ACPMCPSettingsRepositoryWriter,
     setACPMCPSettingsContext,
     type ACPSessionRepository,
-  } from "@camber/features/acp";
+  } from "@amber/features/acp";
 
   interface Props {
     children: Snippet;

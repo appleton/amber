@@ -488,7 +488,7 @@ describe("TurnMaterializer", () => {
     const items = applyAll([
       textChunk("user_message_chunk", "initial prompt", "u1"),
       textChunk("user_message_chunk", "focus on tests", "u2", {
-        "camber/steer": true,
+        "amber/steer": true,
       }),
     ]);
 
@@ -532,8 +532,8 @@ describe("TurnMaterializer", () => {
       sessionUpdate: "user_message_chunk",
       content: {
         type: "resource_link",
-        name: "camber://host-context.md",
-        uri: "camber://host-context.md",
+        name: "amber://host-context.md",
+        uri: "amber://host-context.md",
       },
     } as SessionUpdate);
 
@@ -553,9 +553,9 @@ describe("TurnMaterializer", () => {
       content: {
         type: "resource",
         resource: {
-          uri: "camber://handoff/source-session.md",
+          uri: "amber://handoff/source-session.md",
           mimeType: "text/markdown",
-          text: "<camber-handoff>\nprior transcript\n</camber-handoff>",
+          text: "<amber-handoff>\nprior transcript\n</amber-handoff>",
         },
       },
     } as SessionUpdate);
@@ -579,8 +579,8 @@ describe("TurnMaterializer", () => {
       textChunk(
         "user_message_chunk",
         [
-          "What is 2 plus 2?camber://host-context.md",
-          '<context ref="camber://host-context.md">',
+          "What is 2 plus 2?amber://host-context.md",
+          '<context ref="amber://host-context.md">',
           resourceText,
           "</context>",
         ].join("\n"),
@@ -606,10 +606,10 @@ describe("TurnMaterializer", () => {
       context.type === "resource" && "text" in context.resource ? context.resource.text : "";
     const items = applyAll([
       textChunk("user_message_chunk", "What is 2 plus 2?"),
-      textChunk("user_message_chunk", "camber://host-context.md"),
+      textChunk("user_message_chunk", "amber://host-context.md"),
       textChunk(
         "user_message_chunk",
-        `\n<context ref="camber://host-context.md">\n${resourceText}\n</context>`,
+        `\n<context ref="amber://host-context.md">\n${resourceText}\n</context>`,
       ),
     ]);
 
@@ -640,8 +640,8 @@ describe("TurnMaterializer", () => {
       textChunk(
         "user_message_chunk",
         [
-          `raw prefix ${USER_MESSAGE_START_BOUNDARY}What is 2 plus 2?${USER_MESSAGE_END_BOUNDARY}camber://host-context.md`,
-          '<context ref="camber://host-context.md">',
+          `raw prefix ${USER_MESSAGE_START_BOUNDARY}What is 2 plus 2?${USER_MESSAGE_END_BOUNDARY}amber://host-context.md`,
+          '<context ref="amber://host-context.md">',
           "# Amber Host Context",
           "",
           "You are running within Amber via the Agent Client Protocol (ACP).",
@@ -664,7 +664,7 @@ describe("TurnMaterializer", () => {
   });
 
   it("keeps loaded user chunks unchanged when there is no client boundary pair", () => {
-    const text = "What is 2 plus 2?\ncamber://host-context.md\n<context>raw</context>";
+    const text = "What is 2 plus 2?\namber://host-context.md\n<context>raw</context>";
     const items = applyAll([textChunk("user_message_chunk", text)]);
 
     expect(items).toEqual([
@@ -722,11 +722,11 @@ describe("TurnMaterializer", () => {
     expect(items[1]).toMatchObject({ messageId: "m2", content: [{ text: "second" }] });
   });
 
-  it("uses camber/step_id as the message identity when messageId is absent", () => {
+  it("uses amber/step_id as the message identity when messageId is absent", () => {
     const items = applyAll([
-      textChunk("agent_message_chunk", "hel", undefined, { "camber/step_id": "step-1" }),
-      textChunk("agent_message_chunk", "lo", undefined, { "camber/step_id": "step-1" }),
-      textChunk("agent_message_chunk", "new", undefined, { "camber/step_id": "step-2" }),
+      textChunk("agent_message_chunk", "hel", undefined, { "amber/step_id": "step-1" }),
+      textChunk("agent_message_chunk", "lo", undefined, { "amber/step_id": "step-1" }),
+      textChunk("agent_message_chunk", "new", undefined, { "amber/step_id": "step-2" }),
     ]);
 
     expect(items).toHaveLength(2);
@@ -1259,11 +1259,11 @@ describe("TurnMaterializer", () => {
         acpTool({
           toolCallId: "w1",
           kind: "edit",
-          _meta: { "camber/step_id": "step-1", tool_name: "write" },
+          _meta: { "amber/step_id": "step-1", tool_name: "write" },
         }),
         acpToolUpdate("w1", {
           status: "completed",
-          _meta: { "camber/step_id": "step-1" },
+          _meta: { "amber/step_id": "step-1" },
         }),
       ]);
 
@@ -1301,14 +1301,14 @@ describe("TurnMaterializer", () => {
           toolCallId: "w1",
           kind: "edit",
           rawInput: { path: "/repo/fb8/index.html", contents: "<!doctype html>\n<html></html>" },
-          _meta: { "camber/step_id": "s1", tool_name: "write" },
+          _meta: { "amber/step_id": "s1", tool_name: "write" },
         }),
         acpToolUpdate("w1", {
           status: "completed",
           content: [
             { type: "content", content: { type: "text", text: "Created file index.html" } },
           ],
-          _meta: { "camber/step_id": "s1" },
+          _meta: { "amber/step_id": "s1" },
         }),
       ]);
 

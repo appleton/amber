@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon, { type IconName } from "@camber/components/icon";
-  import { appState } from "@camber/features/acp";
+  import Icon, { type IconName } from "@amber/components/icon";
+  import { appState } from "@amber/features/acp";
 
   import type { MobileAppearance, MobileThemePreference } from "./appearance";
 

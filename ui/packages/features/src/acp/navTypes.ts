@@ -1,4 +1,4 @@
-import type { ACPNavProjectIcon } from "@camber/helperapi/schemas";
+import type { ACPNavProjectIcon } from "@amber/helperapi/schemas";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "./agentServers";
 import { isRenderedSubAgent } from "./conversationDescendants";
 import {

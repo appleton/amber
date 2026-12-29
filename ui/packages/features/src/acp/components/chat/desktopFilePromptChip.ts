@@ -1,4 +1,4 @@
-export const DESKTOP_FILE_PROMPT_CHIP_EVENT = "camber:desktop-file-prompt-chip";
+export const DESKTOP_FILE_PROMPT_CHIP_EVENT = "amber:desktop-file-prompt-chip";
 
 export interface DesktopFilePromptChipEventDetail {
   path: string;
@@ -14,7 +14,7 @@ export function requestDesktopFilePromptChip(path: string, hostId?: string): boo
   );
 }
 
-export const DESKTOP_IMAGE_ATTACHMENT_EVENT = "camber:desktop-image-attachment";
+export const DESKTOP_IMAGE_ATTACHMENT_EVENT = "amber:desktop-image-attachment";
 
 export interface DesktopImageAttachmentEventDetail {
   name: string;
@@ -35,7 +35,7 @@ export function requestDesktopImageAttachment(
   );
 }
 
-export const DESKTOP_VIDEO_ATTACHMENT_EVENT = "camber:desktop-video-attachment";
+export const DESKTOP_VIDEO_ATTACHMENT_EVENT = "amber:desktop-video-attachment";
 
 export interface DesktopVideoAttachmentEventDetail {
   path: string;

@@ -1,3 +1,3 @@
-import base from "@camber/prettier-config";
+import base from "@amber/prettier-config";
 
 export default base;

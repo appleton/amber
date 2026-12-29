@@ -71,7 +71,7 @@ env:
 jobs:
   plan:
     name: Plan desktop release
-    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && (vars.AMBER_RELEASES_ENABLED || vars.CAMBER_RELEASES_ENABLED) == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -225,7 +225,7 @@ jobs:
         if: steps.gate.outputs.proceed == 'true'
         uses: ./.github/actions/ui-setup
         with:
-          pnpm_install_args: "--filter @camber/release-helper..."
+          pnpm_install_args: "--filter @amber/release-helper..."
 
       - name: Create release plan
         if: steps.gate.outputs.proceed == 'true'
@@ -259,7 +259,7 @@ jobs:
           elif [[ -z "${VERSION}" && "${CREATE_LINEAGE}" != "true" ]]; then
             args+=(--create-lineage --baseline-version 1.0.0)
           fi
-          pnpm -s -F @camber/release-helper find-version "${args[@]}" > "$RUNNER_TEMP/release-plan.json"
+          pnpm -s -F @amber/release-helper find-version "${args[@]}" > "$RUNNER_TEMP/release-plan.json"
 
       - name: Refuse to overtake an incomplete release
         if: steps.gate.outputs.proceed == 'true' && steps.gate.outputs.dry_run != 'true'
@@ -355,7 +355,7 @@ jobs:
       - name: Setup UI
         uses: ./.github/actions/ui-setup
         with:
-          pnpm_install_args: "--filter @camber/release-helper... --filter @camber/desktop-assistant..."
+          pnpm_install_args: "--filter @amber/release-helper... --filter @amber/desktop-assistant..."
 
       - name: Build and check desktop web assets
         shell: bash
@@ -365,9 +365,9 @@ jobs:
         run: |
           set -euo pipefail
           # The frontend embeds the stamped changelog at build time.
-          pnpm -s -F @camber/release-helper find-version render-changelog desktop \
+          pnpm -s -F @amber/release-helper find-version render-changelog desktop \
             --head "${RELEASE_SHA}" --version "${VERSION}"
-          pnpm turbo build:web -F @camber/desktop-assistant
+          pnpm turbo build:web -F @amber/desktop-assistant
           test -s ui/apps/desktop-assistant/dist/index.html
           test -s ui/apps/desktop-assistant/dist-isolation/index.html
 
@@ -375,7 +375,7 @@ jobs:
       # the exact-commit gate, so both still validate their source locally.
       - name: Type-check desktop source for validation or recovery
         if: needs.plan.outputs.dry_run == 'true' || needs.plan.outputs.action == 'resume'
-        run: pnpm -F @camber/desktop-assistant check:types
+        run: pnpm -F @amber/desktop-assistant check:types
 
       - name: Upload checked desktop web assets
         id: web_artifact
@@ -656,17 +656,17 @@ jobs:
 
       - name: Download bundled binaries
         env:
-          CAMBER_RUNTIME_ARTIFACT_DIR: ${{ runner.temp }}/release-runtime
-          CAMBER_RUNTIME_VERSION: ${{ needs.helper.outputs.version || inputs.helper_version }}
-        run: pnpm -F @camber/desktop-assistant download:binaries aarch64-apple-darwin
+          AMBER_RUNTIME_ARTIFACT_DIR: ${{ runner.temp }}/release-runtime
+          AMBER_RUNTIME_VERSION: ${{ needs.helper.outputs.version || inputs.helper_version }}
+        run: pnpm -F @amber/desktop-assistant download:binaries aarch64-apple-darwin
 
       - name: Verify the helper selected for desktop packaging
         env:
-          CAMBER_HELPER_BIN: ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin
+          AMBER_HELPER_BIN: ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin
         run: |
           # Release recovery can check out desktop sources from before the rename.
-          if [[ ! -x "$CAMBER_HELPER_BIN" ]]; then
-            export CAMBER_HELPER_BIN=ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin
+          if [[ ! -x "$AMBER_HELPER_BIN" ]]; then
+            export AMBER_HELPER_BIN=ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin
           fi
           node ui/packages/amberqa/scripts/owned-parity/releaseSmoke.mjs
 
@@ -724,7 +724,7 @@ jobs:
               } }
             }));
           ')
-          pnpm -F @camber/desktop-assistant tauri build --runner cargo \
+          pnpm -F @amber/desktop-assistant tauri build --runner cargo \
             --target aarch64-apple-darwin --config "${updater_config}"
 
       - name: Verify notarized app and notarize disk image
@@ -758,7 +758,7 @@ jobs:
       - name: Build unsigned dry-run app
         if: needs.plan.outputs.can_sign != 'true'
         run: >-
-          pnpm -F @camber/desktop-assistant tauri build
+          pnpm -F @amber/desktop-assistant tauri build
           --runner cargo
           --target aarch64-apple-darwin
           --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
@@ -785,7 +785,7 @@ jobs:
           mkdir -p release-artifacts
           args=(changelog desktop --head "${RELEASE_SHA}")
           [[ -n "${CHANGELOG_TAG}" ]] && args+=(--prev "${CHANGELOG_TAG}")
-          pnpm -s -F @camber/release-helper find-version "${args[@]}" > release-artifacts/notes.md
+          pnpm -s -F @amber/release-helper find-version "${args[@]}" > release-artifacts/notes.md
           {
             command cat release-artifacts/notes.md
             echo

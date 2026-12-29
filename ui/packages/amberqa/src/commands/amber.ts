@@ -7,8 +7,8 @@
  * that interact with VS Code chrome (command palette, quick-input) use `page`.
  */
 
-import { DEBUG_RPC_EVENTS, requestDebugRPCInWindow } from "@camber/assistant/debug-rpc";
-import { ACP_DEBUG_RPC_METHODS } from "@camber/assistant/debug-rpc/acp";
+import { DEBUG_RPC_EVENTS, requestDebugRPCInWindow } from "@amber/assistant/debug-rpc";
+import { ACP_DEBUG_RPC_METHODS } from "@amber/assistant/debug-rpc/acp";
 import type { AmberQATarget } from "../targets/types.js";
 import { sleep, stripQuotes } from "../utils.js";
 

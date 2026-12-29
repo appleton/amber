@@ -103,7 +103,7 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     // Slack signs in via the camber://oauth/callback deep link only. Slack's
     // public-distribution HTTPS gate rejects http loopback redirect URLs (both
     // 127.0.0.1 and localhost were refused), but custom URI schemes are always
-    // accepted, so camber:// is the sole registered redirect. There is no
+    // accepted, so amber:// is the sole registered redirect. There is no
     // loopback fallback: Slack sign-in requires a deep-link-capable host (the
     // release desktop app). Other OAuth connectors keep the loopback flow.
     oauthDeepLink: true,

@@ -1,4 +1,4 @@
-import type { MCPServerInputs } from "@camber/helperapi/schemas";
+import type { MCPServerInputs } from "@amber/helperapi/schemas";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ACPMCPSettingsRepositoryWriter } from "./MCPSettingsRepository.svelte";
 
@@ -40,7 +40,7 @@ function createACPContext(overrides: Record<string, any> = {}) {
     initializeResponses: {
       pool: {
         agentCapabilities: {
-          _meta: { "camber/mcp_settings": true },
+          _meta: { "amber/mcp_settings": true },
         },
       },
     },
@@ -138,7 +138,7 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
           initializeResponses: {
             pool: {
               agentCapabilities: {
-                _meta: { "camber/mcp_settings": true },
+                _meta: { "amber/mcp_settings": true },
               },
             },
           },
@@ -224,7 +224,7 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
 
     expect(rawACPHostRpc.jsonrpc).toHaveBeenNthCalledWith(
       1,
-      "camber/mcpServers/setPoolServerDisabled",
+      "amber/mcpServers/setPoolServerDisabled",
       { serverName: "Linear", disabled: false },
     );
     expect(mcpChange).toHaveBeenCalledWith({
@@ -253,7 +253,7 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
 
     expect(rawACPHostRpc.jsonrpc).toHaveBeenNthCalledWith(
       2,
-      "camber/mcpServers/setPoolServerDisabled",
+      "amber/mcpServers/setPoolServerDisabled",
       { serverName: "Linear", disabled: true },
     );
     expect(repo.disabledState.Linear).toBeUndefined();

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { withShortcut } from "../../../keybindings";
   import type { DesktopOpenerInfo } from "../../desktopOpeners";
   import { supportsNativeMenus } from "./desktopContextMenu";

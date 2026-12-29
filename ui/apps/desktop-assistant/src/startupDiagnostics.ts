@@ -105,8 +105,8 @@ export function initStartupDiagnostics(): void {
   teardowns.push(() => document.removeEventListener("visibilitychange", onVisibilityChange));
 
   const globals = globalThis as StartupDiagnosticsGlobals;
-  globals.__camberStartupDiag = logStartupDiagnostic;
-  globals.__camberRegisterStartupProbe = registerStartupProbe;
+  globals.__amberStartupDiag = logStartupDiagnostic;
+  globals.__amberRegisterStartupProbe = registerStartupProbe;
 }
 
 // Called once the app has revealed: startup capture has served its purpose, so
@@ -124,8 +124,8 @@ export function completeStartupDiagnostics(): void {
 }
 
 interface StartupDiagnosticsGlobals {
-  __camberStartupDiag?: (event: string, data?: unknown) => void;
-  __camberRegisterStartupProbe?: (name: string, probe: () => unknown) => void;
+  __amberStartupDiag?: (event: string, data?: unknown) => void;
+  __amberRegisterStartupProbe?: (name: string, probe: () => unknown) => void;
 }
 
 // Samples `probe` once per second, logging on change (heartbeat otherwise),

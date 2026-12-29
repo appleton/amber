@@ -89,7 +89,7 @@ describe("Prompt attachments", () => {
   it("keeps ordinary files inline on a mixed client drop", async () => {
     const { component } = render(Fixture);
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-client-files", {
+      new CustomEvent("amber:desktop-client-files", {
         cancelable: true,
         detail: [new File(["abc"], "a.png", { type: "image/png" }), new File(["xyz"], "data.bin")],
       }),

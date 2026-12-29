@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Badge } from "@camber/components/badge";
-  import { Button } from "@camber/components/button";
-  import type { VSCodeMcpServer } from "@camber/rpc";
+  import { Badge } from "@amber/components/badge";
+  import { Button } from "@amber/components/button";
+  import type { VSCodeMcpServer } from "@amber/rpc";
   import { type McpFormState } from "./McpServerForm.svelte";
   import HintTooltip from "./HintTooltip.svelte";
 

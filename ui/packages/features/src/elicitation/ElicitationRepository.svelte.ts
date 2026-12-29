@@ -3,7 +3,7 @@ import type {
   ACPElicitationOutput,
   ACPElicitationParams,
   ConversationPendingApproval,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { normalizeAgentServerName, ownedApprovalId, type OwnedOverview } from "../acp";
 import type { FieldValue } from "./types";
 

@@ -5,8 +5,8 @@ import {
   loading,
   waiting,
   type AsyncState,
-} from "@camber/lib/async-state";
-import type { ACPAgentServers } from "@camber/rpc";
+} from "@amber/lib/async-state";
+import type { ACPAgentServers } from "@amber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
 import { agentServerNames, normalizeAgentServerName, resolveAgentServers } from "../agentServers";
@@ -46,8 +46,8 @@ export class ACPAgentServersRepository {
   }
 
   /**
-   * Re-read the store after the helper's camber/acpNav/agentServersDidChange
-   * broadcast: a change from another surface, or from a `camber` CLI action
+   * Re-read the store after the helper's amber/acpNav/agentServersDidChange
+   * broadcast: a change from another surface, or from a `amber` CLI action
    * (agents install/add/edit/remove/default). Waits for this window's own
    * queued writes first (each ends in a broadcast of its own) and coalesces a
    * burst into one trailing re-read. On the desktop, agents that appear are
@@ -161,7 +161,7 @@ export class ACPAgentServersRepository {
   private async refreshFromLocalConfig(preserveSuccess: boolean): Promise<void> {
     const result = await fromPromise(
       async () => {
-        const state = await this.api.camberAcpNavListAgentServers({});
+        const state = await this.api.amberAcpNavListAgentServers({});
         const agentServers = resolveAgentServers(state.agentServers as ACPAgentServers | undefined);
         const defaultAgentServer = state.defaultAgentServer;
         const defaultAvailable =

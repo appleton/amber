@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { modalBackdrop, modalPanel } from "@camber/components";
+  import { modalBackdrop, modalPanel } from "@amber/components";
   import { onMount, tick } from "svelte";
 
   interface Props {

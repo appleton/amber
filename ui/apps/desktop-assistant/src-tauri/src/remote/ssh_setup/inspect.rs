@@ -38,6 +38,7 @@ pub(super) struct Inspection {
     pub init_systemd: bool,
     pub linger: Option<bool>,
     pub state_home: String,
+    pub legacy_state_dir: String,
     pub config_home: String,
     pub mac_version: String,
     pub model: String,
@@ -236,15 +237,18 @@ impl Inspection {
     }
 
     pub fn state_dir(&self, platform: Platform) -> String {
+        if !self.legacy_state_dir.is_empty() {
+            return self.legacy_state_dir.clone();
+        }
         match platform {
             Platform::Mac => format!(
-                "{}/Library/Application Support/Camber Helper Daemon",
+                "{}/Library/Application Support/Amber Helper Daemon",
                 self.home
             ),
             Platform::Linux if self.state_home.starts_with('/') => {
-                format!("{}/camber-helper-daemon", self.state_home)
+                format!("{}/amber-helper-daemon", self.state_home)
             }
-            Platform::Linux => format!("{}/.local/state/camber-helper-daemon", self.home),
+            Platform::Linux => format!("{}/.local/state/amber-helper-daemon", self.home),
         }
     }
 
@@ -269,10 +273,10 @@ impl Inspection {
 pub(super) fn parse(stdout: &str) -> Result<Inspection, String> {
     let bad = || "Could not read the server inspection report".to_owned();
     let (_, report) = stdout
-        .split_once("CAMBER_SSH_INSPECT_V1\0")
+        .split_once("AMBER_SSH_INSPECT_V1\0")
         .ok_or_else(bad)?;
     let (report, _) = report
-        .split_once("CAMBER_SSH_INSPECT_END\0")
+        .split_once("AMBER_SSH_INSPECT_END\0")
         .ok_or_else(bad)?;
     let mut fields = report.split_terminator('\0');
     let mut out = Inspection::default();
@@ -304,6 +308,7 @@ pub(super) fn parse(stdout: &str) -> Result<Inspection, String> {
                     _ => None,
                 }
             }
+            "legacy_state_dir" => out.legacy_state_dir = value.to_owned(),
             "state_home" => out.state_home = value.into(),
             "config_home" => out.config_home = value.into(),
             "mac_version" => out.mac_version = value.into(),
@@ -379,11 +384,11 @@ mod tests {
     const RUNNING: &str = r#"{"BackendState":"Running","Self":{"DNSName":"dev.tailnet.ts.net.","TailscaleIPs":["100.64.0.1","fd7a:115c:a1e0::1"]}}"#;
 
     fn fixture(os: &str, arch: &str, fields: &[(&str, &str)]) -> Inspection {
-        let mut input = format!("login banner\nCAMBER_SSH_INSPECT_V1\0os\0{os}\0arch\0{arch}\0home\0/home/ops\0shell\0/bin/zsh\0");
+        let mut input = format!("login banner\nAMBER_SSH_INSPECT_V1\0os\0{os}\0arch\0{arch}\0home\0/home/ops\0shell\0/bin/zsh\0");
         for (key, value) in fields {
             input.push_str(&format!("{key}\0{value}\0"));
         }
-        input.push_str("CAMBER_SSH_INSPECT_END\0");
+        input.push_str("AMBER_SSH_INSPECT_END\0");
         parse(&input).unwrap()
     }
 
@@ -410,7 +415,7 @@ mod tests {
         assert_eq!(linux.agents, ["codex", "claude-agent-acp"]);
         assert_eq!(
             linux.state_dir(Platform::Linux),
-            "/disk/state/camber-helper-daemon"
+            "/disk/state/amber-helper-daemon"
         );
         assert!(parse("login banner only").is_err());
     }

@@ -152,7 +152,7 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
   }
 
   async prepareWorktree(projectPath: string): Promise<ACPNavProject | undefined> {
-    return await this.api.camberAcpNavPrepareWorktree({ projectPath });
+    return await this.api.amberAcpNavPrepareWorktree({ projectPath });
   }
 
   async createWorktree(
@@ -168,7 +168,7 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
       stage: "create",
       output: "Creating workspace " + prepared.name + "\nChecking out " + prepared.path + "\n",
     });
-    const created = await this.api.camberAcpNavCreateWorktree({
+    const created = await this.api.amberAcpNavCreateWorktree({
       projectPath,
       worktreeName: prepared.name,
     });
@@ -207,7 +207,7 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
       await this.commandRunner?.runTeardown(path, teardownScript);
     }
     onStatus?.("deleting");
-    await this.api.camberAcpNavRemoveWorktree({ path });
+    await this.api.amberAcpNavRemoveWorktree({ path });
     await this.commandRunner?.closeWorktree(path);
   }
 
@@ -215,7 +215,7 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
   // (non-idempotent) removeWorktree path — used when the user-facing create
   // flow fails before git worktree add ran.
   async discardPreparedWorktree(path: string): Promise<void> {
-    await this.api.camberAcpNavReleasePreparedWorktree({ path });
+    await this.api.amberAcpNavReleasePreparedWorktree({ path });
     await this.commandRunner?.closeWorktree(path);
   }
 
@@ -250,11 +250,11 @@ export function getACPWorktreeRepo(): ACPWorktreeRepository {
 }
 
 async function projectSetupScript(api: HostScope["api"], path: string): Promise<string> {
-  return (await api.camberAcpNavGetProjectSettings({ path })).settings?.setupScript?.trim() ?? "";
+  return (await api.amberAcpNavGetProjectSettings({ path })).settings?.setupScript?.trim() ?? "";
 }
 
 async function worktreeTeardownScript(api: HostScope["api"], path: string): Promise<string> {
-  const projects = (await api.camberAcpNavList({})).projects ?? [];
+  const projects = (await api.amberAcpNavList({})).projects ?? [];
   const worktree = projects.find((project) => project.path === path);
   return worktree?.parentPath
     ? (projects.find((project) => project.path === worktree.parentPath)?.teardownScript?.trim() ??

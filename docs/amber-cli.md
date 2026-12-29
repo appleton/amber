@@ -32,7 +32,7 @@ go build -o "$PWD/amber" ./cmd/amber
 
 The desktop development build also compiles a host CLI when it downloads its
 bundled binaries. You can build just that executable with
-`pnpm -F @camber/desktop-assistant build:cli`; it appears under
+`pnpm -F @amber/desktop-assistant build:cli`; it appears under
 `ui/apps/desktop-assistant/src-tauri/binaries/amber` on the host platform.
 
 ## Agent skill
@@ -91,12 +91,12 @@ An agent creates work in one of two ways, and should choose deliberately:
   rejects `--workspace`, `--worktree`, `--project` and `--new-worktree`. The
   desktop nests it under the parent, archives it with the parent, and folds its
   notifications into the parent's. `PARENT` is normally your own
-  `conversationId`; it defaults to `CAMBER_CONVERSATION_ID`.
+  `conversationId`; it defaults to `AMBER_CONVERSATION_ID`.
 - `chat new` creates an independent conversation for a separate piece of work,
   for example in its own worktree, which the user sees and manages on its own.
   It needs `--workspace PATH` (or `--worktree PATH`), or `--project PATH`,
   optionally with `--new-worktree NAME`; with `--new-worktree`, `--project`
-  defaults to `CAMBER_PROJECT_PATH`. It has no parent: it renders as a normal
+  defaults to `AMBER_PROJECT_PATH`. It has no parent: it renders as a normal
   conversation in its workspace, is never archived with another conversation,
   and notifies normally. When the caller token proves which conversation is
   asking, that conversation is recorded as its `originId`.
@@ -106,13 +106,13 @@ and mode. The desktop validates and applies configuration before submitting the
 initial prompt:
 
 ```sh
-CAMBER_CALLER_TOKEN="$callerToken" amber chat subagent PARENT \
+AMBER_CALLER_TOKEN="$callerToken" amber chat subagent PARENT \
   --model MODEL \
   --text @subtask.txt \
   --request-id review-001 \
   --json
 
-CAMBER_CALLER_TOKEN="$callerToken" amber chat new \
+AMBER_CALLER_TOKEN="$callerToken" amber chat new \
   --project /absolute/project \
   --new-worktree api-task \
   --agent AGENT \
@@ -130,8 +130,8 @@ creating a worktree. Pass the parent ID and caller token from your per-prompt
 Amber host context (see [Caller identity](#caller-identity)). The desktop
 supplies the instance environment, but does not export a conversation ID from
 its shared agent process. An external wrapper may set
-`CAMBER_CONVERSATION_ID`, `CAMBER_PROJECT_PATH`, and
-`CAMBER_WORKSPACE_PATH` as optional defaults; `amber context` reports
+`AMBER_CONVERSATION_ID`, `AMBER_PROJECT_PATH`, and
+`AMBER_WORKSPACE_PATH` as optional defaults; `amber context` reports
 those explicit values and never guesses from UI focus. Save the returned
 conversation ID, turn ID, and cursor. A request ID makes retrying an identical
 request safe; do not reuse it for a different task (for `chat new`, retry with
@@ -143,7 +143,7 @@ defaults apply; `chat new` never inherits settings.
 the child to `PARENT` (so it nests and archives with it), but also accepts
 `--workspace`, `--project` and `--new-worktree`: the child runs in `--workspace`
 if given, else in `--project` (or the new worktree created from it), else in its
-parent's workspace. With a parent, the `CAMBER_PROJECT_PATH` default applies
+parent's workspace. With a parent, the `AMBER_PROJECT_PATH` default applies
 only together with `--new-worktree`. Prefer `chat subagent` or `chat new`.
 
 Preparation and configuration operations serialize per conversation, so a slow
@@ -267,7 +267,7 @@ Permission and workspace guardrails apply to every control call:
 
 Each prompt's Amber host context carries a `callerToken` beside the
 `instanceId` and `conversationId`. The helper keeps the proof in memory and revokes it when the prompt
-finishes, including after an error. Set `CAMBER_CALLER_TOKEN` to the current
+finishes, including after an error. Set `AMBER_CALLER_TOKEN` to the current
 turn's token in the environment of the individual CLI command. This keeps it
 out of the CLI argument list. The explicit `--caller-token` flag remains
 available and takes precedence. Keep the token out of shared process
@@ -344,7 +344,7 @@ Each page stays small enough for the CLI transport. An event larger than
 192 KiB is reduced in poll, watch, output and snapshot responses: bulky tool
 output, raw input/output, `_meta` and images become size placeholders, long
 text is truncated with a marker, and the event carries
-`_camber: {"truncated": true, "originalBytes": N}`. The stored history and
+`_amber: {"truncated": true, "originalBytes": N}`. The stored history and
 remote clients keep the full event.
 When any event on a page was reduced, that page returns `truncated: true` and
 `reducedEvents: N`. In `output` and `snapshot` responses,
@@ -354,7 +354,7 @@ sit on an earlier page of a multi-page read, so treat the answer as complete
 only if no page you read had `truncated: true`; read the full text in the
 desktop transcript instead.
 `pendingInteractions` lists approvals waiting on the user. Very large tool-call
-payloads are shortened and marked `_camber.truncated`, and the response then
+payloads are shortened and marked `_amber.truncated`, and the response then
 sets `truncated: true` and `pendingInteractionsTruncated: true`. If a response
 would still be too large, it may also drop conversation metadata
 (`conversationReduced: true`) or the joined `text` field (`textOmitted: true`,
@@ -434,7 +434,7 @@ for stdin) to keep them out of the process list.
 
 ## Choose a desktop instance
 
-The CLI uses the inherited `CAMBER_INSTANCE_ID` when available. Otherwise it
+The CLI uses the inherited `AMBER_INSTANCE_ID` when available. Otherwise it
 connects when exactly one live desktop instance is discoverable, and reports an
 error if there are none or several. List live instances with:
 
@@ -442,8 +442,8 @@ error if there are none or several. List live instances with:
 amber instances list --json
 ```
 
-Select one explicitly with `--instance ID`, or set `CAMBER_INSTANCE_ID`.
-`CAMBER_CONTROL_DIR` can override the platform's discovery directory. The CLI
+Select one explicitly with `--instance ID`, or set `AMBER_INSTANCE_ID`.
+`AMBER_CONTROL_DIR` can override the platform's discovery directory. The CLI
 checks the selected instance's live identity before sending each command and
 pins that identity for a streaming invocation.
 

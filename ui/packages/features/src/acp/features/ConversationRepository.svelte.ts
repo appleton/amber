@@ -3,8 +3,8 @@ import type {
   AppRemoveAgentServerOutput,
   ConversationBindingIdentity,
   ConversationManage,
-} from "@camber/helperapi/schemas";
-import { failure, fromPromise, success, waiting, type AsyncState } from "@camber/lib/async-state";
+} from "@amber/helperapi/schemas";
+import { failure, fromPromise, success, waiting, type AsyncState } from "@amber/lib/async-state";
 import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { collectSubAgentDescendants } from "../conversationDescendants";
@@ -61,7 +61,7 @@ export class ACPConversationRepositoryWriter {
   async refresh({ showLoading = true }: ACPRefreshOptions = {}): Promise<void> {
     const result = await fromPromise(
       async () => {
-        const state = await this.api.camberAcpNavList({});
+        const state = await this.api.amberAcpNavList({});
         return this.conversationsFromNavState(state);
       },
       (state) => {
@@ -88,7 +88,7 @@ export class ACPConversationRepositoryWriter {
     this.setSessions(
       this.applySessionOverrides(dedupeConversationSummaries([...this.sessions, session])),
     );
-    await this.api.camberConversationOpen({
+    await this.api.amberConversationOpen({
       intent: "draft",
       conversationId: session.id,
       agentServer: normalizeAgentServerName(session.agentServer),
@@ -107,7 +107,7 @@ export class ACPConversationRepositoryWriter {
     let id = session.id;
     if (session.sessionId && id === session.sessionId) {
       const agent = normalizeAgentServerName(session.agentServer);
-      const known = (await this.api.camberAcpNavList({})).conversations?.find(
+      const known = (await this.api.amberAcpNavList({})).conversations?.find(
         (row) =>
           row.sessionId === session.sessionId &&
           normalizeAgentServerName(row.agentServer) === agent,
@@ -120,7 +120,7 @@ export class ACPConversationRepositoryWriter {
             session.sessionId,
             workspacePath,
             session.cwd,
-            this.api.camberConversationOpen,
+            this.api.amberConversationOpen,
           )
         ).conversationId;
     }
@@ -222,7 +222,7 @@ export class ACPConversationRepositoryWriter {
   ): Promise<string[]> {
     agentServer = normalizeAgentServerName(agentServer);
     // Older archive receipts lack cascade IDs. Keep the pre-command tree for those receipts.
-    const before = await this.api.camberAcpNavList({});
+    const before = await this.api.amberAcpNavList({});
     const id =
       conversationId ??
       (before.conversations ?? []).find(
@@ -235,7 +235,7 @@ export class ACPConversationRepositoryWriter {
       (item) => !item.archived,
     );
     const ack = await this.manageOwned("archive", id, { sessionId, agentServer });
-    const after = await this.api.camberAcpNavList({}).catch((error) => {
+    const after = await this.api.amberAcpNavList({}).catch((error) => {
       console.debug("acp: nav refresh after archive failed", error);
       return undefined;
     });
@@ -267,9 +267,9 @@ export class ACPConversationRepositoryWriter {
 
   /**
    * Apply a disabled agent's archive (Settings > Agents). `remove` runs the
-   * helper's shared camber/app/removeAgentServer operation, which drops the
+   * helper's shared amber/app/removeAgentServer operation, which drops the
    * agent and archives each of its conversations as archiveSession does (the
-   * camber CLI's agents remove runs the same code). The agent's conversations
+   * amber CLI's agents remove runs the same code). The agent's conversations
    * leave the list immediately; the helper's navigation state and the closed
    * sessions are applied when it answers.
    */
@@ -304,7 +304,7 @@ export class ACPConversationRepositoryWriter {
 
   async deleteSession(sessionId: SessionId, agentServer = DEFAULT_AGENT_SERVER): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
-    const { conversations } = await this.api.camberAcpNavList({});
+    const { conversations } = await this.api.amberAcpNavList({});
     const target = (conversations ?? []).find(
       (item) =>
         item.sessionId === sessionId && normalizeAgentServerName(item.agentServer) === agentServer,
@@ -317,7 +317,7 @@ export class ACPConversationRepositoryWriter {
           sessionId,
           "IDE",
           undefined,
-          this.api.camberConversationOpen,
+          this.api.amberConversationOpen,
         )
       ).conversationId;
     await this.deleteConversation(id, sessionId, agentServer);
@@ -365,7 +365,7 @@ export class ACPConversationRepositoryWriter {
     );
     try {
       const expectedBinding = await this.ownedBinding(conversationId, session);
-      await this.api.camberConversationRename({
+      await this.api.amberConversationRename({
         commandId: crypto.randomUUID(),
         conversationId,
         expectedBinding,
@@ -403,7 +403,7 @@ export class ACPConversationRepositoryWriter {
     restoreWorkspace?: string,
   ) {
     const expectedBinding = await this.ownedBinding(conversationId, expected);
-    return this.api.camberConversationManage({
+    return this.api.amberConversationManage({
       ...(!expectedBinding && expected.sessionId ? { expectedSessionId: expected.sessionId } : {}),
       ...(restoreWorkspace ? { restoreWorkspace } : {}),
       action,

@@ -117,7 +117,7 @@ pub(super) fn install_plan<'a>(
         return InstallPlan::CopySidecars;
     }
     let suffix = format!("{}-{arch}", platform.asset_os());
-    // Releases before helper/v0.0.435 published Camber-named archives.
+    // Releases before helper/v0.0.435 published Amber-named archives.
     let asset = |name: &str| {
         manifest
             .asset(&format!("amber-{name}-{suffix}"))
@@ -222,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn downloads_camber_named_archives_from_older_releases() {
+    fn downloads_amber_named_archives_from_older_releases() {
         let manifest = manifest_with(&["camber-helper-linux-amd64", "camber-cli-linux-amd64"]);
         let InstallPlan::Download { helper, cli } =
             install_plan(&manifest, Platform::Linux, "amd64", None, None, false)

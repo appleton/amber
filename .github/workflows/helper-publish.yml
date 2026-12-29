@@ -33,7 +33,7 @@ permissions:
 jobs:
   publish:
     name: Publish permanent helper release
-    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && (vars.AMBER_RELEASES_ENABLED || vars.CAMBER_RELEASES_ENABLED) == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

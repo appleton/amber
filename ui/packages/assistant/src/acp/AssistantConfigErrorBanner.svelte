@@ -1,13 +1,13 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import {
     getHostScope,
     canOpenAssistantConfigFile,
     extractErrorMessage,
     getACPAgentServersRepo,
     openAssistantConfigFile,
-  } from "@camber/features/acp";
-  import { isFailure, isLoading } from "@camber/lib/async-state";
+  } from "@amber/features/acp";
+  import { isFailure, isLoading } from "@amber/lib/async-state";
   import Button from "../lib/ui/AmberButton.svelte";
 
   const host = getHostScope();

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { IconName } from "@camber/components/icon";
+  import type { IconName } from "@amber/components/icon";
 
   export interface MobileSelectOption {
     id: string;
@@ -27,7 +27,7 @@
 </script>
 
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
 
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
 

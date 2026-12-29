@@ -2,7 +2,7 @@ import {
   formatRelativeTime as baseFormatRelativeTime,
   sleep,
   withTimeout,
-} from "@camber/components/assistant-ui";
+} from "@amber/components/assistant-ui";
 
 export { sleep, withTimeout };
 

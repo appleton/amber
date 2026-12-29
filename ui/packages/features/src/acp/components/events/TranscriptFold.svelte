@@ -1,6 +1,6 @@
 <script lang="ts">
   import TranscriptStatusLabel from "./TranscriptStatusLabel.svelte";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import type { Snippet } from "svelte";
 
   let {

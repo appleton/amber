@@ -1,16 +1,16 @@
 import type { AvailableCommand } from "@agentclientprotocol/sdk";
-import { camberListSkills } from "@camber/helperapi";
+import { amberListSkills } from "@amber/helperapi";
 import type { HostScope } from "../../../../hostScope";
 import { installedSkillsAsCommands } from "./serverCommands";
 
-type ListSkills = typeof camberListSkills;
+type ListSkills = typeof amberListSkills;
 
 export class InstalledSkillsRepository {
   commands = $state<AvailableCommand[]>([]);
 
   private refreshPromise: Promise<void> | undefined;
 
-  constructor(private readonly listSkills: ListSkills = (input) => camberListSkills(input)) {}
+  constructor(private readonly listSkills: ListSkills = (input) => amberListSkills(input)) {}
 
   refresh(): Promise<void> {
     if (this.refreshPromise) return this.refreshPromise;
@@ -36,7 +36,7 @@ const skillsByAPI = new WeakMap<HostScope["api"], InstalledSkillsRepository>();
 export function getInstalledSkills(api: HostScope["api"]): InstalledSkillsRepository {
   let repository = skillsByAPI.get(api);
   if (!repository) {
-    repository = new InstalledSkillsRepository((input) => api.camberListSkills(input));
+    repository = new InstalledSkillsRepository((input) => api.amberListSkills(input));
     skillsByAPI.set(api, repository);
   }
   return repository;

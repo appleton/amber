@@ -21,23 +21,21 @@ test("release connect-src permits the registry, registry icons and rendered imag
 
 // Run against the output of build:frontend, including lazy-loaded chunks.
 test("the shipped JavaScript excludes the AmberQA command bridge", async () => {
-  const dist =
-    process.env.CAMBER_RELEASE_DIST ?? fileURLToPath(new URL("../dist", import.meta.url));
+  const dist = process.env.AMBER_RELEASE_DIST ?? fileURLToPath(new URL("../dist", import.meta.url));
   const assets = await Array.fromAsync(glob("assets/**/*.js", { cwd: dist }));
   assert.ok(assets.length, "Build the desktop release assets before running this check");
   for (const asset of assets) {
     const code = await readFile(join(dist, asset), "utf8");
-    for (const marker of ["camberqaBridgeUrl", "amberqa bridge polling failed"]) {
+    for (const marker of ["amberqaBridgeUrl", "amberqa bridge polling failed"]) {
       assert.ok(!code.includes(marker), `QA bridge marker in ${asset}`);
     }
   }
 });
 
 test("the shipped UI recognizes both native provider IDs", async () => {
-  // Vite resolves @camber/features to its packaged output in production.
+  // Vite resolves @amber/features to its packaged output in production.
   // A stale package can pass source tests and still ship a generic picker.
-  const dist =
-    process.env.CAMBER_RELEASE_DIST ?? fileURLToPath(new URL("../dist", import.meta.url));
+  const dist = process.env.AMBER_RELEASE_DIST ?? fileURLToPath(new URL("../dist", import.meta.url));
   const missing = new Set(["claude-native", "codex-native"]);
   for await (const asset of glob("assets/**/*.js", { cwd: dist })) {
     const code = await readFile(join(dist, asset), "utf8");
@@ -49,6 +47,6 @@ test("the shipped UI recognizes both native provider IDs", async () => {
   assert.equal(
     missing.size,
     0,
-    `Missing ${[...missing].join(", ")}. Rebuild @camber/features before building the desktop UI.`,
+    `Missing ${[...missing].join(", ")}. Rebuild @amber/features before building the desktop UI.`,
   );
 });

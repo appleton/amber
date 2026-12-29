@@ -32,7 +32,7 @@ describe("detectGitWorktreeInfo", () => {
     expect(detectGitWorktreeInfo(repo)).toBeNull();
   });
 
-  test("finds git worktree root from CAMBERQA_CALLER_CWD", () => {
+  test("finds git worktree root from AMBERQA_CALLER_CWD", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "amberqa-caller-worktree-"));
     const repo = path.join(dir, "repo");
     const worktree = path.join(dir, "worktree");
@@ -45,10 +45,10 @@ describe("detectGitWorktreeInfo", () => {
     fs.writeFileSync(path.join(repo, "README.md"), "test\n");
     git(repo, ["add", "README.md"]);
     git(repo, ["commit", "-m", "initial"]);
-    git(repo, ["worktree", "add", "-b", "camber/hearty-hitch", worktree]);
+    git(repo, ["worktree", "add", "-b", "amber/hearty-hitch", worktree]);
 
-    const previousCallerCwd = process.env.CAMBERQA_CALLER_CWD;
-    process.env.CAMBERQA_CALLER_CWD = worktree;
+    const previousCallerCwd = process.env.AMBERQA_CALLER_CWD;
+    process.env.AMBERQA_CALLER_CWD = worktree;
     try {
       expect(findWorktreeRoot()).toBe(fs.realpathSync(worktree));
       expect(detectGitWorktreeInfo()).toEqual({
@@ -57,9 +57,9 @@ describe("detectGitWorktreeInfo", () => {
       });
     } finally {
       if (previousCallerCwd === undefined) {
-        delete process.env.CAMBERQA_CALLER_CWD;
+        delete process.env.AMBERQA_CALLER_CWD;
       } else {
-        process.env.CAMBERQA_CALLER_CWD = previousCallerCwd;
+        process.env.AMBERQA_CALLER_CWD = previousCallerCwd;
       }
     }
   });

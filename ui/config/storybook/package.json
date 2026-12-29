@@ -1,5 +1,5 @@
 {
-  "name": "@camber/storybook-config",
+  "name": "@amber/storybook-config",
   "version": "2.3.53",
   "private": true,
   "description": "Common storybook configuration",
@@ -24,7 +24,7 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
     "@chromatic-com/storybook": "catalog:",
     "@storybook/addon-a11y": "catalog:",
@@ -34,10 +34,10 @@
     "ts-deepmerge": "catalog:"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "eslint": "catalog:",
     "prettier": "catalog:",
     "typescript": "catalog:",

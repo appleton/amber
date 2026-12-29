@@ -31,7 +31,7 @@ export { detectColorScheme as detectPierreTheme } from "../../utils/detectColorS
  * editor color tokens. Pierre can then render code and diffs with one palette.
  */
 function registerAppTheme(type: PierreTheme): string {
-  const name = `camber-code-${type}`;
+  const name = `amber-code-${type}`;
   const dark = type === "dark";
   const syntax = (token: string, fallback: string) =>
     `var(--color-prettylights-syntax-${token}, ${fallback})`;

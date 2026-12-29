@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { Spinner } from "@camber/components/spinner";
+  import { Spinner } from "@amber/components/spinner";
   import type { ACPAuthMethod } from "../authMethods";
   import type { ACPRegistryAgent } from "../agentRegistry";
   import { nativeProvider } from "../nativeProviders";

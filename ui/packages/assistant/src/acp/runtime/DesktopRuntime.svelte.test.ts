@@ -1,5 +1,5 @@
-import { appState, initializeACPHostRpc, type ACPNavProject } from "@camber/features/acp";
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
+import { appState, initializeACPHostRpc, type ACPNavProject } from "@amber/features/acp";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopRuntime } from "./DesktopRuntime.svelte";
@@ -21,7 +21,7 @@ describe("DesktopRuntime", () => {
     });
     initializeACPHostRpc(vi.fn().mockResolvedValue(undefined));
     initializeHelperApi({
-      jsonrpcCall: vi.fn().mockResolvedValue({ path: "/state/camber/chat" }),
+      jsonrpcCall: vi.fn().mockResolvedValue({ path: "/state/amber/chat" }),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
   });
@@ -41,7 +41,7 @@ describe("DesktopRuntime", () => {
       const runtime = new DesktopRuntime(core);
       const id = await runtime[action]();
       expect(id).toMatch(/^conversation:/);
-      expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/createChat", { sessionId: id });
+      expect(jsonrpcCall).toHaveBeenCalledWith("amber/acpNav/createChat", { sessionId: id });
       expect(core.acpRepo.createSession).toHaveBeenCalledWith(path, "codex", id, { isChat: true });
       expect(runtime.terminalWorktreePath).toBe(path);
       expect(
@@ -63,7 +63,7 @@ describe("DesktopRuntime", () => {
       conversationId: id,
       firstPrompt: { text: "hello", agentServer: "codex", content: [], config: {} },
     });
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/createChat", { sessionId: id });
+    expect(jsonrpcCall).toHaveBeenCalledWith("amber/acpNav/createChat", { sessionId: id });
     expect(core.acpProjectRepo.refresh).not.toHaveBeenCalled();
     expect(core.acpRepo.createSession).toHaveBeenCalledWith(path, "codex", id, { isChat: true });
     expect(core.acpRepo.getSessionByConversationId(id)?.send).toHaveBeenCalledWith(
@@ -90,7 +90,7 @@ describe("DesktopRuntime", () => {
       conversationId: id,
       firstPrompt: { text: "hello", agentServer: "codex", content: [], config: {} },
     });
-    expect(jsonrpcCall).not.toHaveBeenCalledWith("camber/acpNav/createChat", expect.anything());
+    expect(jsonrpcCall).not.toHaveBeenCalledWith("amber/acpNav/createChat", expect.anything());
     expect(core.acpRepo.createSession).toHaveBeenCalledOnce();
     expect(draft.send).toHaveBeenCalledOnce();
     expect(core.activeConversationId).toBe(id);
@@ -232,7 +232,7 @@ describe("DesktopRuntime", () => {
   });
 
   it("creates a standalone chat in helper-managed state storage", async () => {
-    const jsonrpcCall = vi.fn().mockResolvedValue({ path: "/state/camber/chat-1" });
+    const jsonrpcCall = vi.fn().mockResolvedValue({ path: "/state/amber/chat-1" });
     initializeHelperApi({
       jsonrpcCall,
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
@@ -243,11 +243,11 @@ describe("DesktopRuntime", () => {
     const conversationId = await runtime.handleNewChat();
 
     expect(conversationId).toMatch(/^conversation:/);
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/createChat", {
+    expect(jsonrpcCall).toHaveBeenCalledWith("amber/acpNav/createChat", {
       sessionId: conversationId,
     });
     expect(core.acpRepo.createSession).toHaveBeenCalledWith(
-      "/state/camber/chat-1",
+      "/state/amber/chat-1",
       "codex",
       conversationId,
       { isChat: true },
@@ -303,7 +303,7 @@ describe("DesktopRuntime", () => {
       if (destination === "conversation") runtime.openConversation("selected-later");
       else runtime.showSettings();
       onNavigationChange.mockClear();
-      directory.resolve({ path: "/state/camber/stale-chat" });
+      directory.resolve({ path: "/state/amber/stale-chat" });
 
       expect(await pending).toBeNull();
       expect(runtime.view).toBe(destination === "settings" ? "settings" : "chat");
@@ -355,7 +355,7 @@ describe("DesktopRuntime", () => {
     runtime.showProjectSettings("/repo");
     const pending = runtime.handleNewChat();
     runtime.showProjectSettings("/other");
-    directory.resolve({ path: "/state/camber/stale-chat" });
+    directory.resolve({ path: "/state/amber/stale-chat" });
 
     expect(await pending).toBeNull();
     expect(runtime.view).toBe("project-settings");
@@ -378,21 +378,21 @@ describe("DesktopRuntime", () => {
       const second = runtime.handleNewChat();
 
       if (order === "older first") {
-        older.resolve({ path: "/state/camber/older" });
+        older.resolve({ path: "/state/amber/older" });
         expect(await first).toBeNull();
         expect(core.acpRepo.createSession).not.toHaveBeenCalled();
       }
-      newer.resolve({ path: "/state/camber/newer" });
+      newer.resolve({ path: "/state/amber/newer" });
       const selected = await second;
       if (order === "newer first") {
-        older.resolve({ path: "/state/camber/older" });
+        older.resolve({ path: "/state/amber/older" });
         expect(await first).toBeNull();
       }
 
       expect(selected).not.toBeNull();
       expect(core.activeConversationId).toBe(selected);
       expect(core.acpRepo.createSession).toHaveBeenCalledTimes(1);
-      expect(core.acpRepo.getSessionByConversationId(selected)!.cwd).toBe("/state/camber/newer");
+      expect(core.acpRepo.getSessionByConversationId(selected)!.cwd).toBe("/state/amber/newer");
     },
   );
 
@@ -443,7 +443,7 @@ describe("DesktopRuntime", () => {
     const runtime = new DesktopRuntime(core);
     runtime.showSettings();
     const pending = runtime.handleNewChat();
-    directory.resolve({ path: "/state/camber/requested" });
+    directory.resolve({ path: "/state/amber/requested" });
     await vi.waitFor(() => expect(core.acpAgentServers.refresh).toHaveBeenCalledTimes(1));
     core.acpAgentServers.state = { status: "success", value: {} };
     discovery.resolve();
@@ -453,7 +453,7 @@ describe("DesktopRuntime", () => {
     expect(runtime.view).toBe("chat");
     expect(core.activeConversationId).toBe(selected);
     const session = core.acpRepo.getSessionByConversationId(selected)!;
-    expect(session.cwd).toBe("/state/camber/requested");
+    expect(session.cwd).toBe("/state/amber/requested");
     expect(session.persistPendingConversation).not.toHaveBeenCalled();
     expect(session.requestPromptFocus).toHaveBeenCalledTimes(1);
   });

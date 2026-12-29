@@ -1,4 +1,4 @@
-import type { FileIconTheme } from "@camber/rpc";
+import type { FileIconTheme } from "@amber/rpc";
 import vscodeIconsUrl from "@iconify-json/vscode-icons/icons.json?url";
 import iconThemeData from "vscode-icons-js/data/generated/icons.json";
 import languageData from "vscode-icons-js/data/static/languages-vscode.json";

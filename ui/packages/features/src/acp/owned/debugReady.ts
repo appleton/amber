@@ -4,8 +4,8 @@ import type { ACPDebugAPI } from "../debugDump";
 import { getHostScope, type HostScope } from "../hostScope";
 
 interface AgentReadinessRequests {
-  state: HostScope["api"]["camberConversationAgentState"];
-  refresh: HostScope["api"]["camberConversationAgentRefreshConfig"];
+  state: HostScope["api"]["amberConversationAgentState"];
+  refresh: HostScope["api"]["amberConversationAgentRefreshConfig"];
 }
 
 /** Connection-context compatibility for callers that only need a ready agent. */
@@ -15,8 +15,8 @@ export function createOwnedConnectionPoolHandle(
 ): ACPConnectionPoolHandle {
   const { api } = getHostScope();
   const { state: readState, refresh } = requests ?? {
-    state: api.camberConversationAgentState,
-    refresh: api.camberConversationAgentRefreshConfig,
+    state: api.amberConversationAgentState,
+    refresh: api.amberConversationAgentRefreshConfig,
   };
   const pending = new Map<string, Promise<void>>();
 

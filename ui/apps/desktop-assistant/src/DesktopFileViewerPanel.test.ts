@@ -1,4 +1,4 @@
-import type { DesktopEditorLineWrap, DesktopFileViewerPanelProps } from "@camber/features/acp";
+import type { DesktopEditorLineWrap, DesktopFileViewerPanelProps } from "@amber/features/acp";
 import { flushSync, mount, tick, unmount } from "svelte";
 import { writable } from "svelte/store";
 import { afterEach, expect, it, vi } from "vitest";
@@ -32,13 +32,13 @@ const mocks = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("@camber/features/acp", () => ({
+vi.mock("@amber/features/acp", () => ({
   getHostScope: mocks.getHostScope,
   acpHostRpc: { saveTextFile: mocks.saveTextFile },
   IN_APP_FILE_OPENER_ID: "amber",
-  DESKTOP_OPEN_DIFF_TAB_EVENT: "camber:desktop-open-diff-tab",
+  DESKTOP_OPEN_DIFF_TAB_EVENT: "amber:desktop-open-diff-tab",
   parseGitGutterDecorations: vi.fn(),
-  DESKTOP_GIT_CHANGED_EVENT: "camber:desktop-git-changed",
+  DESKTOP_GIT_CHANGED_EVENT: "amber:desktop-git-changed",
   showDesktopContextMenu: mocks.showDesktopContextMenu,
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocks.ask, message: vi.fn() }));
@@ -56,18 +56,18 @@ vi.mock("./rpc/host", () => ({
   writeImageDataToPasteboard: vi.fn(),
   writeImageToPasteboard: vi.fn(),
   writeToClipboard: vi.fn(),
-  DESKTOP_SETTINGS_CHANGED_EVENT: "camber:desktop-settings-changed",
+  DESKTOP_SETTINGS_CHANGED_EVENT: "amber:desktop-settings-changed",
 }));
-vi.mock("@camber/components/assistant-ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/components/assistant-ui")>()),
+vi.mock("@amber/components/assistant-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/components/assistant-ui")>()),
   Tooltip: (anchor: Node, props: { children: (anchor: Node) => void }) => {
     props.children(anchor);
     return {};
   },
 }));
-vi.mock("@camber/components/file-diff", () => ({ FileCodeView: mocks.fileCodeView }));
-vi.mock("@camber/components/icon", () => ({ default: () => ({}) }));
-vi.mock("@camber/components/markdown", () => ({
+vi.mock("@amber/components/file-diff", () => ({ FileCodeView: mocks.fileCodeView }));
+vi.mock("@amber/components/icon", () => ({ default: () => ({}) }));
+vi.mock("@amber/components/markdown", () => ({
   defaultMarkdownHostState: { userSettings: {}, environment: {}, workspaces: [] },
   MarkdownBlock: mocks.markdown,
 }));
@@ -99,20 +99,20 @@ function mountViewer(
     modified: false,
   };
   const api = {
-    camberGitStatus: vi.fn().mockResolvedValue({ isRepo: true, unstaged: [{ path: file }] }),
-    camberGitDiffFile: vi.fn().mockResolvedValue({ patch: "" }),
-    camberWorkspaceFilesWrite: vi.fn().mockResolvedValue({}),
-    camberEditorNeovimStatus: vi.fn().mockResolvedValue({ available: true }),
-    camberEditorOpen: vi.fn().mockResolvedValue({ id: "remote-id", state }),
-    camberEditorWatch: vi.fn(({ revision }: { revision: number }) =>
+    amberGitStatus: vi.fn().mockResolvedValue({ isRepo: true, unstaged: [{ path: file }] }),
+    amberGitDiffFile: vi.fn().mockResolvedValue({ patch: "" }),
+    amberWorkspaceFilesWrite: vi.fn().mockResolvedValue({}),
+    amberEditorNeovimStatus: vi.fn().mockResolvedValue({ available: true }),
+    amberEditorOpen: vi.fn().mockResolvedValue({ id: "remote-id", state }),
+    amberEditorWatch: vi.fn(({ revision }: { revision: number }) =>
       revision ? new Promise(() => {}) : Promise.resolve({ state }),
     ),
-    camberEditorAction: vi.fn().mockResolvedValue({}),
-    camberEditorClose: vi.fn().mockResolvedValue({}),
+    amberEditorAction: vi.fn().mockResolvedValue({}),
+    amberEditorClose: vi.fn().mockResolvedValue({}),
   };
   const events = new EventTarget();
   const gitChanged = vi.fn();
-  events.addEventListener("camber:desktop-git-changed", gitChanged);
+  events.addEventListener("amber:desktop-git-changed", gitChanged);
   const release = vi.fn();
   const retainWorkspace = vi.fn(() => release);
   mocks.getHostScope.mockReturnValue({
@@ -197,7 +197,7 @@ it.each([
       ["markdown", markdown],
     ] as const) {
       window.dispatchEvent(
-        new CustomEvent("camber:desktop-settings-changed", {
+        new CustomEvent("amber:desktop-settings-changed", {
           detail: { editorLineWrap, fileOpeners: [] },
         }),
       );
@@ -225,8 +225,8 @@ it("applies saved wrapping to recovered drafts without reopening the remote file
     const props = await editor();
     await vi.waitFor(() => expect(props).toMatchObject({ content: "unsaved", wrap: false }));
     expect(view.rpc.getFileContents).not.toHaveBeenCalled();
-    expect(view.api.camberEditorWatch).not.toHaveBeenCalled();
-    expect(view.api.camberEditorOpen).not.toHaveBeenCalled();
+    expect(view.api.amberEditorWatch).not.toHaveBeenCalled();
+    expect(view.api.amberEditorOpen).not.toHaveBeenCalled();
   } finally {
     await view.dispose();
   }
@@ -252,7 +252,7 @@ it("edits remote Markdown, previews the draft, and saves through the captured he
     target.querySelector<HTMLButtonElement>('[aria-label="Edit Markdown"]')?.click();
     flushSync();
     expect(await view.save()).toBe(true);
-    expect(api.camberWorkspaceFilesWrite).toHaveBeenCalledExactlyOnceWith({
+    expect(api.amberWorkspaceFilesWrite).toHaveBeenCalledExactlyOnceWith({
       root: cwd,
       path: "docs/notes.md",
       content: "# New",
@@ -276,7 +276,7 @@ it("retains the draft on a failed save and keeps the writer bound after unmount"
   const view = mountViewer("notes.txt");
   try {
     (await editor()).onContentChange?.("changes");
-    view.api.camberWorkspaceFilesWrite.mockRejectedValueOnce(new Error("changed on disk"));
+    view.api.amberWorkspaceFilesWrite.mockRejectedValueOnce(new Error("changed on disk"));
     expect(await view.save()).toBe(false);
     expect(view.editSession.draft?.contents).toBe("changes");
     expect(view.target.querySelector('[role="alert"]')?.textContent).toContain("changed on disk");
@@ -285,7 +285,7 @@ it("retains the draft on a failed save and keeps the writer bound after unmount"
     mocks.promptSaveFile.mockResolvedValueOnce("cancel").mockResolvedValueOnce("save");
     expect(await view.editSession.confirmClose?.()).toBe(false);
     expect(await view.editSession.confirmClose?.()).toBe(true);
-    expect(view.api.camberWorkspaceFilesWrite).toHaveBeenCalledTimes(2);
+    expect(view.api.amberWorkspaceFilesWrite).toHaveBeenCalledTimes(2);
     expect(view.gitChanged).toHaveBeenCalledTimes(1);
     expect(mocks.writeTextFile).not.toHaveBeenCalled();
   } finally {
@@ -309,10 +309,10 @@ it("keeps a newer draft when an inactive tab finishes saving an older edit", asy
   await view.dispose();
   const session = view.editSession;
   const write = deferredWrite();
-  view.api.camberWorkspaceFilesWrite.mockReturnValueOnce(write.promise);
+  view.api.amberWorkspaceFilesWrite.mockReturnValueOnce(write.promise);
   mocks.promptSaveFile.mockResolvedValueOnce("save");
   const closing = session.confirmClose?.();
-  await vi.waitFor(() => expect(view.api.camberWorkspaceFilesWrite).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(view.api.amberWorkspaceFilesWrite).toHaveBeenCalledOnce());
   expect(session.pendingSave).toBeDefined();
   session.draft = { original: "Remote file", contents: "second edit" };
   write.resolve();
@@ -329,10 +329,10 @@ it.each([true, false])(
     (await editor()).onContentChange?.("saved");
     await view.dispose();
     const write = deferredWrite();
-    view.api.camberWorkspaceFilesWrite.mockReturnValueOnce(write.promise);
+    view.api.amberWorkspaceFilesWrite.mockReturnValueOnce(write.promise);
     mocks.promptSaveFile.mockResolvedValueOnce("save");
     const closing = view.editSession.confirmClose?.();
-    await vi.waitFor(() => expect(view.api.camberWorkspaceFilesWrite).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(view.api.amberWorkspaceFilesWrite).toHaveBeenCalledOnce());
     const next = mountViewer("notes.txt", false, view.editSession);
     try {
       expect(next.rpc.getFileContents).not.toHaveBeenCalled();
@@ -350,10 +350,10 @@ it.each([true, false])(
 it("opens the diff for the file on its own host", async () => {
   const view = mountViewer("src/main.ts");
   const listener = vi.fn();
-  window.addEventListener("camber:desktop-open-diff-tab", listener);
+  window.addEventListener("amber:desktop-open-diff-tab", listener);
   try {
     await editor();
-    expect(view.api.camberGitDiffFile).toHaveBeenCalledWith({
+    expect(view.api.amberGitDiffFile).toHaveBeenCalledWith({
       path: view.cwd,
       file: "src/main.ts",
       head: true,
@@ -368,7 +368,7 @@ it("opens the diff for the file on its own host", async () => {
       }),
     );
   } finally {
-    window.removeEventListener("camber:desktop-open-diff-tab", listener);
+    window.removeEventListener("amber:desktop-open-diff-tab", listener);
     await view.dispose();
   }
 });
@@ -378,25 +378,25 @@ it("runs the Neovim session, input, save and close on the remote helper", async 
   const { api, editSession } = view;
   try {
     const props = await editor();
-    expect(api.camberEditorOpen).toHaveBeenCalledWith({
+    expect(api.amberEditorOpen).toHaveBeenCalledWith({
       path: view.path,
       root: view.cwd,
       line: undefined,
     });
     props.externalEditor?.onPaste("change");
     expect(await view.save()).toBe(true);
-    expect(api.camberEditorAction.mock.calls).toEqual([
+    expect(api.amberEditorAction.mock.calls).toEqual([
       [{ id: "remote-id", action: "paste", text: "change" }],
       [{ id: "remote-id", action: "save" }],
     ]);
-    expect(api.camberEditorWatch).toHaveBeenCalledWith({
+    expect(api.amberEditorWatch).toHaveBeenCalledWith({
       id: "remote-id",
       revision: 0,
       textVersion: 0,
     });
     await editSession.closeBackend?.();
-    expect(api.camberEditorClose).toHaveBeenCalledWith({ id: "remote-id" });
-    expect(api.camberWorkspaceFilesWrite).not.toHaveBeenCalled();
+    expect(api.amberEditorClose).toHaveBeenCalledWith({ id: "remote-id" });
+    expect(api.amberWorkspaceFilesWrite).not.toHaveBeenCalled();
     expect(mocks.writeTextFile).not.toHaveBeenCalled();
   } finally {
     await view.dispose();
@@ -407,7 +407,7 @@ it("does not approve closing Neovim if input arrives during the save", async () 
   const view = mountViewer("notes.txt", true);
   try {
     const props = await editor();
-    view.api.camberEditorWatch.mockResolvedValueOnce({
+    view.api.amberEditorWatch.mockResolvedValueOnce({
       state: {
         revision: 2,
         textVersion: 2,
@@ -419,16 +419,16 @@ it("does not approve closing Neovim if input arrives during the save", async () 
     });
     mocks.promptSaveFile.mockResolvedValueOnce("save");
     const write = deferredWrite();
-    view.api.camberEditorAction.mockReturnValueOnce(write.promise);
+    view.api.amberEditorAction.mockReturnValueOnce(write.promise);
     const closing = view.editSession.confirmClose?.();
     await vi.waitFor(() =>
-      expect(view.api.camberEditorAction).toHaveBeenCalledWith({ id: "remote-id", action: "save" }),
+      expect(view.api.amberEditorAction).toHaveBeenCalledWith({ id: "remote-id", action: "save" }),
     );
     props.externalEditor?.onPaste("second edit");
     write.resolve();
     expect(await closing).toBe(false);
     await view.editSession.pendingInput;
-    expect(view.api.camberEditorAction).toHaveBeenLastCalledWith({
+    expect(view.api.amberEditorAction).toHaveBeenLastCalledWith({
       id: "remote-id",
       action: "paste",
       text: "second edit",
@@ -442,7 +442,7 @@ it("keeps Neovim open when a final status check finds new edits", async () => {
   const view = mountViewer("notes.txt", true);
   try {
     await editor();
-    view.api.camberEditorWatch.mockResolvedValueOnce({
+    view.api.amberEditorWatch.mockResolvedValueOnce({
       state: {
         revision: 2,
         textVersion: 2,
@@ -456,7 +456,7 @@ it("keeps Neovim open when a final status check finds new edits", async () => {
       .querySelector<HTMLButtonElement>('[aria-label="Use Neovim for this file"]')
       ?.click();
     await vi.waitFor(() => expect(view.editSession.draft?.contents).toBe("typed"));
-    expect(view.api.camberEditorClose).not.toHaveBeenCalled();
+    expect(view.api.amberEditorClose).not.toHaveBeenCalled();
   } finally {
     await view.dispose();
   }
@@ -466,16 +466,16 @@ it("can enable remote Neovim when Vim mode is off on the desktop", async () => {
   const view = mountViewer("notes.txt");
   try {
     await editor();
-    expect(view.api.camberEditorOpen).not.toHaveBeenCalled();
+    expect(view.api.amberEditorOpen).not.toHaveBeenCalled();
     const button = view.target.querySelector<HTMLButtonElement>(
       '[aria-label="Use Neovim for this file"]',
     );
     button?.click();
     await vi.waitFor(() => expect(button?.getAttribute("aria-pressed")).toBe("true"));
-    expect(view.api.camberEditorOpen).toHaveBeenCalledTimes(1);
+    expect(view.api.amberEditorOpen).toHaveBeenCalledTimes(1);
     button?.click();
     await vi.waitFor(() =>
-      expect(view.api.camberEditorClose).toHaveBeenCalledWith({ id: "remote-id" }),
+      expect(view.api.amberEditorClose).toHaveBeenCalledWith({ id: "remote-id" }),
     );
   } finally {
     await view.dispose();
@@ -656,7 +656,7 @@ it("recovers an inactive expired draft locally and preserves it if the save pane
     defaultFileName: "notes.txt",
     contents: "offline changes",
   });
-  expect(view.api.camberWorkspaceFilesWrite).not.toHaveBeenCalled();
+  expect(view.api.amberWorkspaceFilesWrite).not.toHaveBeenCalled();
   expect(view.editSession.draft).toBeUndefined();
 });
 
@@ -665,9 +665,9 @@ it("does not query a retired Neovim backend to confirm close", async () => {
   await editor();
   await view.dispose();
   view.editSession.expired = true;
-  view.api.camberEditorWatch.mockClear();
+  view.api.amberEditorWatch.mockClear();
   expect(await view.editSession.confirmClose?.()).toBe(true);
-  expect(view.api.camberEditorWatch).not.toHaveBeenCalled();
+  expect(view.api.amberEditorWatch).not.toHaveBeenCalled();
 });
 
 it("reattaches a per-tab Neovim buffer before checking whether it is dirty", async () => {
@@ -679,7 +679,7 @@ it("reattaches a per-tab Neovim buffer before checking whether it is dirty", asy
   expect(view.editSession.tabNeovim).toBe(true);
   const next = mountViewer("notes.txt", false, view.editSession);
   try {
-    next.api.camberEditorWatch.mockResolvedValueOnce({
+    next.api.amberEditorWatch.mockResolvedValueOnce({
       state: {
         revision: 2,
         textVersion: 2,
@@ -690,8 +690,8 @@ it("reattaches a per-tab Neovim buffer before checking whether it is dirty", asy
       },
     });
     await vi.waitFor(() => expect(next.editSession.draft?.contents).toBe("unmirrored"));
-    expect(view.api.camberEditorClose).not.toHaveBeenCalled();
-    expect(next.api.camberEditorOpen).not.toHaveBeenCalled();
+    expect(view.api.amberEditorClose).not.toHaveBeenCalled();
+    expect(next.api.amberEditorOpen).not.toHaveBeenCalled();
   } finally {
     await next.dispose();
   }
@@ -704,7 +704,7 @@ it.each([true, false])(
     try {
       await editor();
       if (!mounted) await view.dispose();
-      view.api.camberEditorWatch.mockRejectedValue(new Error("offline"));
+      view.api.amberEditorWatch.mockRejectedValue(new Error("offline"));
       mocks.ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
       expect(await view.editSession.confirmClose?.()).toBe(false);
       expect(await view.editSession.confirmClose?.()).toBe(true);
@@ -715,7 +715,7 @@ it.each([true, false])(
       expect(mocks.saveTextFile).toHaveBeenCalledWith(
         expect.objectContaining({ contents: "mirror" }),
       );
-      expect(view.api.camberEditorAction).not.toHaveBeenCalled();
+      expect(view.api.amberEditorAction).not.toHaveBeenCalled();
       expect(view.editSession.draft?.contents).toBe("mirror");
     } finally {
       await view.dispose();
@@ -739,16 +739,16 @@ it("recovers a failed Neovim session’s final snapshot on close and remount", a
       cursor: { line: 1, byte: 0 },
     },
   };
-  view.api.camberEditorWatch.mockResolvedValueOnce(final);
+  view.api.amberEditorWatch.mockResolvedValueOnce(final);
   mocks.promptSaveFile.mockResolvedValueOnce("cancel");
   expect(await view.editSession.confirmClose?.()).toBe(false);
   expect(view.editSession.draft).toEqual({ original: "Remote file", contents: "last edit" });
   const next = mountViewer("notes.txt", true, view.editSession);
   try {
-    next.api.camberEditorWatch.mockResolvedValueOnce(final);
+    next.api.amberEditorWatch.mockResolvedValueOnce(final);
     await vi.waitFor(() => expect(next.editSession.neovimID).toBeUndefined());
     expect(next.editSession.draft?.contents).toBe("last edit");
-    expect(next.api.camberEditorOpen).not.toHaveBeenCalled();
+    expect(next.api.amberEditorOpen).not.toHaveBeenCalled();
   } finally {
     await next.dispose();
   }
@@ -758,7 +758,7 @@ it("remounts the latest inactive draft after a cancelled quit and helper restart
   const view = mountViewer("notes.txt", true);
   await editor();
   await view.dispose();
-  view.api.camberEditorWatch.mockResolvedValueOnce({
+  view.api.amberEditorWatch.mockResolvedValueOnce({
     state: {
       revision: 2,
       textVersion: 2,
@@ -774,12 +774,12 @@ it("remounts the latest inactive draft after a cancelled quit and helper restart
   mocks.fileCodeView.mockClear();
   const next = mountViewer("notes.txt", true, view.editSession);
   try {
-    next.api.camberEditorWatch.mockRejectedValueOnce(
+    next.api.amberEditorWatch.mockRejectedValueOnce(
       new Error("neovim editor session is no longer available"),
     );
     expect(await editor()).toMatchObject({ content: "latest edit" });
     expect(next.editSession.neovimID).toBeUndefined();
-    expect(next.api.camberEditorOpen).not.toHaveBeenCalled();
+    expect(next.api.amberEditorOpen).not.toHaveBeenCalled();
   } finally {
     await next.dispose();
   }

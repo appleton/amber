@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { HOST_COLORS } from "./remoteHosts";
 
   interface Props {

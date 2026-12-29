@@ -1,4 +1,4 @@
-import type { GitHubPRStatus } from "@camber/helperapi";
+import type { GitHubPRStatus } from "@amber/helperapi";
 
 export type {
   GitHubCheckRun,
@@ -8,7 +8,7 @@ export type {
   GitHubPRStatus,
   GitHubReview,
   GitHubWorktreeStatus,
-} from "@camber/helperapi";
+} from "@amber/helperapi";
 
 // GitHubStatusCategory collapses PR state + CI rollup + review decision into a
 // single signal that drives the worktree icon color. Priority order is encoded

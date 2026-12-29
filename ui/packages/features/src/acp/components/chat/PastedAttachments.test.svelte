@@ -1,6 +1,6 @@
 <script lang="ts">
-  import * as Prompt from "@camber/components/prompt";
-  import { DisplayProvider } from "@camber/components/providers";
+  import * as Prompt from "@amber/components/prompt";
+  import { DisplayProvider } from "@amber/components/providers";
   import PastedAttachments from "./PastedAttachments.svelte";
 
   let attachments: PastedAttachments;

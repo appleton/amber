@@ -28,7 +28,7 @@ const OPENERS_CACHE_VERSION: u32 = 5;
 // displays at a few KB per icon instead of up to ~1MB for a full app icon.
 #[cfg(target_os = "macos")]
 const ICON_MAX_DIMENSION: &str = "64";
-const CAMBER_DESKTOP_APP_ICON: &[u8] = include_bytes!("../icons/32x32.png");
+const AMBER_DESKTOP_APP_ICON: &[u8] = include_bytes!("../icons/32x32.png");
 static DETECTED_OPENERS: OnceLock<RwLock<DetectedOpeners>> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -102,14 +102,14 @@ pub fn in_app_file_opener() -> DesktopFileOpener {
         kind: DesktopFileOpenerKind::InApp,
         app_path: None,
         bundle_id: None,
-        icon_data_uri: Some(camber_desktop_app_icon_data_uri()),
+        icon_data_uri: Some(amber_desktop_app_icon_data_uri()),
     }
 }
 
-fn camber_desktop_app_icon_data_uri() -> String {
+fn amber_desktop_app_icon_data_uri() -> String {
     format!(
         "data:image/png;base64,{}",
-        STANDARD.encode(CAMBER_DESKTOP_APP_ICON)
+        STANDARD.encode(AMBER_DESKTOP_APP_ICON)
     )
 }
 
@@ -684,7 +684,7 @@ fn open_macos_terminal_command_file(editor_command: &str) -> Result<(), String> 
 #[cfg(target_os = "macos")]
 fn macos_terminal_command_file_path() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "camber-editor-{}-{}",
+        "amber-editor-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -971,7 +971,7 @@ fn icon_file_data_uri(icon_path: &Path) -> Option<String> {
         return None;
     }
     let output_path = std::env::temp_dir().join(format!(
-        "camber-app-icon-{}-{}-{}.png",
+        "amber-app-icon-{}-{}-{}.png",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1063,7 +1063,7 @@ mod tests {
         );
         assert_eq!(
             openers.file_openers[0].icon_data_uri,
-            Some(camber_desktop_app_icon_data_uri())
+            Some(amber_desktop_app_icon_data_uri())
         );
         assert_eq!(openers.file_openers[1].icon_data_uri, None);
         assert_eq!(openers.desktop_openers[0].icon_data_uri, None);
@@ -1134,11 +1134,11 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn terminal_command_file_removes_itself_and_runs_editor_in_a_login_shell() {
-        let path = Path::new("/tmp/camber-editor");
+        let path = Path::new("/tmp/amber-editor");
         let script = macos_terminal_command_file("vim '/tmp/file name.ts'", path);
 
         assert!(script.starts_with("#!/bin/sh\n"));
-        assert!(script.contains("rm -f -- '/tmp/camber-editor'"));
+        assert!(script.contains("rm -f -- '/tmp/amber-editor'"));
         assert!(script.contains("-lic 'vim '\"'\"'/tmp/file name.ts'\"'\"''"));
     }
 

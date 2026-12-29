@@ -1,5 +1,5 @@
 {
-  "name": "@camber/desktop-assistant",
+  "name": "@amber/desktop-assistant",
   "version": "0.0.0",
   "private": true,
   "description": "Desktop shell for Amber.",
@@ -30,22 +30,22 @@
     "fix:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}' './isolation/**/*.{js,mjs,cjs,ts,tsx,svelte}' --fix",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:unit": "node --test src/desktopBootstrap.test.ts scripts/copy-helper.test.mjs && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/rpc/host.test.ts src/rpc/compositeHost.test.ts src/DesktopFileViewerPanel.test.ts src/remote/remoteHostsApi.test.ts src/desktopNeovim.test.ts src/updater.test.ts"
+    "test:unit": "node --test src/desktopBootstrap.test.ts scripts/copy-helper.test.mjs && AMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/rpc/host.test.ts src/rpc/compositeHost.test.ts src/DesktopFileViewerPanel.test.ts src/remote/remoteHostsApi.test.ts src/desktopNeovim.test.ts src/updater.test.ts"
   },
   "lint-staged": {
     "*": [
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
-    "@camber/assistant": "workspace:*",
-    "@camber/components": "workspace:*",
-    "@camber/features": "workspace:*",
-    "@camber/helperapi": "workspace:*",
-    "@camber/lib": "workspace:*",
-    "@camber/remote-client": "workspace:*",
-    "@camber/rpc": "workspace:*",
+    "@amber/assistant": "workspace:*",
+    "@amber/components": "workspace:*",
+    "@amber/features": "workspace:*",
+    "@amber/helperapi": "workspace:*",
+    "@amber/lib": "workspace:*",
+    "@amber/remote-client": "workspace:*",
+    "@amber/rpc": "workspace:*",
     "@iconify-json/vscode-icons": "^1.2.50",
     "@tauri-apps/api": "2",
     "@tauri-apps/plugin-dialog": "2",
@@ -58,12 +58,12 @@
     "vscode-icons-js": "^11.6.1"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/svelte-config": "workspace:*",
-    "@camber/tailwind-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/svelte-config": "workspace:*",
+    "@amber/tailwind-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@tauri-apps/cli": "2",
     "eslint": "catalog:",
     "prettier": "catalog:",

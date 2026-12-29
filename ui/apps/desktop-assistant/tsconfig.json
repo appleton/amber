@@ -1,5 +1,5 @@
 {
-  "extends": "@camber/tsconfig/svelte",
+  "extends": "@amber/tsconfig/svelte",
   "compilerOptions": {
     "allowImportingTsExtensions": true
   },

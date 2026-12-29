@@ -1,9 +1,9 @@
 <script lang="ts">
-  import * as Prompt from "@camber/components/prompt";
-  import { Spinner } from "@camber/components/spinner";
+  import * as Prompt from "@amber/components/prompt";
+  import { Spinner } from "@amber/components/spinner";
   import { getSecretsContext } from "../../../../secrets";
-  import type { SecretSummary } from "@camber/helperapi/schemas";
-  import { isRPCError, isUserConfigInvalidError } from "@camber/rpc/generics";
+  import type { SecretSummary } from "@amber/helperapi/schemas";
+  import { isRPCError, isUserConfigInvalidError } from "@amber/rpc/generics";
   import { tick } from "svelte";
   import { menus } from "../menus";
   import { selectSecretForEdit, selectNewSecret } from "./secretsMenuState.svelte";

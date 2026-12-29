@@ -1,4 +1,4 @@
-import type { AssistantTerminalTab } from "@camber/rpc";
+import type { AssistantTerminalTab } from "@amber/rpc";
 import { render, waitFor } from "@testing-library/svelte";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";

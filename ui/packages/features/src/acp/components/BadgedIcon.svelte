@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import type { IconName } from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
+  import type { IconName } from "@amber/components/icon";
 
   interface Props {
     icon: IconName;

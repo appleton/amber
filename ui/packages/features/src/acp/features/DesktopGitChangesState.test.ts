@@ -1,12 +1,12 @@
-import { camberGitStatus, type GitStatusOutput } from "@camber/helperapi";
+import { amberGitStatus, type GitStatusOutput } from "@amber/helperapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopGitChangesState } from "./DesktopGitChangesState.svelte";
 
-vi.mock("@camber/helperapi", () => ({
-  camberGitStatus: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberGitStatus: vi.fn(),
 }));
 
-const mockGitStatus = vi.mocked(camberGitStatus);
+const mockGitStatus = vi.mocked(amberGitStatus);
 
 function gitStatus(overrides: Partial<GitStatusOutput> = {}): GitStatusOutput {
   return {
@@ -26,7 +26,7 @@ function gitStatus(overrides: Partial<GitStatusOutput> = {}): GitStatusOutput {
 }
 
 async function flushMicrotasks(): Promise<void> {
-  // Settle the camberGitStatus promise chain inside refreshNow.
+  // Settle the amberGitStatus promise chain inside refreshNow.
   await Promise.resolve();
   await Promise.resolve();
 }

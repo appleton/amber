@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MarkdownBlock } from "@camber/components/markdown";
+  import { MarkdownBlock } from "@amber/components/markdown";
   import type { TextContent } from "@agentclientprotocol/sdk";
   import { getMarkdownHost } from "../../markdownHost";
   import { getOptionalACPChatSessionScope } from "../../features/ChatSessionScope.svelte";

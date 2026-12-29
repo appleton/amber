@@ -1,4 +1,4 @@
-import type { ACPAgentServers } from "@camber/rpc";
+import type { ACPAgentServers } from "@amber/rpc";
 
 export const nativeProviders = [
   {

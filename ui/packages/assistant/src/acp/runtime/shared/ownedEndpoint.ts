@@ -1,4 +1,4 @@
-import type { Assistant } from "@camber/rpc/assistant";
+import type { Assistant } from "@amber/rpc/assistant";
 
 function signal<T extends unknown[]>() {
   const listeners = new Set<(...args: T) => void>();

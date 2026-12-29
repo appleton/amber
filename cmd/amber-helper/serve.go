@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/appleton/camber/pkg/camber-helper/server"
+	"github.com/appleton/amber/pkg/amber-helper/server"
 )
 
 func serveCommand() *cobra.Command {

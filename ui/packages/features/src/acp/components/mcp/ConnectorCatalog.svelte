@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Badge } from "@camber/components/badge";
-  import { Button } from "@camber/components/button";
-  import Icon from "@camber/components/icon";
-  import { Switch } from "@camber/components/switch";
-  import type { MCPServersTestConnectionOutput } from "@camber/helperapi/schemas";
+  import { Badge } from "@amber/components/badge";
+  import { Button } from "@amber/components/button";
+  import Icon from "@amber/components/icon";
+  import { Switch } from "@amber/components/switch";
+  import type { MCPServersTestConnectionOutput } from "@amber/helperapi/schemas";
   import {
     getUserMCPServersRepo,
     type MCPServerEntry,

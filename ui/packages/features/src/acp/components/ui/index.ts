@@ -1,4 +1,4 @@
-export { default as CamberButton } from "./AmberButton.svelte";
+export { default as AmberButton } from "./AmberButton.svelte";
 export { default as ChatProgress } from "./ChatProgress.svelte";
 export { default as CopyToClipboard } from "./CopyToClipboard.svelte";
 export { default as Dropdown } from "./Dropdown.svelte";

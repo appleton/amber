@@ -1,12 +1,12 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import Button from "../lib/ui/AmberButton.svelte";
   import {
     extractErrorMessage,
     getACPAgentUpdateRepo,
     getACPChatSessionScope,
     normalizeAgentServerName,
-  } from "@camber/features/acp";
+  } from "@amber/features/acp";
 
   const updates = getACPAgentUpdateRepo();
   const chatSession = getACPChatSessionScope();

@@ -9,13 +9,13 @@ import {
   type ACPWorktreeCommandRunner,
 } from "./WorktreeRepository";
 
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavCreateWorktree: vi.fn(),
-  camberAcpNavGetProjectSettings: vi.fn(),
-  camberAcpNavList: vi.fn(),
-  camberAcpNavPrepareWorktree: vi.fn(),
-  camberAcpNavReleasePreparedWorktree: vi.fn(),
-  camberAcpNavRemoveWorktree: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavCreateWorktree: vi.fn(),
+  amberAcpNavGetProjectSettings: vi.fn(),
+  amberAcpNavList: vi.fn(),
+  amberAcpNavPrepareWorktree: vi.fn(),
+  amberAcpNavReleasePreparedWorktree: vi.fn(),
+  amberAcpNavRemoveWorktree: vi.fn(),
 }));
 
 function commandRunner(): ACPWorktreeCommandRunner {
@@ -45,25 +45,25 @@ describe("ACPWorktreeRepositoryWriter", () => {
   });
 
   it("reads and mutates only the selected host and blocks removal after failed teardown", async () => {
-    const local = await import("@camber/helperapi");
-    const camberAcpNavCreateWorktree = vi.fn().mockResolvedValue(prepared);
-    const camberAcpNavGetProjectSettings = vi.fn().mockResolvedValue({
+    const local = await import("@amber/helperapi");
+    const amberAcpNavCreateWorktree = vi.fn().mockResolvedValue(prepared);
+    const amberAcpNavGetProjectSettings = vi.fn().mockResolvedValue({
       settings: { path: "/repo", setupScript: "remote setup" },
     });
-    const camberAcpNavList = vi.fn().mockResolvedValue({
+    const amberAcpNavList = vi.fn().mockResolvedValue({
       projects: [prepared, { path: "/repo", teardownScript: "remote teardown" }],
     });
-    const camberAcpNavRemoveWorktree = vi.fn().mockResolvedValue({});
+    const amberAcpNavRemoveWorktree = vi.fn().mockResolvedValue({});
     const scope = getHostScope();
     const host = {
       ...scope,
       hostId: "build-host",
       api: {
         ...scope.api,
-        camberAcpNavCreateWorktree,
-        camberAcpNavGetProjectSettings,
-        camberAcpNavList,
-        camberAcpNavRemoveWorktree,
+        amberAcpNavCreateWorktree,
+        amberAcpNavGetProjectSettings,
+        amberAcpNavList,
+        amberAcpNavRemoveWorktree,
       },
     };
     expect(() => createACPWorktreeRepository(undefined, host)).toThrow("host command runner");
@@ -79,34 +79,34 @@ describe("ACPWorktreeRepositoryWriter", () => {
 
     vi.mocked(runner.runTeardown).mockRejectedValueOnce(new Error("teardown failed"));
     await expect(repo.removeWorktree(prepared.path)).rejects.toThrow("teardown failed");
-    expect(camberAcpNavRemoveWorktree).not.toHaveBeenCalled();
+    expect(amberAcpNavRemoveWorktree).not.toHaveBeenCalled();
 
     await repo.removeWorktree(prepared.path);
     expect(runner.runTeardown).toHaveBeenLastCalledWith(prepared.path, "remote teardown");
-    expect(camberAcpNavRemoveWorktree).toHaveBeenCalledExactlyOnceWith({ path: prepared.path });
-    expect(local.camberAcpNavCreateWorktree).not.toHaveBeenCalled();
-    expect(local.camberAcpNavGetProjectSettings).not.toHaveBeenCalled();
-    expect(local.camberAcpNavList).not.toHaveBeenCalled();
-    expect(local.camberAcpNavRemoveWorktree).not.toHaveBeenCalled();
+    expect(amberAcpNavRemoveWorktree).toHaveBeenCalledExactlyOnceWith({ path: prepared.path });
+    expect(local.amberAcpNavCreateWorktree).not.toHaveBeenCalled();
+    expect(local.amberAcpNavGetProjectSettings).not.toHaveBeenCalled();
+    expect(local.amberAcpNavList).not.toHaveBeenCalled();
+    expect(local.amberAcpNavRemoveWorktree).not.toHaveBeenCalled();
   });
 
   it("prepares a worktree name before creation", async () => {
-    const { camberAcpNavPrepareWorktree } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavPrepareWorktree).mockResolvedValue(prepared);
+    const { amberAcpNavPrepareWorktree } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavPrepareWorktree).mockResolvedValue(prepared);
     const repo = createACPWorktreeRepository(commandRunner());
 
     const result = await repo.prepareWorktree("/repo");
 
-    expect(camberAcpNavPrepareWorktree).toHaveBeenCalledWith({ projectPath: "/repo" });
+    expect(amberAcpNavPrepareWorktree).toHaveBeenCalledWith({ projectPath: "/repo" });
     expect(result?.name).toBe("feature");
   });
 
   it("creates a worktree with the prepared name and runs the parent setup script", async () => {
-    const { camberAcpNavCreateWorktree, camberAcpNavGetProjectSettings } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavCreateWorktree, amberAcpNavGetProjectSettings } = await import(
+      "@amber/helperapi"
     );
-    vi.mocked(camberAcpNavCreateWorktree).mockResolvedValue(prepared);
-    vi.mocked(camberAcpNavGetProjectSettings).mockResolvedValue({
+    vi.mocked(amberAcpNavCreateWorktree).mockResolvedValue(prepared);
+    vi.mocked(amberAcpNavGetProjectSettings).mockResolvedValue({
       settings: {
         path: "/repo",
         setupScript: "pnpm install\n",
@@ -120,11 +120,11 @@ describe("ACPWorktreeRepositoryWriter", () => {
 
     const created = await repo.createWorktree("/repo", prepared, (kind) => kinds.push(kind));
 
-    expect(camberAcpNavCreateWorktree).toHaveBeenCalledWith({
+    expect(amberAcpNavCreateWorktree).toHaveBeenCalledWith({
       projectPath: "/repo",
       worktreeName: "feature",
     });
-    expect(camberAcpNavGetProjectSettings).toHaveBeenCalledWith({ path: "/repo" });
+    expect(amberAcpNavGetProjectSettings).toHaveBeenCalledWith({ path: "/repo" });
     expect(kinds).toEqual(["running_setup"]);
     expect(runner.runSetup).toHaveBeenCalledWith(
       "/repo/worktrees/feature",
@@ -135,7 +135,7 @@ describe("ACPWorktreeRepositoryWriter", () => {
   });
 
   it("does not create when the delete signal is already aborted", async () => {
-    const { camberAcpNavCreateWorktree } = await import("@camber/helperapi");
+    const { amberAcpNavCreateWorktree } = await import("@amber/helperapi");
     const runner = commandRunner();
     const repo = createACPWorktreeRepository(runner);
     const controller = new AbortController();
@@ -144,25 +144,25 @@ describe("ACPWorktreeRepositoryWriter", () => {
     const created = await repo.createWorktree("/repo", prepared, undefined, controller.signal);
 
     expect(created).toBeUndefined();
-    expect(camberAcpNavCreateWorktree).not.toHaveBeenCalled();
+    expect(amberAcpNavCreateWorktree).not.toHaveBeenCalled();
     expect(runner.runSetup).not.toHaveBeenCalled();
   });
 
   it("removes the worktree when delete is requested while git create is running", async () => {
     const {
-      camberAcpNavCreateWorktree,
-      camberAcpNavGetProjectSettings,
-      camberAcpNavList,
-      camberAcpNavRemoveWorktree,
-    } = await import("@camber/helperapi");
+      amberAcpNavCreateWorktree,
+      amberAcpNavGetProjectSettings,
+      amberAcpNavList,
+      amberAcpNavRemoveWorktree,
+    } = await import("@amber/helperapi");
     const controller = new AbortController();
     let finishCreate: (project: ACPNavProject) => void = () => {};
-    vi.mocked(camberAcpNavCreateWorktree).mockReturnValue(
+    vi.mocked(amberAcpNavCreateWorktree).mockReturnValue(
       new Promise<ACPNavProject>((resolve) => {
         finishCreate = resolve;
       }),
     );
-    vi.mocked(camberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
+    vi.mocked(amberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
     const runner = commandRunner();
     const repo = createACPWorktreeRepository(runner);
 
@@ -171,50 +171,50 @@ describe("ACPWorktreeRepositoryWriter", () => {
     finishCreate(prepared);
 
     await expect(created).resolves.toBeUndefined();
-    expect(camberAcpNavGetProjectSettings).not.toHaveBeenCalled();
+    expect(amberAcpNavGetProjectSettings).not.toHaveBeenCalled();
     expect(runner.closeWorktree).toHaveBeenCalledWith("/repo/worktrees/feature");
-    expect(camberAcpNavRemoveWorktree).toHaveBeenCalledWith({
+    expect(amberAcpNavRemoveWorktree).toHaveBeenCalledWith({
       path: "/repo/worktrees/feature",
     });
   });
 
   it("skips setup and removes the worktree when delete arrives after git create", async () => {
     const {
-      camberAcpNavCreateWorktree,
-      camberAcpNavGetProjectSettings,
-      camberAcpNavList,
-      camberAcpNavRemoveWorktree,
-    } = await import("@camber/helperapi");
+      amberAcpNavCreateWorktree,
+      amberAcpNavGetProjectSettings,
+      amberAcpNavList,
+      amberAcpNavRemoveWorktree,
+    } = await import("@amber/helperapi");
     const controller = new AbortController();
-    vi.mocked(camberAcpNavCreateWorktree).mockImplementation(async () => {
+    vi.mocked(amberAcpNavCreateWorktree).mockImplementation(async () => {
       controller.abort();
       return prepared;
     });
-    vi.mocked(camberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
+    vi.mocked(amberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
     const runner = commandRunner();
     const repo = createACPWorktreeRepository(runner);
 
     const created = await repo.createWorktree("/repo", prepared, undefined, controller.signal);
 
     expect(created).toBeUndefined();
-    expect(camberAcpNavGetProjectSettings).not.toHaveBeenCalled();
+    expect(amberAcpNavGetProjectSettings).not.toHaveBeenCalled();
     expect(runner.runSetup).not.toHaveBeenCalled();
-    expect(camberAcpNavRemoveWorktree).toHaveBeenCalledWith({
+    expect(amberAcpNavRemoveWorktree).toHaveBeenCalledWith({
       path: "/repo/worktrees/feature",
     });
   });
 
   it("removes the worktree when delete arrives while fetching an empty setup script", async () => {
     const {
-      camberAcpNavCreateWorktree,
-      camberAcpNavGetProjectSettings,
-      camberAcpNavList,
-      camberAcpNavRemoveWorktree,
-    } = await import("@camber/helperapi");
+      amberAcpNavCreateWorktree,
+      amberAcpNavGetProjectSettings,
+      amberAcpNavList,
+      amberAcpNavRemoveWorktree,
+    } = await import("@amber/helperapi");
     const controller = new AbortController();
     let finishSettings: () => void = () => {};
-    vi.mocked(camberAcpNavCreateWorktree).mockResolvedValue(prepared);
-    vi.mocked(camberAcpNavGetProjectSettings).mockReturnValue(
+    vi.mocked(amberAcpNavCreateWorktree).mockResolvedValue(prepared);
+    vi.mocked(amberAcpNavGetProjectSettings).mockReturnValue(
       new Promise((resolve) => {
         finishSettings = () =>
           resolve({
@@ -227,27 +227,27 @@ describe("ACPWorktreeRepositoryWriter", () => {
           });
       }),
     );
-    vi.mocked(camberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
+    vi.mocked(amberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
     const runner = commandRunner();
     const repo = createACPWorktreeRepository(runner);
 
     const created = repo.createWorktree("/repo", prepared, undefined, controller.signal);
-    await vi.waitFor(() => expect(camberAcpNavGetProjectSettings).toHaveBeenCalled());
+    await vi.waitFor(() => expect(amberAcpNavGetProjectSettings).toHaveBeenCalled());
     controller.abort();
     finishSettings();
 
     await expect(created).resolves.toBeUndefined();
     expect(runner.runSetup).not.toHaveBeenCalled();
-    expect(camberAcpNavRemoveWorktree).toHaveBeenCalledWith({
+    expect(amberAcpNavRemoveWorktree).toHaveBeenCalledWith({
       path: "/repo/worktrees/feature",
     });
   });
 
   it("aborts setup and removes the created worktree", async () => {
-    const { camberAcpNavCreateWorktree, camberAcpNavGetProjectSettings, camberAcpNavList } =
-      await import("@camber/helperapi");
-    vi.mocked(camberAcpNavCreateWorktree).mockResolvedValue(prepared);
-    vi.mocked(camberAcpNavGetProjectSettings).mockResolvedValue({
+    const { amberAcpNavCreateWorktree, amberAcpNavGetProjectSettings, amberAcpNavList } =
+      await import("@amber/helperapi");
+    vi.mocked(amberAcpNavCreateWorktree).mockResolvedValue(prepared);
+    vi.mocked(amberAcpNavGetProjectSettings).mockResolvedValue({
       settings: {
         path: "/repo",
         setupScript: "pnpm install",
@@ -255,7 +255,7 @@ describe("ACPWorktreeRepositoryWriter", () => {
         userPrompt: "",
       },
     });
-    vi.mocked(camberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
+    vi.mocked(amberAcpNavList).mockResolvedValue({ conversations: [], projects: [] });
     const controller = new AbortController();
     const runner = commandRunner();
     vi.mocked(runner.runSetup).mockImplementation(
@@ -275,23 +275,23 @@ describe("ACPWorktreeRepositoryWriter", () => {
   });
 
   it("does not run setup when worktree creation returns no project", async () => {
-    const { camberAcpNavCreateWorktree, camberAcpNavGetProjectSettings } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavCreateWorktree, amberAcpNavGetProjectSettings } = await import(
+      "@amber/helperapi"
     );
-    vi.mocked(camberAcpNavCreateWorktree).mockResolvedValue(undefined as unknown as ACPNavProject);
+    vi.mocked(amberAcpNavCreateWorktree).mockResolvedValue(undefined as unknown as ACPNavProject);
     const runner = commandRunner();
     const repo = createACPWorktreeRepository(runner);
 
     const created = await repo.createWorktree("/repo", prepared);
 
     expect(created).toBeUndefined();
-    expect(camberAcpNavGetProjectSettings).not.toHaveBeenCalled();
+    expect(amberAcpNavGetProjectSettings).not.toHaveBeenCalled();
     expect(runner.runSetup).not.toHaveBeenCalled();
   });
 
   it("closes, tears down, removes, and closes the worktree again", async () => {
-    const { camberAcpNavList, camberAcpNavRemoveWorktree } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavList).mockResolvedValue({
+    const { amberAcpNavList, amberAcpNavRemoveWorktree } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavList).mockResolvedValue({
       conversations: [],
       projects: [
         {
@@ -325,28 +325,28 @@ describe("ACPWorktreeRepositoryWriter", () => {
     expect(kinds).toEqual(["tearing_down", "deleting"]);
     expect(runner.closeWorktree).toHaveBeenNthCalledWith(1, "/repo/worktrees/feature");
     expect(vi.mocked(runner.closeWorktree).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(camberAcpNavList).mock.invocationCallOrder[0],
+      vi.mocked(amberAcpNavList).mock.invocationCallOrder[0],
     );
     expect(runner.runTeardown).toHaveBeenCalledWith("/repo/worktrees/feature", "pnpm clean");
-    expect(camberAcpNavRemoveWorktree).toHaveBeenCalledWith({
+    expect(amberAcpNavRemoveWorktree).toHaveBeenCalledWith({
       path: "/repo/worktrees/feature",
     });
     expect(runner.closeWorktree).toHaveBeenNthCalledWith(2, "/repo/worktrees/feature");
   });
 
   it("discardPreparedWorktree releases the reservation and does not call removeWorktree", async () => {
-    const { camberAcpNavReleasePreparedWorktree, camberAcpNavRemoveWorktree } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavReleasePreparedWorktree, amberAcpNavRemoveWorktree } = await import(
+      "@amber/helperapi"
     );
     const runner = commandRunner();
     const repo = createACPWorktreeRepository(runner);
 
     await repo.discardPreparedWorktree("/repo/worktrees/feature");
 
-    expect(camberAcpNavReleasePreparedWorktree).toHaveBeenCalledWith({
+    expect(amberAcpNavReleasePreparedWorktree).toHaveBeenCalledWith({
       path: "/repo/worktrees/feature",
     });
-    expect(camberAcpNavRemoveWorktree).not.toHaveBeenCalled();
+    expect(amberAcpNavRemoveWorktree).not.toHaveBeenCalled();
     expect(runner.closeWorktree).toHaveBeenCalledWith("/repo/worktrees/feature");
   });
 
@@ -414,7 +414,7 @@ describe("ACPWorktreeRepositoryWriter", () => {
       closeProject: vi.fn().mockResolvedValue(undefined),
       closeWorktree: vi.fn().mockResolvedValue(undefined),
       runCommandAndWait: vi.fn().mockImplementation(async (_path, _command, _signal, options) => {
-        options?.onOutput?.("stopping services\ncommand not found: camberqa\n");
+        options?.onOutput?.("stopping services\ncommand not found: amberqa\n");
         return 1;
       }),
     };
@@ -423,7 +423,7 @@ describe("ACPWorktreeRepositoryWriter", () => {
     );
 
     await expect(runner.runTeardown("/repo/worktrees/feature", "cleanup")).rejects.toThrow(
-      "Teardown script exited with code 1: cleanup\nstopping services\ncommand not found: camberqa",
+      "Teardown script exited with code 1: cleanup\nstopping services\ncommand not found: amberqa",
     );
   });
 

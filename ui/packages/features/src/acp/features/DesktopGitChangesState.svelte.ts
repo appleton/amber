@@ -1,13 +1,13 @@
-import type { GitStatusOutput } from "@camber/helperapi";
+import type { GitStatusOutput } from "@amber/helperapi";
 import { getHostScope, type HostScope } from "../hostScope";
 
 /**
  * Event-driven git working-tree tracker for the desktop conversation footer.
  *
- * Keeps a `camber/git/status` snapshot for one worktree so the chat pane can
+ * Keeps a `amber/git/status` snapshot for one worktree so the chat pane can
  * keep repository and staging affordances visible, including for a clean tree.
  * Performance policy: no polling. Refreshes are driven by
- * - the desktop host's file watcher (`camber:desktop-file-tree-changed`,
+ * - the desktop host's file watcher (`amber:desktop-file-tree-changed`,
  *   debounced here since agent edits arrive in bursts),
  * - turn completion, and
  * - window focus (safety net for edits made while unfocused),
@@ -19,7 +19,7 @@ export interface DesktopFileTreeChangedEventDetail {
   changes?: { path?: string }[];
 }
 
-export const DESKTOP_FILE_TREE_CHANGED_EVENT = "camber:desktop-file-tree-changed";
+export const DESKTOP_FILE_TREE_CHANGED_EVENT = "amber:desktop-file-tree-changed";
 
 /**
  * Dispatched (window CustomEvent, no detail) after a git mutation performed
@@ -30,7 +30,7 @@ export const DESKTOP_FILE_TREE_CHANGED_EVENT = "camber:desktop-file-tree-changed
  * refs, but filters bookkeeping churn — lock files, objects, fsmonitor
  * cookies — so helper git reads cannot retrigger the refresh that ran them.)
  */
-export const DESKTOP_GIT_CHANGED_EVENT = "camber:desktop-git-changed";
+export const DESKTOP_GIT_CHANGED_EVENT = "amber:desktop-git-changed";
 
 const REFRESH_DEBOUNCE_MS = 750;
 
@@ -38,7 +38,7 @@ export function retainWorkspaceWatch(root?: string | null) {
   if (!root || typeof window === "undefined") return;
   const controller = new AbortController();
   window.dispatchEvent(
-    new CustomEvent("camber:retain-workspace-watch", {
+    new CustomEvent("amber:retain-workspace-watch", {
       detail: { root, signal: controller.signal },
     }),
   );
@@ -168,7 +168,7 @@ export class DesktopGitChangesState {
     if (!path) return;
     const token = ++this.refreshToken;
     void this.api
-      .camberGitStatus({ path, view: this.view })
+      .amberGitStatus({ path, view: this.view })
       .then((git) => {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         this.current = git;

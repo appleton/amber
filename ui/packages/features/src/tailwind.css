@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@import "@camber/tailwind-config";
+@import "@amber/tailwind-config";
 
 @source "../../components";
 @source "../src";

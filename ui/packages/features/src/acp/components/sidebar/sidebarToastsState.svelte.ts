@@ -1,4 +1,4 @@
-import { INFO_MESSAGE_EVENT, InfoMessageType } from "@camber/rpc";
+import { INFO_MESSAGE_EVENT, InfoMessageType } from "@amber/rpc";
 
 export type SidebarToast = {
   id: string;

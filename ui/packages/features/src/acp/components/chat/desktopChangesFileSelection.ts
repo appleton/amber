@@ -8,7 +8,7 @@
  * already-mounted panels.
  */
 
-export const DESKTOP_CHANGES_SELECT_FILE_EVENT = "camber:desktop-changes-select-file";
+export const DESKTOP_CHANGES_SELECT_FILE_EVENT = "amber:desktop-changes-select-file";
 
 export interface DesktopChangesSelectFileEventDetail {
   hostId?: string;

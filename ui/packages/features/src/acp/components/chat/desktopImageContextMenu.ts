@@ -1,4 +1,4 @@
-import type { ImageFileData } from "@camber/rpc";
+import type { ImageFileData } from "@amber/rpc";
 import { get } from "svelte/store";
 import { appState } from "../../hostAdapter";
 import type { DesktopContextMenuSpecItem } from "./desktopContextMenu";

@@ -1,4 +1,4 @@
-module github.com/appleton/camber
+module github.com/appleton/amber
 
 go 1.26.1
 

@@ -64,9 +64,9 @@ describe("coalesceACPTextChunkNotificationBatch", () => {
 
 describe("conversation invalidation routing", () => {
   it.each([
-    ["camber/conversation/overviewDidChange", "conversationOverviewDidChange"],
-    ["camber/conversation/agent/didChange", "conversationAgentDidChange"],
-    ["camber/conversation/debug/didChange", "conversationDebugDidChange"],
+    ["amber/conversation/overviewDidChange", "conversationOverviewDidChange"],
+    ["amber/conversation/agent/didChange", "conversationAgentDidChange"],
+    ["amber/conversation/debug/didChange", "conversationDebugDidChange"],
   ])("routes %s to its webview listener", (method, command) => {
     expect(webviewCommandForHelperNotification(method)).toBe(command);
   });
@@ -77,7 +77,7 @@ it.each([
   ["_authenticate/update", "jsonrpcNotify"],
   ["session/update", undefined],
 ])("routes only live auth progress from wrapped messages (%s)", (method, command) => {
-  expect(
-    webviewCommandForHelperNotification("camber/jsonrpc/notify", { message: { method } }),
-  ).toBe(command);
+  expect(webviewCommandForHelperNotification("amber/jsonrpc/notify", { message: { method } })).toBe(
+    command,
+  );
 });

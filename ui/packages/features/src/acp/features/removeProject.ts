@@ -12,7 +12,7 @@ export interface RemoveProjectDeps {
 // its worktrees and their conversation rows; files stay on disk), close its
 // terminals and setup output, then reload the conversation list. Shared by the
 // sidebar, project settings and `amber projects remove` (which reaches the
-// webview as camber/desktopApp/removeProject).
+// webview as amber/desktopApp/removeProject).
 export async function removeProjectFromApp(
   { projects, worktrees, conversations }: RemoveProjectDeps,
   path: string,

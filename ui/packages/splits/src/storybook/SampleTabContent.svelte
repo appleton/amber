@@ -22,7 +22,7 @@
   const sampleText = $derived.by(() => {
     if (mode === "terminal") {
       return [
-        "$ pnpm -F @camber/splits storybook",
+        "$ pnpm -F @amber/splits storybook",
         "Storybook 10.0.7",
         "Local: http://localhost:6009",
       ].join("\n");

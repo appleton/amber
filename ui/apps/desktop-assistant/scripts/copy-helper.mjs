@@ -20,9 +20,11 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const appDir = join(scriptDir, "..");
 const repoRoot = join(appDir, "..", "..", "..");
 const binaryDir = join(appDir, "src-tauri", "binaries");
-const helperRepository = process.env.CAMBER_HELPER_REPOSITORY || "appleton/amber";
+const helperRepository =
+  (process.env.AMBER_HELPER_REPOSITORY ?? process.env.CAMBER_HELPER_REPOSITORY) || "appleton/amber";
 
-const runtimeArtifactDir = process.env.CAMBER_RUNTIME_ARTIFACT_DIR;
+const runtimeArtifactDir =
+  process.env.AMBER_RUNTIME_ARTIFACT_DIR ?? process.env.CAMBER_RUNTIME_ARTIFACT_DIR;
 if (runtimeArtifactDir && !existsSync(runtimeArtifactDir)) {
   throw new Error(`Release runtime artifact directory does not exist: ${runtimeArtifactDir}`);
 }
@@ -30,9 +32,10 @@ if (runtimeArtifactDir && !existsSync(runtimeArtifactDir)) {
 const { refresh, targetInput } = parseArguments(process.argv.slice(2));
 const targetTriple = targetTripleFromInput(targetInput);
 const target = helperTarget(targetTriple);
-const localHelper = process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1";
+const localHelper =
+  (process.env.AMBER_DESKTOP_LOCAL_HELPER ?? process.env.CAMBER_DESKTOP_LOCAL_HELPER) === "1";
 const needsPublishedRuntime = !localHelper || supportsWhisperServer(targetTriple);
-const explicitHelperVersion = process.env.CAMBER_HELPER_VERSION;
+const explicitHelperVersion = process.env.AMBER_HELPER_VERSION ?? process.env.CAMBER_HELPER_VERSION;
 const cachedHelperVersion =
   runtimeArtifactDir || explicitHelperVersion || refresh || !needsPublishedRuntime
     ? undefined
@@ -40,7 +43,11 @@ const cachedHelperVersion =
 const helperVersion = runtimeArtifactDir
   ? explicitHelperVersion
   : (cachedHelperVersion ?? (needsPublishedRuntime ? resolveHelperVersion() : undefined));
-const runtimeVersion = process.env.CAMBER_RUNTIME_VERSION ?? helperVersion ?? "source/unknown";
+const runtimeVersion =
+  process.env.AMBER_RUNTIME_VERSION ??
+  process.env.CAMBER_RUNTIME_VERSION ??
+  helperVersion ??
+  "source/unknown";
 let githubReleaseAssets;
 const downloadRuntimeAsset = runtimeArtifactDir
   ? copyReleaseRuntimeArtifact
@@ -137,7 +144,7 @@ function installLocalHelper(installedName) {
   const hostTriple = targetTripleFromInput();
   if (hostTriple !== targetTriple) {
     throw new Error(
-      `CAMBER_DESKTOP_LOCAL_HELPER=1 only supports host builds; host is ${hostTriple}, target is ${targetTriple}`,
+      `AMBER_DESKTOP_LOCAL_HELPER=1 only supports host builds; host is ${hostTriple}, target is ${targetTriple}`,
     );
   }
 
@@ -166,7 +173,7 @@ function installLocalHelper(installedName) {
 // regression. Warn rather than fail: most desktop work does not need the
 // mobile UI, and building it is a ~6k-module Vite build.
 function warnIfMobileWebUIMissing() {
-  const embedDir = join(repoRoot, "pkg/camber-helper/internal/handler/remoteaccess/webui/dist");
+  const embedDir = join(repoRoot, "pkg/amber-helper/internal/handler/remoteaccess/webui/dist");
   let entries = [];
   try {
     entries = readdirSync(embedDir).filter(
@@ -179,7 +186,7 @@ function warnIfMobileWebUIMissing() {
   console.warn(
     "\nwarning: no mobile-remote UI bundle is embedded; this helper will serve\n" +
       "         a placeholder page for remote access. Build one first with:\n" +
-      "           pnpm -F @camber/mobile-remote embed\n",
+      "           pnpm -F @amber/mobile-remote embed\n",
   );
 }
 
@@ -327,7 +334,9 @@ function copyReleaseRuntimeArtifact({ archiveName, archivePath }) {
 }
 
 function parseArguments(args) {
-  const refresh = args.includes("--refresh") || process.env.CAMBER_HELPER_REFRESH === "1";
+  const refresh =
+    args.includes("--refresh") ||
+    (process.env.AMBER_HELPER_REFRESH ?? process.env.CAMBER_HELPER_REFRESH) === "1";
   const positional = args.filter((arg) => arg !== "--refresh");
   if (positional.length > 1) {
     throw new Error(`Unexpected arguments: ${positional.slice(1).join(" ")}`);

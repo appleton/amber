@@ -4,7 +4,7 @@ import {
   type ReorderDragMoveDetail,
   type ReorderDropTarget,
   type ReorderItemRect,
-} from "@camber/dnd";
+} from "@amber/dnd";
 
 export interface ReorderMotionPreview<T> {
   item: T;

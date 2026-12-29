@@ -38,7 +38,7 @@ export async function firstPrompt(
     const project = draftScope(state, s.cwd, s.isChat).workspace;
     const settings =
       state.environment.assistantHost === "desktop" && project && project !== ACP_IDE_WORKSPACE_PATH
-        ? await api.camberAcpNavGetProjectSettings({ path: project }).catch(() => undefined)
+        ? await api.amberAcpNavGetProjectSettings({ path: project }).catch(() => undefined)
         : undefined;
     context = hostContextBlock({
       assistantVersion: state.environment.assistantVersion,

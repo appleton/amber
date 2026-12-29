@@ -11,8 +11,8 @@ import type {
   AppRemoveAgentServerOutput,
   AppSetAgentDefaultConfigOptionParams,
   ConversationAgentOperationResult,
-} from "@camber/helperapi/schemas";
-import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
+} from "@amber/helperapi/schemas";
+import type { ACPAgentServerConfig, ACPAgentServers } from "@amber/rpc";
 import { get } from "svelte/store";
 import {
   DEFAULT_AGENT_SERVER,
@@ -170,7 +170,7 @@ export class ACPAgentRepository {
       authMethods: state.authMethods,
       agentCapabilities: {
         ...state.capabilities,
-        _meta: { ...state.capabilities._meta, "camber/mcp_settings": state.capabilities.mcp },
+        _meta: { ...state.capabilities._meta, "amber/mcp_settings": state.capabilities.mcp },
       } as AgentCapabilities,
       _meta: { steering: { supported: state.capabilities.steer } },
     };
@@ -617,7 +617,7 @@ export class ACPAgentRepository {
     if (pinned !== undefined) this.defaultAgentServerPinned = pinned;
     return this.#enqueueAgentServersPersist(async () => {
       try {
-        // The helper's shared operation (the camber CLI's agents default runs
+        // The helper's shared operation (the amber CLI's agents default runs
         // it too) does the read-modify-write atomically under its own lock.
         // An absent pin param marks the last-used follow
         // (setDefaultAgentServer): its callers gate on an in-memory pin
@@ -627,7 +627,7 @@ export class ACPAgentRepository {
         // mirrors then heal from the store state it returns. Explicit
         // pin/unpin writes (pinned defined) proceed regardless — they are the
         // deliberate acts the pin protects.
-        const res = await this.api.camberAppSetDefaultAgentServer({
+        const res = await this.api.amberAppSetDefaultAgentServer({
           ...(normalized === undefined ? {} : { agentServer: normalized }),
           ...(pinned === undefined ? {} : { pinned }),
         });
@@ -734,7 +734,7 @@ export class ACPAgentRepository {
   }
 
   // Runs inside the persist queue: one call to the helper's shared
-  // camber/app/setAgentDefaultConfigOption operation (the camber CLI's agents
+  // amber/app/setAgentDefaultConfigOption operation (the amber CLI's agents
   // config default runs it too), which merges only this change into the
   // agent's stored entry atomically under the helper's lock. `pinned` true
   // pins the value, false unpins (`clearValue` also drops the stored value,
@@ -752,7 +752,7 @@ export class ACPAgentRepository {
       this.pinnedConfigOptionsByAgentServer = previousPinned;
     };
     try {
-      const res = await this.api.camberAppSetAgentDefaultConfigOption(params);
+      const res = await this.api.amberAppSetAgentDefaultConfigOption(params);
       if (!res.applied) {
         restore();
         return;
@@ -1002,7 +1002,7 @@ export class ACPAgentRepository {
 
   /**
    * Settings > Agents' install: the helper's shared
-   * camber/app/installAgentServer operation (the camber CLI's agents install
+   * amber/app/installAgentServer operation (the amber CLI's agents install
    * runs it too) downloads and records the agent, then adds `config` to the
    * stored map under the helper's agent-server lock, every other entry — and
    * its default and pinned options — exactly as stored. The download can take
@@ -1016,7 +1016,7 @@ export class ACPAgentRepository {
     agentServer: string,
     config?: ACPAgentServerConfig,
   ): Promise<ACPAgentServers> {
-    const res = await this.api.camberAppInstallAgentServer({
+    const res = await this.api.amberAppInstallAgentServer({
       agentServer,
       ...(config && { config }),
     });
@@ -1027,7 +1027,7 @@ export class ACPAgentRepository {
 
   /**
    * Settings > Agents' disable: the helper's shared
-   * camber/app/removeAgentServer operation (the camber CLI's agents remove
+   * amber/app/removeAgentServer operation (the amber CLI's agents remove
    * runs it too) drops the agent from the stored map under the helper's
    * lock, then archives each of its conversations as the sidebar does. The
    * result lists what was archived and the navigation state after it, for
@@ -1035,7 +1035,7 @@ export class ACPAgentRepository {
    * ACPConversationRepository.archiveAgentServer).
    */
   async removeAgentServer(agentServer: string): Promise<AppRemoveAgentServerOutput> {
-    const res = await this.api.camberAppRemoveAgentServer({
+    const res = await this.api.amberAppRemoveAgentServer({
       agentServer: normalizeAgentServerName(agentServer),
     });
     this.syncDefaultConfigOptions((res.state.agentServers ?? {}) as ACPAgentServers);

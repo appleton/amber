@@ -1,5 +1,5 @@
 import "#tailwind.css";
-import { UserMessageBubble } from "@camber/components/assistant-ui";
+import { UserMessageBubble } from "@amber/components/assistant-ui";
 import { cleanup, render } from "@testing-library/svelte";
 import { page } from "@vitest/browser/context";
 import { createRawSnippet } from "svelte";

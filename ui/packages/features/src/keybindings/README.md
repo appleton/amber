@@ -24,7 +24,7 @@ with a desktop default but no registered handler.
 
 User overrides come from a `KeybindingOverrideStore`. The desktop runtime uses
 `createAcpDbKeybindingStore`, which persists to the helper's ACP navigation DB
-through `camber/acpNav/getKeybindings` and `camber/acpNav/setKeybindings`.
+through `amber/acpNav/getKeybindings` and `amber/acpNav/setKeybindings`.
 Reads use an in-memory mirror hydrated at startup. Tests and Storybook use the
 default in-memory store.
 

@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 import { listen } from "@tauri-apps/api/event";
 import { getSystemAccentColors, type SystemAccentColors } from "./rpc/host";
 
@@ -13,9 +14,9 @@ import { getSystemAccentColors, type SystemAccentColors } from "./rpc/host";
  * appearance changes.
  */
 
-export const SYSTEM_ACCENT_CHANGED_EVENT = "camber:desktop-system-accent-changed";
+export const SYSTEM_ACCENT_CHANGED_EVENT = "amber:desktop-system-accent-changed";
 const SYSTEM_ACCENT_CLASS = "desktop-system-accent";
-const SYSTEM_ACCENT_STORAGE_KEY = "camber-desktop-system-accent";
+const SYSTEM_ACCENT_STORAGE_KEY = "amber-desktop-system-accent";
 
 /**
  * The colour forms system_accent.rs emits: `#rrggbb`, or `rgb(r g b / p%)` if a
@@ -132,7 +133,7 @@ function cacheAccentColors(variables: AccentVariables): void {
 }
 
 function readCachedAccentColors(): AccentVariables | null {
-  const cached = localStorage.getItem(SYSTEM_ACCENT_STORAGE_KEY);
+  const cached = storedItem(localStorage, SYSTEM_ACCENT_STORAGE_KEY);
   if (!cached) return null;
 
   try {

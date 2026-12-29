@@ -7,7 +7,7 @@
 
 export type DiffLayout = "unified" | "split";
 
-const STORAGE_KEY = "camber.diffLayout";
+const STORAGE_KEY = "amber.diffLayout";
 
 function loadInitial(): DiffLayout {
   try {

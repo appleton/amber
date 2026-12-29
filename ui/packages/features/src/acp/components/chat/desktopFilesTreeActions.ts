@@ -1,6 +1,6 @@
-import { getUnknownErrorMessage } from "@camber/lib/errors";
-import { dirname } from "@camber/lib/path";
-import { InfoMessageType } from "@camber/rpc";
+import { getUnknownErrorMessage } from "@amber/lib/errors";
+import { dirname } from "@amber/lib/path";
+import { InfoMessageType } from "@amber/rpc";
 
 export type DesktopFileTreeContextMenuAction =
   | "open"

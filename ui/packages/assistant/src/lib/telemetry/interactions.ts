@@ -1,4 +1,4 @@
-import { TelemetryEventInputEventType } from "@camber/rpc";
+import { TelemetryEventInputEventType } from "@amber/rpc";
 import { get } from "svelte/store";
 import { getLastMessage, isCurrentConversationAgentic } from "../ConversationManager";
 import { rpc } from "../rpc/client";

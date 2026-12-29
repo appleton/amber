@@ -1,4 +1,4 @@
-# `@camber/amberqa`
+# `@amber/amberqa`
 
 AmberQA is Playwright-based UI automation for Amber development.
 It connects to the desktop app so tests and agents can inspect, click, type,
@@ -9,7 +9,7 @@ and screenshot application flows.
 From the repository root:
 
 ```sh
-pnpm -F @camber/amberqa start
+pnpm -F @amber/amberqa start
 ```
 
 Then run:
@@ -42,7 +42,7 @@ amberqa --desktop profile rust cpu [--seconds N] [-o PATH] [--format pprof|svg]
   `/tmp/amberqa-profiles` by default.
 - Rust commands target the desktop Tauri shell. `debug rust` prints the shell
   PID and LLDB attach commands. `profile rust cpu` is wired to the dev-only
-  `camberqa-profiling` Cargo feature, but currently fails fast as unavailable
+  `amberqa-profiling` Cargo feature, but currently fails fast as unavailable
   while the Tauri profiling bridge is being stabilized.
 
 ## Headless conversation checks
@@ -52,7 +52,7 @@ Use an environment that permits private Unix sockets. The scripts launch
 their own helper with synthetic state.
 
 ```sh
-export GOCACHE=/tmp/camber-gocache
+export GOCACHE=/tmp/amber-gocache
 node ui/packages/amberqa/scripts/owned-parity/cases/headless.mjs
 node --test ui/packages/amberqa/scripts/owned-parity/cases/suite.test.mjs
 node ui/packages/amberqa/scripts/owned-parity/releaseSmoke.mjs
@@ -61,11 +61,11 @@ node ui/packages/amberqa/scripts/owned-parity/releaseSmoke.mjs
 The fixture suite drives v2 commands and subscriptions over stdio and
 checks the full provider request sequence and completion log. Append case
 IDs such as `08-content` to run selected cases. Failed runs print the
-directory containing their helper logs. See the [fixture README](../../../pkg/camber-cli/testdata/owned-agent/README.md)
+directory containing their helper logs. See the [fixture README](../../../pkg/amber-cli/testdata/owned-agent/README.md)
 for the ACP case format.
 
 Release smoke checks v2 negotiation, rejection of a stale client's raw ACP
-prompt, and listing and saving project icons. Set `CAMBER_HELPER_BIN` to use a
+prompt, and listing and saving project icons. Set `AMBER_HELPER_BIN` to use a
 prebuilt helper, such as the one inside a release bundle. The fixture suite also
-accepts `CAMBER_OWNED_AGENT_BIN`.
+accepts `AMBER_OWNED_AGENT_BIN`.
 By default both commands build their required binaries from the worktree.

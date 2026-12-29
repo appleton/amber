@@ -417,7 +417,7 @@ async fn profile(ssh: &Ssh, state_dir: &str) -> ResultStep<()> {
     let script = r#"
 set -eu
 if [ -f "$1/assistant.json" ]; then
-    printf 'CAMBER_PROFILE_SKIPPED\n'
+    printf 'AMBER_PROFILE_SKIPPED\n'
 else
     exec "$HOME/.local/bin/amber-helper" daemon init --state-dir "$1"
 fi
@@ -435,7 +435,7 @@ fi
     let result = if output
         .stdout
         .lines()
-        .any(|line| line == "CAMBER_PROFILE_SKIPPED")
+        .any(|line| line == "AMBER_PROFILE_SKIPPED")
     {
         StepResult::skipped("Daemon profile already initialised")
     } else {
@@ -490,7 +490,7 @@ async fn service(
         };
         format!("{config}/systemd/user")
     });
-    retire_camber_service(ssh, units.as_deref().unwrap_or_default()).await?;
+    retire_legacy_service(ssh, units.as_deref().unwrap_or_default()).await?;
     let output = match platform {
         Platform::Linux => {
             let Some(units) = units else {
@@ -525,7 +525,7 @@ async fn service(
     } else if output
         .stdout
         .lines()
-        .any(|line| line == "CAMBER_SERVICE_SKIPPED")
+        .any(|line| line == "AMBER_SERVICE_SKIPPED")
     {
         StepResult::skipped("Amber daemon service is already running")
     } else {
@@ -536,16 +536,16 @@ async fn service(
 
 /// Stops a daemon set up before the Amber rename (camber-helper), which would
 /// otherwise compete with amber-helper for the same state directory.
-async fn retire_camber_service(ssh: &Ssh, units: &str) -> Result<(), StepResult> {
+async fn retire_legacy_service(ssh: &Ssh, units: &str) -> Result<(), StepResult> {
     let output = ssh
-        .script(include_str!("retire-camber.sh"), &[units], 45)
+        .script(include_str!("retire-legacy-daemon.sh"), &[units], 45)
         .await
         .map_err(StepResult::failed)?;
     if output.success {
         return Ok(());
     }
     Err(
-        StepResult::failed("Could not stop the previous Camber daemon on this server")
+        StepResult::failed("Could not stop the previous daemon on this server")
             .with_detail(output.detail()),
     )
 }
@@ -582,7 +582,7 @@ async fn background_service(
     let result = if output
         .stdout
         .lines()
-        .any(|line| line == "CAMBER_SERVICE_SKIPPED")
+        .any(|line| line == "AMBER_SERVICE_SKIPPED")
     {
         StepResult::skipped("Amber daemon is already running in the background")
     } else {
@@ -902,7 +902,7 @@ esac
         assert!(!marker.exists());
         let skip = run("no", SYSTEMD_UNIT);
         assert!(skip.status.success());
-        assert_eq!(skip.stdout, b"CAMBER_SERVICE_SKIPPED\n");
+        assert_eq!(skip.stdout, b"AMBER_SERVICE_SKIPPED\n");
         let args = daemon_args(Transport::Ssh);
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         let loopback_unit = systemd_unit(&args);
@@ -910,10 +910,7 @@ esac
         assert!(!run("yes", &loopback_unit).status.success());
         assert!(marker.exists());
         assert_eq!(run("no", &loopback_unit).stdout, b"restart\n");
-        assert_eq!(
-            run("no", &loopback_unit).stdout,
-            b"CAMBER_SERVICE_SKIPPED\n"
-        );
+        assert_eq!(run("no", &loopback_unit).stdout, b"AMBER_SERVICE_SKIPPED\n");
         assert_eq!(run("no", SYSTEMD_UNIT).stdout, b"restart\n");
     }
 }

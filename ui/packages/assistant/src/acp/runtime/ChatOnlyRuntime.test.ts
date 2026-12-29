@@ -1,4 +1,4 @@
-import { appState, initializeACPHostRpc } from "@camber/features/acp";
+import { appState, initializeACPHostRpc } from "@amber/features/acp";
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatOnlyRuntime } from "./ChatOnlyRuntime.svelte";
@@ -17,7 +17,7 @@ describe("ChatOnlyRuntime", () => {
       },
     });
     vi.stubGlobal("acquireVsCodeApi", () => ({ setState: vi.fn() }));
-    window.CAMBER_INITIAL_ACP_CHAT_STATE = undefined;
+    window.AMBER_INITIAL_ACP_CHAT_STATE = undefined;
     initializeACPHostRpc(vi.fn().mockResolvedValue(undefined));
   });
 
@@ -98,7 +98,7 @@ describe("ChatOnlyRuntime", () => {
 
     runtime.handleShowAgentSettings();
 
-    expect(hostSender).toHaveBeenCalledWith("openSettings", ["camber.agentServers"]);
+    expect(hostSender).toHaveBeenCalledWith("openSettings", ["amber.agentServers"]);
   });
 });
 

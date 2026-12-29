@@ -1,4 +1,4 @@
-# `@camber/assistant`
+# `@amber/assistant`
 
 ## About
 
@@ -13,7 +13,7 @@ Follow the repository [build-from-source instructions](../../../INSTALL.md#build
 then run the desktop app from the repository root:
 
 ```sh
-pnpm -F @camber/desktop-assistant dev
+pnpm -F @amber/desktop-assistant dev
 ```
 
 See the [desktop README](../../apps/desktop-assistant/README.md) for native build
@@ -34,5 +34,5 @@ rendering the main panel UI.
   is named `index.test.ts`.
 
 ```sh
-pnpm -F @camber/assistant test:unit
+pnpm -F @amber/assistant test:unit
 ```

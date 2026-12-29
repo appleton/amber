@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import * as api from "@camber/helperapi";
+import * as api from "@amber/helperapi";
 import { get, writable } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
 import type { PublicAgentRepository, PublicSession } from "../features/session/public";

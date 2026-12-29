@@ -127,7 +127,7 @@ func (f encryptedFiles) access(ctx context.Context, visit func(fileSecrets) (boo
 	}
 	state := fileSecrets{Named: make(map[string]namedValue), Services: make(map[string]map[string]string)}
 	var aead cipher.AEAD
-	aad := []byte("camber-secrets-v1")
+	aad := []byte("amber-secrets-v1")
 	if !missing {
 		aead, err = f.cipher(false)
 		if err != nil {
@@ -137,6 +137,9 @@ func (f encryptedFiles) access(ctx context.Context, visit func(fileSecrets) (boo
 			return errors.New("truncated encrypted credentials")
 		}
 		plain, err := aead.Open(nil, nil, data, aad)
+		if err != nil {
+			plain, err = aead.Open(nil, nil, data, []byte("camber-secrets-v1"))
+		}
 		if err != nil {
 			return err
 		}

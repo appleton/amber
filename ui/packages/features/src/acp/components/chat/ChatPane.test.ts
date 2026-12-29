@@ -1,5 +1,5 @@
-import { camberGitStatus, type GitStatusOutput } from "@camber/helperapi";
-import { InfoMessageType } from "@camber/rpc";
+import { amberGitStatus, type GitStatusOutput } from "@amber/helperapi";
+import { InfoMessageType } from "@amber/rpc";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { fromStore, get, writable } from "svelte/store";
@@ -35,25 +35,25 @@ vi.mock("./Prompt.svelte", async () => ({
   default: (await import("./Prompt.mock.svelte")).default,
 }));
 
-vi.mock("@camber/components/interactive-logo", async () => ({
+vi.mock("@amber/components/interactive-logo", async () => ({
   default: (await import("./InteractiveLogo.mock.svelte")).default,
   InteractiveLogo: (await import("./InteractiveLogo.mock.svelte")).default,
 }));
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberGitStatus: vi.fn(),
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
+  amberGitStatus: vi.fn(),
 }));
 
 // jsdom cannot host @pierre/diffs' shadow-DOM renderer; swap PatchDiff for a
 // stub that renders the new-side text so assertions still see diff content.
-vi.mock("@camber/components/file-diff", async () => ({
+vi.mock("@amber/components/file-diff", async () => ({
   PatchDiff: (await import("../shared/PatchDiff.mock.svelte")).default,
 }));
 
 describe("AcpChatPane", () => {
   let hostMessageSender: ReturnType<typeof vi.fn>;
-  const gitStatusMock = vi.mocked(camberGitStatus);
+  const gitStatusMock = vi.mocked(amberGitStatus);
   let resizeObserverCallbacks: ResizeObserverCallback[] = [];
 
   beforeAll(() => {
@@ -1725,8 +1725,8 @@ describe("AcpChatPane", () => {
 
     const image = screen.getByAltText("Image");
     expect(image).toHaveAttribute("src", `data:image/png;base64,${imageData}`);
-    expect(image).toHaveAttribute("data-camber-image-path", "/workspace/screenshot.png");
-    expect(image).toHaveAttribute("data-camber-image-name", "/workspace/screenshot.png");
+    expect(image).toHaveAttribute("data-amber-image-path", "/workspace/screenshot.png");
+    expect(image).toHaveAttribute("data-amber-image-name", "/workspace/screenshot.png");
     expect(screen.queryByRole("region", { name: "Image preview" })).not.toBeInTheDocument();
   });
 
@@ -1873,7 +1873,7 @@ describe("AcpChatPane", () => {
             toolCallId: "tool-1",
             title: 'Greet from the workspace: cd ./ && echo "hello"',
             kind: "execute",
-            _meta: { "camber/permission_command_heads": ["cd", "echo"] },
+            _meta: { "amber/permission_command_heads": ["cd", "echo"] },
             rawInput: { cmd: 'cd ./ && echo "hello"' },
           },
           options: [
@@ -1882,7 +1882,7 @@ describe("AcpChatPane", () => {
               optionId: "allow-always",
               kind: "allow_always",
               name: "Always allow: gh pr checks 123 *",
-              _meta: { "camber/permission_suggested_rules": ["gh pr checks 123 *"] },
+              _meta: { "amber/permission_suggested_rules": ["gh pr checks 123 *"] },
             },
             { optionId: "reject-once", kind: "reject_once", name: "Deny" },
           ],
@@ -2082,7 +2082,7 @@ EOF
               optionId: "allow-always",
               kind: "allow_always",
               name: "Always allow: gh pr checks 123 *",
-              _meta: { "camber/permission_suggested_rules": ["gh pr checks 123 *"] },
+              _meta: { "amber/permission_suggested_rules": ["gh pr checks 123 *"] },
             },
             { optionId: "reject-once", kind: "reject_once", name: "Deny" },
           ],
@@ -3101,7 +3101,7 @@ EOF
     expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
   });
 
-  it.each(["camber-claude-account", "camber-codex-device"])(
+  it.each(["amber-claude-account", "amber-codex-device"])(
     "opens %s in an initiating-window login PTY and verifies completion",
     async (id) => {
       appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
@@ -3189,13 +3189,13 @@ EOF
     [
       {
         provider: "codex",
-        id: "camber-codex-device",
+        id: "amber-codex-device",
         args: ["login", "--device-auth"],
         profileVariable: "CODEX_HOME",
       },
       {
         provider: "claude",
-        id: "camber-claude-account",
+        id: "amber-claude-account",
         args: ["auth", "login"],
         profileVariable: "CLAUDE_CONFIG_DIR",
       },
@@ -3441,7 +3441,7 @@ EOF
       isChat: true,
       isPrompting: false,
       events: [],
-      pendingSessionCwd: "/state/camber/chats/pending-chat",
+      pendingSessionCwd: "/state/amber/chats/pending-chat",
       pendingConversationId: "pending-chat",
     });
 

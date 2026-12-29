@@ -1,19 +1,19 @@
 <script lang="ts">
   import qrcode from "qrcode-generator";
 
-  import { Button } from "@camber/components/button";
-  import { Switch } from "@camber/components/switch";
+  import { Button } from "@amber/components/button";
+  import { Switch } from "@amber/components/switch";
   import {
-    camberRemoteAccessConfirmPairing,
-    camberRemoteAccessCreatePairingCode,
-    camberRemoteAccessDisable,
-    camberRemoteAccessEnable,
-    camberRemoteAccessRevokeDevice,
-    camberRemoteAccessSetAutoStart,
-    camberRemoteAccessStatus,
+    amberRemoteAccessConfirmPairing,
+    amberRemoteAccessCreatePairingCode,
+    amberRemoteAccessDisable,
+    amberRemoteAccessEnable,
+    amberRemoteAccessRevokeDevice,
+    amberRemoteAccessSetAutoStart,
+    amberRemoteAccessStatus,
     type RemoteAccessPairingCode,
     type RemoteAccessStatus,
-  } from "@camber/helperapi";
+  } from "@amber/helperapi";
 
   type BindMode = "loopback" | "tailscale" | "all";
 
@@ -83,7 +83,7 @@
 
   async function refresh() {
     try {
-      applyStatus(await camberRemoteAccessStatus());
+      applyStatus(await amberRemoteAccessStatus());
       if (!stickyError) error = "";
     } catch (e) {
       if (!stickyError) error = errorMessage(e);
@@ -95,7 +95,7 @@
     enabling = true;
     clearError();
     try {
-      applyStatus(await camberRemoteAccessEnable({ bind }));
+      applyStatus(await amberRemoteAccessEnable({ bind }));
     } catch (e) {
       setActionError(e);
     } finally {
@@ -109,7 +109,7 @@
     clearError();
     pairing = null;
     try {
-      applyStatus(await camberRemoteAccessDisable());
+      applyStatus(await amberRemoteAccessDisable());
     } catch (e) {
       setActionError(e);
     } finally {
@@ -126,7 +126,7 @@
     // so queued toggles preserve user order without locking the switch.
     const autoStartBind = status?.enabled && isBindMode(status.bind) ? status.bind : bind;
     const operation = autoStartSaveQueue.then(async () => {
-      const next = await camberRemoteAccessSetAutoStart(
+      const next = await amberRemoteAccessSetAutoStart(
         autoStart ? { autoStart: true, bind: autoStartBind } : { autoStart: false },
       );
       applyStatus(next);
@@ -149,7 +149,7 @@
     confirmationCode = "";
     showPairUrl = false;
     try {
-      pairing = await camberRemoteAccessCreatePairingCode();
+      pairing = await amberRemoteAccessCreatePairingCode();
     } catch (e) {
       setActionError(e);
     } finally {
@@ -162,7 +162,7 @@
     clearError();
     try {
       applyStatus(
-        await camberRemoteAccessConfirmPairing({
+        await amberRemoteAccessConfirmPairing({
           pairingId,
           code: confirmationCode.trim(),
         }),
@@ -181,7 +181,7 @@
     busy = true;
     clearError();
     try {
-      applyStatus(await camberRemoteAccessRevokeDevice({ deviceId }));
+      applyStatus(await amberRemoteAccessRevokeDevice({ deviceId }));
     } catch (e) {
       setActionError(e);
     } finally {

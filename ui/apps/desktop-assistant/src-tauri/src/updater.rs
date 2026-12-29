@@ -309,7 +309,7 @@ async fn download_update(app: &AppHandle, update: &Update) -> Result<Vec<u8>, St
             move |chunk, content_length| {
                 downloaded += chunk;
                 let _ = app.emit(
-                    "camber:desktop-update-progress",
+                    "amber:desktop-update-progress",
                     DesktopUpdateProgress {
                         downloaded,
                         content_length,

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import Kbd from "@camber/components/kbd";
+  import Icon from "@amber/components/icon";
+  import Kbd from "@amber/components/kbd";
   import { formatRelativeTimeWithoutAgo } from "../../shared/time";
   import type { ACPConversationSummary } from "../../navTypes";
   import type { WorkspaceHost } from "../hosts/federatedProjects";

@@ -1,11 +1,11 @@
 import {
-  camberConversationAgentRestart,
-  camberConversationDebugClear,
-  camberConversationDebugRead,
-  camberConversationDebugSetCapture,
-} from "@camber/helperapi";
-import type { ConversationDebugTarget } from "@camber/helperapi/schemas";
-import { coalesceACPTextChunkNotificationBatch } from "@camber/rpc/assistant";
+  amberConversationAgentRestart,
+  amberConversationDebugClear,
+  amberConversationDebugRead,
+  amberConversationDebugSetCapture,
+} from "@amber/helperapi";
+import type { ConversationDebugTarget } from "@amber/helperapi/schemas";
+import { coalesceACPTextChunkNotificationBatch } from "@amber/rpc/assistant";
 import { normalizeAgentServerName } from "../agentServers";
 import {
   ACPDebugLog,
@@ -24,19 +24,19 @@ export interface OwnedDebugChange {
 }
 
 export interface OwnedDebugTransport {
-  setCapture: typeof camberConversationDebugSetCapture;
-  read: typeof camberConversationDebugRead;
-  clear: typeof camberConversationDebugClear;
-  restart: typeof camberConversationAgentRestart;
+  setCapture: typeof amberConversationDebugSetCapture;
+  read: typeof amberConversationDebugRead;
+  clear: typeof amberConversationDebugClear;
+  restart: typeof amberConversationAgentRestart;
   onDidChange(listener: (change: OwnedDebugChange) => void): () => void;
   onReconnect?(listener: () => void): () => void;
 }
 
 export const ownedDebugRequests = {
-  setCapture: camberConversationDebugSetCapture,
-  read: camberConversationDebugRead,
-  clear: camberConversationDebugClear,
-  restart: camberConversationAgentRestart,
+  setCapture: amberConversationDebugSetCapture,
+  read: amberConversationDebugRead,
+  clear: amberConversationDebugClear,
+  restart: amberConversationAgentRestart,
 };
 
 interface OwnedDebugOptions {

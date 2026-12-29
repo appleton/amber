@@ -114,7 +114,8 @@ mod credential {
     use security_framework::passwords::*;
     use std::sync::Mutex;
 
-    const SERVICE: &str = "io.github.appleton.camber.remote-device";
+    const SERVICE: &str = "io.github.appleton.amber.remote-device";
+    const LEGACY_SERVICE: &str = "io.github.appleton.camber.remote-device";
     const UNAVAILABLE: &str = "Device credential unavailable in Keychain";
     // Legacy login keychain interaction is process-wide. Serialize Amber's
     // Keychain operations while a catalog query temporarily disables it.
@@ -131,11 +132,19 @@ mod credential {
     }
     pub fn get(_: &AppHandle, p: &Profile) -> Result<String, String> {
         let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
-        let bytes = get_generic_password(SERVICE, &account(p)).map_err(|e| match e.code() {
-            -25300 => "Saved credential missing. Pair this Mac with the host again.",
-            -128 => "Keychain access was cancelled.",
-            _ => UNAVAILABLE,
-        })?;
+        let bytes = get_generic_password(SERVICE, &account(p))
+            .or_else(|error| {
+                if error.code() == -25300 {
+                    get_generic_password(LEGACY_SERVICE, &account(p))
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|e| match e.code() {
+                -25300 => "Saved credential missing. Pair this Mac with the host again.",
+                -128 => "Keychain access was cancelled.",
+                _ => UNAVAILABLE,
+            })?;
         String::from_utf8(bytes).map_err(|_| "Invalid device credential".into())
     }
     pub fn get_noninteractive(_: &AppHandle, p: &Profile) -> Result<String, String> {
@@ -147,15 +156,24 @@ mod credential {
         } else {
             None
         };
-        let results = ItemSearchOptions::new()
-            .class(ItemClass::generic_password())
-            .service(SERVICE)
-            .account(&account(p))
-            .limit(1)
-            .load_data(true)
-            .skip_authenticated_items(true)
-            .search()
-            .map_err(|_| UNAVAILABLE)?;
+        let search = |service| {
+            ItemSearchOptions::new()
+                .class(ItemClass::generic_password())
+                .service(service)
+                .account(&account(p))
+                .limit(1)
+                .load_data(true)
+                .skip_authenticated_items(true)
+                .search()
+        };
+        let results = match search(SERVICE) {
+            Ok(items) if !items.is_empty() => items,
+            Ok(_) => search(LEGACY_SERVICE).map_err(|_| UNAVAILABLE)?,
+            Err(error) if error.code() == -25300 => {
+                search(LEGACY_SERVICE).map_err(|_| UNAVAILABLE)?
+            }
+            Err(_) => return Err(UNAVAILABLE.into()),
+        };
         credential_from_search(results)
     }
 
@@ -171,11 +189,14 @@ mod credential {
     #[cfg(not(debug_assertions))]
     pub fn remove(_: &AppHandle, p: &Profile) -> Result<(), String> {
         let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
-        match delete_generic_password(SERVICE, &account(p)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()),
-            Err(_) => Err("Cannot remove device credential from Keychain".into()),
+        for service in [SERVICE, LEGACY_SERVICE] {
+            match delete_generic_password(service, &account(p)) {
+                Ok(()) => {}
+                Err(error) if error.code() == -25300 => {}
+                Err(_) => return Err("Cannot remove device credential from Keychain".into()),
+            }
         }
+        Ok(())
     }
 
     #[cfg(test)]

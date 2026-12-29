@@ -2,17 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ACP_WORKTREE_RENAMED_EVENT } from "../navTypes";
 import { ACPProjectRepositoryWriter } from "./ProjectRepository.svelte";
 
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavGetProjectSettings: vi.fn(),
-  camberAcpNavList: vi.fn(),
-  camberAcpNavRemoveProject: vi.fn(),
-  camberAcpNavRenameProject: vi.fn(),
-  camberAcpNavReorderProjects: vi.fn(),
-  camberAcpNavReorderWorktrees: vi.fn(),
-  camberAcpNavSetProjectCollapsed: vi.fn(),
-  camberAcpNavSetProjectIcon: vi.fn(),
-  camberAcpNavSetProjectSettings: vi.fn(),
-  camberAcpNavUpsertProject: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavGetProjectSettings: vi.fn(),
+  amberAcpNavList: vi.fn(),
+  amberAcpNavRemoveProject: vi.fn(),
+  amberAcpNavRenameProject: vi.fn(),
+  amberAcpNavReorderProjects: vi.fn(),
+  amberAcpNavReorderWorktrees: vi.fn(),
+  amberAcpNavSetProjectCollapsed: vi.fn(),
+  amberAcpNavSetProjectIcon: vi.fn(),
+  amberAcpNavSetProjectSettings: vi.fn(),
+  amberAcpNavUpsertProject: vi.fn(),
 }));
 
 describe("ACPProjectRepositoryWriter", () => {
@@ -21,7 +21,7 @@ describe("ACPProjectRepositoryWriter", () => {
   });
 
   it("keeps a newer cleared icon when an older response or navigation snapshot arrives", async () => {
-    const { camberAcpNavSetProjectIcon } = await import("@camber/helperapi");
+    const { amberAcpNavSetProjectIcon } = await import("@amber/helperapi");
     const project = {
       path: "/repo",
       name: "assistant",
@@ -36,7 +36,7 @@ describe("ACPProjectRepositoryWriter", () => {
     repo.applyNavState({ projects: [project] });
 
     let finishSave!: () => void;
-    vi.mocked(camberAcpNavSetProjectIcon).mockReturnValue(
+    vi.mocked(amberAcpNavSetProjectIcon).mockReturnValue(
       new Promise((resolve) => {
         finishSave = () => resolve({ icon, iconRevision: 1 });
       }),
@@ -54,8 +54,8 @@ describe("ACPProjectRepositoryWriter", () => {
   });
 
   it("marks a worktree busy through the removal lifecycle", async () => {
-    const { camberAcpNavList } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavList).mockResolvedValue({
+    const { amberAcpNavList } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavList).mockResolvedValue({
       conversations: [],
       projects: [
         {
@@ -99,8 +99,8 @@ describe("ACPProjectRepositoryWriter", () => {
   });
 
   it("clearing busy when path is not tracked is a no-op", async () => {
-    const { camberAcpNavList } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavList).mockResolvedValue({
+    const { amberAcpNavList } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavList).mockResolvedValue({
       conversations: [],
       projects: [
         {
@@ -122,8 +122,8 @@ describe("ACPProjectRepositoryWriter", () => {
   });
 
   it("renders a prepared worktree as a busy placeholder, then merges with the server row", async () => {
-    const { camberAcpNavList } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavList).mockResolvedValue({
+    const { amberAcpNavList } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavList).mockResolvedValue({
       conversations: [],
       projects: [
         {
@@ -184,7 +184,7 @@ describe("ACPProjectRepositoryWriter", () => {
   });
 
   it("keeps the last loaded projects visible while a refresh is in flight", async () => {
-    const { camberAcpNavList } = await import("@camber/helperapi");
+    const { amberAcpNavList } = await import("@amber/helperapi");
     const project = {
       path: "/repo",
       name: "assistant",
@@ -194,7 +194,7 @@ describe("ACPProjectRepositoryWriter", () => {
       createdAt: "2026-05-20T09:00:00Z",
       updatedAt: "2026-05-20T09:00:00Z",
     };
-    vi.mocked(camberAcpNavList).mockResolvedValueOnce({ conversations: [], projects: [project] });
+    vi.mocked(amberAcpNavList).mockResolvedValueOnce({ conversations: [], projects: [project] });
     const repo = new ACPProjectRepositoryWriter();
 
     await repo.refresh();
@@ -202,7 +202,7 @@ describe("ACPProjectRepositoryWriter", () => {
 
     // Second refresh that stays pending so we can observe the loading window.
     let resolveList: (value: { conversations: never[]; projects: (typeof project)[] }) => void;
-    vi.mocked(camberAcpNavList).mockImplementationOnce(
+    vi.mocked(amberAcpNavList).mockImplementationOnce(
       () => new Promise((resolve) => (resolveList = resolve)),
     );
     const pending = repo.refresh();
@@ -223,8 +223,8 @@ describe("ACPProjectRepositoryWriter", () => {
   });
 
   it("keeps deleteRequested when a server row replaces a pending worktree", async () => {
-    const { camberAcpNavList } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavList)
+    const { amberAcpNavList } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavList)
       .mockResolvedValueOnce({
         conversations: [],
         projects: [
@@ -288,7 +288,7 @@ describe("ACPProjectRepositoryWriter", () => {
     });
   });
   it("keeps a rename made while a worktree is pending and applies it after creation", async () => {
-    const { camberAcpNavList, camberAcpNavRenameProject } = await import("@camber/helperapi");
+    const { amberAcpNavList, amberAcpNavRenameProject } = await import("@amber/helperapi");
     const base = {
       path: "/repo/worktrees/feature",
       isWorktree: true,
@@ -298,18 +298,18 @@ describe("ACPProjectRepositoryWriter", () => {
       createdAt: "2026-05-20T10:00:00Z",
       updatedAt: "2026-05-20T10:00:00Z",
     };
-    vi.mocked(camberAcpNavList).mockResolvedValue({
+    vi.mocked(amberAcpNavList).mockResolvedValue({
       conversations: [],
       projects: [{ ...base, name: "generated" }],
     });
-    vi.mocked(camberAcpNavRenameProject).mockResolvedValue({
+    vi.mocked(amberAcpNavRenameProject).mockResolvedValue({
       projects: [{ ...base, name: "mine" }],
     } as never);
     const repo = new ACPProjectRepositoryWriter();
     const path = repo.addPendingWorktree({ ...base, name: "generated" });
 
     const renamed = repo.renameProject(path, "  mine  ");
-    expect(camberAcpNavRenameProject).not.toHaveBeenCalled();
+    expect(amberAcpNavRenameProject).not.toHaveBeenCalled();
     expect(repo.projects[0]).toMatchObject({ name: "mine", busy: "creating" });
 
     // Creation upserts the row with the generated name; the user's name still wins.
@@ -318,7 +318,7 @@ describe("ACPProjectRepositoryWriter", () => {
 
     repo.clearWorktreeBusy(path);
     await vi.waitFor(() =>
-      expect(camberAcpNavRenameProject).toHaveBeenCalledWith({ path, name: "mine" }),
+      expect(amberAcpNavRenameProject).toHaveBeenCalledWith({ path, name: "mine" }),
     );
     await expect(renamed).resolves.toBeUndefined();
   });
@@ -335,8 +335,8 @@ describe("ACPProjectRepositoryWriter", () => {
     };
 
     async function setup(serverRows: boolean) {
-      const api = await import("@camber/helperapi");
-      vi.mocked(api.camberAcpNavList).mockResolvedValue({
+      const api = await import("@amber/helperapi");
+      vi.mocked(api.amberAcpNavList).mockResolvedValue({
         conversations: [],
         projects: serverRows ? [{ ...base, name: "generated" }] : [],
       });
@@ -349,7 +349,7 @@ describe("ACPProjectRepositoryWriter", () => {
     it("keeps the overlay name until the rename RPC resolves", async () => {
       const { api, repo, path } = await setup(true);
       let resolveRpc!: (value: never) => void;
-      vi.mocked(api.camberAcpNavRenameProject).mockReturnValue(
+      vi.mocked(api.amberAcpNavRenameProject).mockReturnValue(
         new Promise((resolve) => {
           resolveRpc = resolve;
         }),
@@ -358,7 +358,7 @@ describe("ACPProjectRepositoryWriter", () => {
       void repo.renameProject(path, "mine").then(settled);
 
       repo.clearWorktreeBusy(path);
-      await vi.waitFor(() => expect(api.camberAcpNavRenameProject).toHaveBeenCalled());
+      await vi.waitFor(() => expect(api.amberAcpNavRenameProject).toHaveBeenCalled());
       expect(repo.projects[0]?.name).toBe("mine");
       expect(settled).not.toHaveBeenCalled();
 
@@ -370,7 +370,7 @@ describe("ACPProjectRepositoryWriter", () => {
     it("rejects the original promise and drops the overlay on RPC failure", async () => {
       const { api, repo, path } = await setup(true);
       const failure = new Error("branch exists");
-      vi.mocked(api.camberAcpNavRenameProject).mockRejectedValue(failure);
+      vi.mocked(api.amberAcpNavRenameProject).mockRejectedValue(failure);
       vi.spyOn(console, "error").mockImplementation(() => {});
       const result = repo.renameProject(path, "mine");
       const assertion = expect(result).rejects.toBe(failure);
@@ -382,7 +382,7 @@ describe("ACPProjectRepositoryWriter", () => {
 
     it("resolves a superseded rename and applies only the latest name", async () => {
       const { api, repo, path } = await setup(true);
-      vi.mocked(api.camberAcpNavRenameProject).mockResolvedValue({
+      vi.mocked(api.amberAcpNavRenameProject).mockResolvedValue({
         projects: [{ ...base, name: "second" }],
       } as never);
       const first = repo.renameProject(path, "first");
@@ -391,8 +391,8 @@ describe("ACPProjectRepositoryWriter", () => {
 
       repo.clearWorktreeBusy(path);
       await expect(second).resolves.toBeUndefined();
-      expect(api.camberAcpNavRenameProject).toHaveBeenCalledTimes(1);
-      expect(api.camberAcpNavRenameProject).toHaveBeenCalledWith({ path, name: "second" });
+      expect(api.amberAcpNavRenameProject).toHaveBeenCalledTimes(1);
+      expect(api.amberAcpNavRenameProject).toHaveBeenCalledWith({ path, name: "second" });
     });
 
     it("resolves without calling the RPC when creation failed", async () => {
@@ -401,7 +401,7 @@ describe("ACPProjectRepositoryWriter", () => {
 
       repo.clearWorktreeBusy(path);
       await expect(result).resolves.toBeUndefined();
-      expect(api.camberAcpNavRenameProject).not.toHaveBeenCalled();
+      expect(api.amberAcpNavRenameProject).not.toHaveBeenCalled();
       expect(repo.projects).toEqual([]);
     });
   });
@@ -443,8 +443,8 @@ describe("ACPProjectRepositoryWriter", () => {
     });
 
     it("emits when a deferred rename is applied after creation", async () => {
-      const { camberAcpNavRenameProject } = await import("@camber/helperapi");
-      vi.mocked(camberAcpNavRenameProject).mockResolvedValue({
+      const { amberAcpNavRenameProject } = await import("@amber/helperapi");
+      vi.mocked(amberAcpNavRenameProject).mockResolvedValue({
         projects: [{ ...base, name: "mine" }],
       } as never);
       const repo = new ACPProjectRepositoryWriter();

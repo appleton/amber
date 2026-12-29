@@ -1,9 +1,9 @@
-import { getUnknownErrorMessage } from "@camber/lib/errors";
-import { negotiateSubscription } from "@camber/remote-client";
-import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
+import { getUnknownErrorMessage } from "@amber/lib/errors";
+import { negotiateSubscription } from "@amber/remote-client";
+import { webviewCommandForHelperNotification } from "@amber/rpc/assistant";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-const WEBVIEW_RESPONSE_EVENT = "camber:desktop:webview-response";
+const WEBVIEW_RESPONSE_EVENT = "amber:desktop:webview-response";
 // Fail before the native ACK timeout. Owned subscription batches with an
 // abort signal instead use the renewable idle deadline managed by native.
 export const HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS = 10_000;
@@ -73,15 +73,15 @@ export class HelperBridge {
   async request(method: string, params: object): Promise<unknown> {
     try {
       this.checkOpen();
-      if (method.startsWith("camber/conversation/")) {
+      if (method.startsWith("amber/conversation/")) {
         // A fresh state read can discover a closed channel before the shell
         // receives its resync notification. Reattach before issuing that read.
         const bridge = await this.requireBridge(
-          method === "camber/conversation/subscribeV2" ||
-            method === "camber/conversation/agent/state",
+          method === "amber/conversation/subscribeV2" ||
+            method === "amber/conversation/agent/state",
         );
         if (
-          method === "camber/conversation/unsubscribe" &&
+          method === "amber/conversation/unsubscribe" &&
           "subscriptionId" in params &&
           typeof params.subscriptionId === "string"
         )
@@ -89,7 +89,7 @@ export class HelperBridge {
         return await this.invoke("helper_jsonrpc", {
           method,
           params:
-            method === "camber/conversation/subscribeV2"
+            method === "amber/conversation/subscribeV2"
               ? negotiateSubscription(params, bridge.capability)
               : params,
           endpoint: bridge.endpoint,
@@ -275,7 +275,7 @@ export class HelperBridge {
 
   private detach(bridge: PrimaryConversationBridge): void {
     void this.invoke("helper_jsonrpc", {
-      method: "camber/primary/detach",
+      method: "amber/primary/detach",
       params: {},
       endpoint: bridge.endpoint,
     }).catch(() => {});
@@ -410,7 +410,7 @@ export class HelperBridge {
     isCurrent?: () => boolean,
   ): Promise<void> {
     if (this.options.onNotification?.(method, params)) return;
-    if (method === "camber/conversation/didAppend" || method === "camber/primary/resync") {
+    if (method === "amber/conversation/didAppend" || method === "amber/primary/resync") {
       // Owned stream traffic belongs to the private endpoint.
       if (isCurrent) await this.deliverConversation(method, params, isCurrent);
       return;
@@ -428,7 +428,7 @@ export class HelperBridge {
     params: unknown,
     isCurrent: () => boolean,
   ): Promise<void> {
-    const isResync = method === "camber/primary/resync";
+    const isResync = method === "amber/primary/resync";
     const data = params as { subscriptionId?: unknown; events?: unknown } | null | undefined;
     const isBatch = !isResync && data !== null && typeof data === "object" && "events" in data;
     const subscriptionId =

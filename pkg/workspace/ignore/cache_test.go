@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/appleton/camber/pkg/workspace/path"
+	"github.com/appleton/amber/pkg/workspace/path"
 )
 
 func TestLRUCache(t *testing.T) {

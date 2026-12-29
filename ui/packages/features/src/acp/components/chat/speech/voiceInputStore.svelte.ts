@@ -1,6 +1,6 @@
-import type { VoiceInputState } from "@camber/helperapi";
-import * as api from "@camber/helperapi";
-import { InfoMessageType } from "@camber/rpc";
+import type { VoiceInputState } from "@amber/helperapi";
+import * as api from "@amber/helperapi";
+import { InfoMessageType } from "@amber/rpc";
 import { get } from "svelte/store";
 import { appState } from "../../../hostAdapter";
 import { rpc } from "../../../hostRpc";
@@ -27,7 +27,7 @@ export interface DictationSink {
 }
 
 /**
- * Webview-side view of the helper's camber/voiceInput/* state plus the
+ * Webview-side view of the helper's amber/voiceInput/* state plus the
  * dictation state machine. Living here (not in the button) lets the prompt box
  * react to recording, the keyboard shortcut toggle it, and the button render
  * it. State refreshes on demand and polls only while a model download is in
@@ -68,7 +68,7 @@ export class VoiceInputStore {
 
   async refresh(): Promise<void> {
     try {
-      this.#apply(await this.host.api.camberVoiceInputGetState());
+      this.#apply(await this.host.api.amberVoiceInputGetState());
     } catch {
       // Older helpers (or remote hosts that reject the method) have no voice
       // input; treat as unsupported rather than surfacing an error.
@@ -128,19 +128,19 @@ export class VoiceInputStore {
 
   /** Settings-page actions; each returns the fresh helper state. */
   async downloadModel(modelId?: string): Promise<void> {
-    this.#apply(await this.host.api.camberVoiceInputDownloadModel(modelId ? { modelId } : {}));
+    this.#apply(await this.host.api.amberVoiceInputDownloadModel(modelId ? { modelId } : {}));
   }
 
   async cancelDownload(modelId?: string): Promise<void> {
-    this.#apply(await this.host.api.camberVoiceInputCancelDownload(modelId ? { modelId } : {}));
+    this.#apply(await this.host.api.amberVoiceInputCancelDownload(modelId ? { modelId } : {}));
   }
 
   async deleteModel(modelId: string): Promise<void> {
-    this.#apply(await this.host.api.camberVoiceInputDeleteModel({ modelId }));
+    this.#apply(await this.host.api.amberVoiceInputDeleteModel({ modelId }));
   }
 
   async selectModel(modelId: string): Promise<void> {
-    this.#apply(await this.host.api.camberVoiceInputSetModel({ modelId }));
+    this.#apply(await this.host.api.amberVoiceInputSetModel({ modelId }));
   }
 
   cancelDictation(): void {
@@ -159,7 +159,7 @@ export class VoiceInputStore {
   }
 
   async transcribe(audioBase64: string, mimeType: string): Promise<string> {
-    const result = await this.host.api.camberVoiceInputTranscribe({ audio: audioBase64, mimeType });
+    const result = await this.host.api.amberVoiceInputTranscribe({ audio: audioBase64, mimeType });
     return result.text;
   }
 
@@ -224,7 +224,7 @@ export class VoiceInputStore {
     try {
       // Progress renders on the mic button and in the voice settings section,
       // so a started download needs no toast.
-      this.#apply(await this.host.api.camberVoiceInputDownloadModel({}));
+      this.#apply(await this.host.api.amberVoiceInputDownloadModel({}));
     } catch (error) {
       console.error("voice input: model download failed", error);
       this.#toast("Could not start the voice model download", InfoMessageType.error);

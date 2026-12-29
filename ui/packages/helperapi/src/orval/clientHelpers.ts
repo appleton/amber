@@ -1,3 +1,5 @@
+import { protocolValue } from "@amber/lib/identity";
+
 type CallFn = (method: string, req: object) => Promise<any>;
 type NotifyFn = (method: string, req: object) => Promise<void>;
 
@@ -18,7 +20,9 @@ class Runtime {
   jsonrpcCall: CallFn = (method, req) => {
     const client = this.next;
     this.next = undefined;
-    return client ? client.jsonrpcCall(method, req) : this._call(method, req);
+    return Promise.resolve(client ? client.jsonrpcCall(method, req) : this._call(method, req)).then(
+      (value) => protocolValue(value),
+    );
   };
   jsonrpcNotify: NotifyFn = (method, req) => {
     const client = this.next;

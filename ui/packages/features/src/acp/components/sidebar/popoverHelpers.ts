@@ -1,4 +1,4 @@
-import { EnrichedContextKind, EnrichedContextSource, type PromptContextFacet } from "@camber/rpc";
+import { EnrichedContextKind, EnrichedContextSource, type PromptContextFacet } from "@amber/rpc";
 
 const MAX_LABEL = 72;
 

@@ -1,4 +1,4 @@
-import { highlightShellCommand, parseShellCommand } from "@camber/components/assistant-ui";
+import { highlightShellCommand, parseShellCommand } from "@amber/components/assistant-ui";
 import { describe, expect, it } from "vitest";
 
 describe("parseShellCommand", () => {

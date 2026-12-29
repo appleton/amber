@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { setElicitationContext } from "@camber/features/elicitation";
+  import { setElicitationContext } from "@amber/features/elicitation";
   import type { Snippet } from "svelte";
 
   interface Props {

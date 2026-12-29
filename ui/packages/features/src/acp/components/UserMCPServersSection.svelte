@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
-  import type { VSCodeMcpServer } from "@camber/rpc";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
+  import type { VSCodeMcpServer } from "@amber/rpc";
   import { rpc } from "../hostRpc";
   import { getUserMCPServersRepo } from "../features/UserMCPServersRepository.svelte";
   import { getACPMCPSettingsRepo } from "../features/MCPSettingsRepository.context";

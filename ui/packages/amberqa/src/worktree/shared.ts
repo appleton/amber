@@ -1,8 +1,8 @@
 export interface WorktreePorts {
   vite: number;
-  camberqa: number;
+  amberqa: number;
   desktopVite: number;
-  desktopCamberQA: number;
+  desktopAmberQA: number;
   /** Helper remote-access (mobile remote control) server. */
   remote: number;
   /** Vite dev server for ui/apps/mobile-remote. */
@@ -25,15 +25,15 @@ export function portsForSlot(slot: number): WorktreePorts {
     vite: 5173 + slot * 10,
     desktopVite: 5177 + slot * 10,
     mobileVite: 5179 + slot * 10,
-    camberqa: 9500 + slot * 10,
-    desktopCamberQA: 9505 + slot * 10,
+    amberqa: 9500 + slot * 10,
+    desktopAmberQA: 9505 + slot * 10,
     remote: 8737 + slot * 10,
   };
 }
 
 export function targetAmberQAPort(slot: number, target: "desktop"): number {
   const ports = portsForSlot(slot);
-  return target === "desktop" ? ports.desktopCamberQA : ports.camberqa;
+  return target === "desktop" ? ports.desktopAmberQA : ports.amberqa;
 }
 
 export function slotColor(slot?: number): string {

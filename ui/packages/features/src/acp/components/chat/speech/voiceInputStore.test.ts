@@ -1,4 +1,4 @@
-import type { VoiceInputState } from "@camber/helperapi";
+import type { VoiceInputState } from "@amber/helperapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const helperApi = vi.hoisted(() => ({
@@ -10,13 +10,13 @@ const helperApi = vi.hoisted(() => ({
   transcribe: vi.fn(),
 }));
 
-vi.mock("@camber/helperapi", () => ({
-  camberVoiceInputGetState: helperApi.getState,
-  camberVoiceInputDownloadModel: helperApi.downloadModel,
-  camberVoiceInputCancelDownload: helperApi.cancelDownload,
-  camberVoiceInputDeleteModel: helperApi.deleteModel,
-  camberVoiceInputSetModel: helperApi.setModel,
-  camberVoiceInputTranscribe: helperApi.transcribe,
+vi.mock("@amber/helperapi", () => ({
+  amberVoiceInputGetState: helperApi.getState,
+  amberVoiceInputDownloadModel: helperApi.downloadModel,
+  amberVoiceInputCancelDownload: helperApi.cancelDownload,
+  amberVoiceInputDeleteModel: helperApi.deleteModel,
+  amberVoiceInputSetModel: helperApi.setModel,
+  amberVoiceInputTranscribe: helperApi.transcribe,
 }));
 
 vi.mock("./wav", () => ({
@@ -223,7 +223,7 @@ describe("voiceInputStore model setup", () => {
     const { VoiceInputStore } = await import("./voiceInputStore.svelte");
     const { appState } = await import("../../../hostAdapter");
     const { rpc } = await import("../../../hostRpc");
-    const api = await import("@camber/helperapi");
+    const api = await import("@amber/helperapi");
     const store = new VoiceInputStore({ hostId: "remote", appState, rpc, api });
     helperApi.getState.mockResolvedValue(voiceState({ ready: false }));
     helperApi.downloadModel.mockResolvedValue(voiceState());

@@ -1,9 +1,10 @@
+import { removeStoredItem, storedItem } from "@amber/lib/storage";
 import type { ACPNavConversation, ACPNavProject } from "../../navTypes";
 import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
 import type { RemoteWorkspaceCatalog } from "./federatedProjects";
 import type { RemoteWorkspaceState } from "./remoteHosts";
 
-const CACHE_KEY = "camber:federated-workspaces:v2";
+const CACHE_KEY = "amber:federated-workspaces:v2";
 
 type CachedProject = Pick<
   ACPNavProject,
@@ -42,8 +43,8 @@ export function saveWorkspaceCache(catalogs: readonly RemoteWorkspaceCatalog[]) 
 
 export function readWorkspaceCache(): Map<string, RemoteWorkspaceState> {
   try {
-    localStorage.removeItem("camber:federated-workspaces:v1");
-    const cache = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}") as Record<
+    removeStoredItem(localStorage, "amber:federated-workspaces:v1");
+    const cache = JSON.parse(storedItem(localStorage, CACHE_KEY) ?? "{}") as Record<
       string,
       CachedCatalog
     >;

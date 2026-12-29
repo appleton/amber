@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+
+# Accept the previous environment spelling for existing launch scripts.
+if [ "${AMBERQA_CALLER_CWD+x}" != x ] && [ "${CAMBERQA_CALLER_CWD+x}" = x ]; then export AMBERQA_CALLER_CWD="${CAMBERQA_CALLER_CWD}"; fi
 # 🧵 AmberQA CLI — delegates to tsx for Node.js + TypeScript execution
 set -euo pipefail
 
@@ -26,4 +29,4 @@ if REPO_PACKAGE_DIR="$(find_repo_package_dir "$CALLER_CWD")"; then
   PACKAGE_DIR="$REPO_PACKAGE_DIR"
 fi
 
-CAMBERQA_CALLER_CWD="$CALLER_CWD" exec pnpm --dir "$PACKAGE_DIR" exec tsx "$PACKAGE_DIR/src/cli.ts" "$@"
+AMBERQA_CALLER_CWD="$CALLER_CWD" exec pnpm --dir "$PACKAGE_DIR" exec tsx "$PACKAGE_DIR/src/cli.ts" "$@"

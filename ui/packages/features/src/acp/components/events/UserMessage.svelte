@@ -5,7 +5,7 @@
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
   import UserMessageContext from "./UserMessageContext.svelte";
   import Tooltip from "../ui/Tooltip.svelte";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { CopyToClipboard } from "../ui";
 
   interface Props {

@@ -1,4 +1,4 @@
-import base, { mergeConfigs } from "@camber/vite-config";
+import base, { mergeConfigs } from "@amber/vite-config";
 import { defineConfig } from "vite";
 import { visualizationCommands } from "./tests/visualizationCommands.js";
 
@@ -24,7 +24,7 @@ export default defineConfig((env) =>
         "svelte-copy",
         "shiki",
         "shiki/wasm",
-        "@camber/tailwind-config > tailwind-variants",
+        "@amber/tailwind-config > tailwind-variants",
       ],
     },
   }),

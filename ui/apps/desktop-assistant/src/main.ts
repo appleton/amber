@@ -1,4 +1,4 @@
-import { DesktopPanel, init } from "@camber/assistant";
+import { DesktopPanel, init } from "@amber/assistant";
 import {
   applyDesktopWindowCorners,
   appState,
@@ -10,8 +10,9 @@ import {
   type DesktopWindowCorners,
   type NativeMenuSetDefaultPayload,
   type Notifier,
-} from "@camber/features/acp";
-import { InfoMessageType } from "@camber/rpc";
+} from "@amber/features/acp";
+import { storedItem } from "@amber/lib/storage";
+import { InfoMessageType } from "@amber/rpc";
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -110,11 +111,11 @@ import {
 import { getVSCodeFileIconDefinition, VSCODE_FILE_ICON_THEME } from "./vscodeFileIconTheme";
 import { currentZoomLevel, installDesktopZoom } from "./zoom";
 
-const HELPER_JSONRPC_REQUEST_EVENT = "camber:helper-jsonrpc-request";
-const HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT = "camber:helper-jsonrpc-notification-batch";
+const HELPER_JSONRPC_REQUEST_EVENT = "amber:helper-jsonrpc-request";
+const HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT = "amber:helper-jsonrpc-notification-batch";
 // Native menu star clicks target the webview that owns the menu.
 const NATIVE_MENU_SET_DEFAULT_TAURI_EVENT = "native-menu:set-default";
-const DESKTOP_NOTIFICATION_CLICK_EVENT = "camber:desktop-notification-click";
+const DESKTOP_NOTIFICATION_CLICK_EVENT = "amber:desktop-notification-click";
 const CLICKABLE_NOTIFICATIONS_UNSUPPORTED = "CLICKABLE_NOTIFICATIONS_UNSUPPORTED";
 const DESKTOP_WINDOW_FULLSCREEN_CLASS = "desktop-window-fullscreen";
 const TERMINAL_FONT_FALLBACK = 'Menlo, Monaco, Consolas, "Liberation Mono", monospace';
@@ -135,10 +136,10 @@ const NOTIFICATION_ID_MAX = 2_147_483_647;
 // setting in applyDesktopWindowVibrancy once settings load.
 const isMacosPlatform = navigator.userAgent.includes("Macintosh");
 const DESKTOP_WINDOW_VIBRANCY_CLASS = "desktop-vibrancy";
-const DESKTOP_WINDOW_VIBRANCY_STORAGE_KEY = "camber-desktop-window-vibrancy";
+const DESKTOP_WINDOW_VIBRANCY_STORAGE_KEY = "amber-desktop-window-vibrancy";
 if (isMacosPlatform) {
   document.documentElement.classList.add("platform-macos");
-  if (localStorage.getItem(DESKTOP_WINDOW_VIBRANCY_STORAGE_KEY) !== "false") {
+  if (storedItem(localStorage, DESKTOP_WINDOW_VIBRANCY_STORAGE_KEY) !== "false") {
     document.documentElement.classList.add(DESKTOP_WINDOW_VIBRANCY_CLASS);
   }
   // Same reasoning as the vibrancy class above: seed from the cached accent so
@@ -269,13 +270,23 @@ const rpcWebViewResponseHandler = createWebviewResponseSender();
 function amberqaDesktopInstance(): DesktopInstanceInfo | undefined {
   const params = new URLSearchParams(window.location.search);
   const color =
-    params.get("camberqaColor") ?? (import.meta.env.VITE_CAMBERQA_COLOR as string | undefined);
+    params.get("amberqaColor") ??
+    params.get("camberqaColor") ??
+    ((import.meta.env.VITE_AMBERQA_COLOR ?? import.meta.env.VITE_CAMBERQA_COLOR) as
+      | string
+      | undefined);
   const worktreeName =
+    params.get("amberqaWorktreeName") ??
     params.get("camberqaWorktreeName") ??
-    (import.meta.env.VITE_CAMBERQA_WORKTREE_NAME as string | undefined);
+    ((import.meta.env.VITE_AMBERQA_WORKTREE_NAME ?? import.meta.env.VITE_CAMBERQA_WORKTREE_NAME) as
+      | string
+      | undefined);
   const folderName =
+    params.get("amberqaFolderName") ??
     params.get("camberqaFolderName") ??
-    (import.meta.env.VITE_CAMBERQA_FOLDER_NAME as string | undefined);
+    ((import.meta.env.VITE_AMBERQA_FOLDER_NAME ?? import.meta.env.VITE_CAMBERQA_FOLDER_NAME) as
+      | string
+      | undefined);
   if (!color && !worktreeName && !folderName) return undefined;
 
   const titleLabel = [folderName, worktreeName]
@@ -302,7 +313,7 @@ interface StartOptions {
 async function watchDesktopWindowCorners(): Promise<void> {
   let receivedChange = false;
   await getCurrentWebviewWindow().listen<DesktopWindowCorners>(
-    "camber:desktop-window-corners-changed",
+    "amber:desktop-window-corners-changed",
     ({ payload }) => {
       receivedChange = true;
       applyDesktopWindowCorners(payload);
@@ -658,18 +669,18 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     });
     let releaseOnExit: ((appExit?: boolean) => Promise<void>) | undefined;
     const appRoot = document.getElementById("app");
-    await shellWindow.listen("camber:cancel-app-exit", () => {
+    await shellWindow.listen("amber:cancel-app-exit", () => {
       releaseOnExit = undefined;
       if (appRoot) appRoot.inert = false;
     });
-    await shellWindow.listen<number>("camber:release-app-editors", async ({ payload: request }) => {
+    await shellWindow.listen<number>("amber:release-app-editors", async ({ payload: request }) => {
       try {
         await releaseOnExit?.(true);
       } finally {
         await invoke("respond_to_desktop_exit", { request, allow: true });
       }
     });
-    await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+    await shellWindow.listen<number>("amber:confirm-app-exit", async ({ payload: request }) => {
       // Block edits while this window and the remaining windows confirm.
       // Native save dialogs are outside this DOM tree.
       if (appRoot) appRoot.inert = true;
@@ -706,12 +717,12 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       // An OAuth callback's query carries a live authorization code — log
       // only the redacted target, never the full URL.
       console.info(
-        "camber: deep link received",
+        "amber: deep link received",
         isOAuthCallback ? `${MCP_OAUTH_CALLBACK_DEEP_LINK}?<redacted>` : url,
       );
       if (isOAuthCallback) {
         desktopHost.mcpOAuthCallback(url).catch((error) => {
-          console.warn("camber: MCP OAuth deep-link callback failed", error);
+          console.warn("amber: MCP OAuth deep-link callback failed", error);
           desktopHost.showInfoMessage(
             "Sign-in didn't complete — the connection may have timed out. Try connecting again.",
             InfoMessageType.error,

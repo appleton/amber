@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MARKER_START: &str = "__CAMBER_ENV_START__";
-const MARKER_END: &str = "__CAMBER_ENV_END__";
+const MARKER_START: &str = "__AMBER_ENV_START__";
+const MARKER_END: &str = "__AMBER_ENV_END__";
 /// Generous on purpose: shell inits that source version managers (nvm in
 /// particular) routinely take over two seconds, and this runs once at startup.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -354,17 +354,17 @@ fn shell_fingerprint(shell: &str) -> String {
 }
 
 /// Overridable so tests and the measurement harness can isolate the cache.
-/// The default lives in the shared camber cache dir rather than a
+/// The default lives in the shared amber cache dir rather than a
 /// per-identifier app dir: the login-shell environment is a property of the
 /// user, not of one app bundle.
 fn cache_path() -> Option<PathBuf> {
-    if let Ok(path) = env::var("CAMBER_SHELL_ENV_CACHE_PATH") {
+    if let Ok(path) = crate::identity::var("AMBER_SHELL_ENV_CACHE_PATH") {
         return Some(PathBuf::from(path));
     }
     let home = env::var("HOME").ok()?;
     Some(
         Path::new(&home)
-            .join("Library/Caches/camber")
+            .join("Library/Caches/amber")
             .join("shell-env.json"),
     )
 }
@@ -554,7 +554,7 @@ mod tests {
         assert!(is_usable_shell("/bin/sh"));
         assert!(!is_usable_shell(""));
         assert!(!is_usable_shell("zsh"));
-        assert!(!is_usable_shell("/nonexistent-camber-test-shell"));
+        assert!(!is_usable_shell("/nonexistent-amber-test-shell"));
         assert!(!is_usable_shell("/tmp"));
     }
 

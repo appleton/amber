@@ -36,7 +36,7 @@ describe("User message media", () => {
       expect(await within(row).findByAltText("demo.mp4")).toHaveAttribute("src", src);
       expect(within(row).queryByTitle("ordinary link")).toBeNull();
       const [first, second] = within(row).getAllByRole("img");
-      expect(first).toHaveAttribute("data-camber-image-path", image.uri);
+      expect(first).toHaveAttribute("data-amber-image-path", image.uri);
       expect(second).toHaveAttribute("alt", "demo.mp4");
     },
   );

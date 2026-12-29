@@ -8,7 +8,7 @@ const capability = {
   mode: "owned",
   storeId: "b92732e4-c1af-43b3-9ac8-8eb84fe399ab",
 };
-const send = "camber/conversation/sendBlocks";
+const send = "amber/conversation/sendBlocks";
 
 class Socket {
   static OPEN = 1;
@@ -61,7 +61,7 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
     return Response.json(
       url === "/api/me"
         ? { deviceId: "phone" }
-        : { ticket: "ticket", conversationCapability: capability },
+        : { ticket: "ticket", rpcNamespace: "amber", conversationCapability: capability },
     );
   });
   vi.stubGlobal("fetch", fetch);
@@ -82,16 +82,16 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
   const pending = host.handleHostRequest("jsonrpc", [send, command]);
   expect(first.sent).toEqual([{ id: 1, jsonrpc: "2.0", method: send, params: command }]);
   first.receive({
-    method: "camber/remoteTerminal/didWrite",
+    method: "amber/remoteTerminal/didWrite",
     params: { terminalId: "term", seq: 6, data: "before" },
   });
   // Login progress is still delivered while wrapped session updates are ignored.
   first.receive({
-    method: "camber/jsonrpc/notify",
+    method: "amber/jsonrpc/notify",
     params: { message: { method: "session/update", params: {} } },
   });
   first.receive({
-    method: "camber/jsonrpc/notify",
+    method: "amber/jsonrpc/notify",
     params: {
       agentServer: "agent",
       sessionSeq: 5,
@@ -105,7 +105,7 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
   first.close();
   await expect(pending).rejects.toThrow(CONNECTION_LOST_MESSAGE);
   await expect(
-    host.handleHostRequest("jsonrpcNotify", ["camber/acp/session/cancel", {}]),
+    host.handleHostRequest("jsonrpcNotify", ["amber/acp/session/cancel", {}]),
   ).rejects.toThrow("v2 request");
   await expect(host.handleHostRequest("jsonrpc", [send, command])).rejects.toThrow(
     CONNECTION_LOST_MESSAGE,
@@ -118,7 +118,7 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
     {
       jsonrpc: "2.0",
       id: 2,
-      method: "camber/remoteTerminal/attach",
+      method: "amber/remoteTerminal/attach",
       params: { sessions: [{ terminalId: "term", sinceSeq: 6 }] },
     },
   ]);
@@ -128,11 +128,11 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
   });
   await vi.advanceTimersByTimeAsync(0);
   second.receive({
-    method: "camber/remoteTerminal/didWrite",
+    method: "amber/remoteTerminal/didWrite",
     params: { terminalId: "term", seq: 10, data: "more" },
   });
   await expect(
-    host.handleHostRequest("jsonrpc", ["camber/acp/session/prompt", {}]),
+    host.handleHostRequest("jsonrpc", ["amber/acp/session/prompt", {}]),
   ).rejects.toThrow();
   expect(commands).toEqual([
     "assistantTerminalDidWrite",
@@ -151,7 +151,11 @@ it("fences a reconnect to a different store before opening the socket", async ()
   let ticketCapability = capability;
   const onConversationStoreChanged = vi.fn();
   vi.stubGlobal("fetch", async () =>
-    Response.json({ ticket: "ticket", conversationCapability: ticketCapability }),
+    Response.json({
+      ticket: "ticket",
+      rpcNamespace: "amber",
+      conversationCapability: ticketCapability,
+    }),
   );
   const host = new RemoteHost({ onConversationStoreChanged });
   await vi.advanceTimersByTimeAsync(0);
@@ -170,6 +174,7 @@ it("retires only the scoped phone delivery when the helper resyncs it", async ()
   vi.stubGlobal("fetch", async () =>
     Response.json({
       ticket: "fixture",
+      rpcNamespace: "amber",
       conversationCapability: { ...capability, batchDelivery: true },
     }),
   );
@@ -181,11 +186,11 @@ it("retires only the scoped phone delivery when the helper resyncs it", async ()
   for (const id of ["stalled", "other"])
     socket.receive({
       id,
-      method: "camber/conversation/didAppend",
+      method: "amber/conversation/didAppend",
       params: { subscriptionId: id, events: [{ seq: 1 }] },
     });
   await vi.advanceTimersByTimeAsync(0);
-  socket.receive({ method: "camber/primary/resync", params: { subscriptionId: "stalled" } });
+  socket.receive({ method: "amber/primary/resync", params: { subscriptionId: "stalled" } });
   await vi.advanceTimersByTimeAsync(0);
   expect(socket.sent).toEqual([
     expect.objectContaining({ id: "stalled", error: expect.anything() }),
@@ -194,7 +199,7 @@ it("retires only the scoped phone delivery when the helper resyncs it", async ()
 
 it("opens only supported external URL schemes", async () => {
   vi.stubGlobal("fetch", async () =>
-    Response.json({ ticket: "fixture", conversationCapability: capability }),
+    Response.json({ ticket: "fixture", rpcNamespace: "amber", conversationCapability: capability }),
   );
   const host = new RemoteHost();
   const open = vi.spyOn(window, "open").mockImplementation(() => null);

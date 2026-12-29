@@ -9,7 +9,7 @@ function heading(value: unknown): string | undefined {
 }
 
 export function toolActivity(call: ToolCall) {
-  const value = call._meta?.["camber/toolActivity"];
+  const value = call._meta?.["amber/toolActivity"];
   if (!value || typeof value !== "object" || !("id" in value) || !("past" in value)) return;
   const past = heading(value.past);
   if (typeof value.id !== "string" || !value.id.trim() || !past) return;

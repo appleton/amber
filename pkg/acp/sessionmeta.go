@@ -8,8 +8,8 @@ package acp
 // instead of racing a client-side echo upsert over a possibly-flaky socket.
 // Agents ignore unknown _meta keys per the ACP spec.
 const (
-	MetaKeySessionConversationID = "camber/conversation_id"
-	MetaKeySessionHandoffID      = "camber/handoff_id"
+	MetaKeySessionConversationID = "amber/conversation_id"
+	MetaKeySessionHandoffID      = "amber/handoff_id"
 )
 
 // DecodeSessionConversationID extracts the conversation id from a session/new

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DEVICE_TOKEN_STORAGE_KEY, recoverSession } from "@camber/remote-client";
+  import { DEVICE_TOKEN_STORAGE_KEY, recoverSession } from "@amber/remote-client";
 
   interface Props {
     onPaired: () => void;

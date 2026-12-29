@@ -6,9 +6,9 @@ import {
   resolveSessionCwd,
   type ACPNavProject,
   type AppState,
-} from "@camber/features/acp";
+} from "@amber/features/acp";
 
-const LAST_CONVERSATION_CWD_STORAGE_KEY = "camber.desktop.lastConversationCwd";
+const LAST_CONVERSATION_CWD_STORAGE_KEY = "amber.desktop.lastConversationCwd";
 
 // Remembers the last project/worktree a conversation was opened in so a fresh
 // "New conversation" can reopen there across restarts.

@@ -179,7 +179,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     const id =
       (seedId === sessionId ? undefined : seedId) ??
       this.getSessionById(sessionId, agent)?.conversationId ??
-      (await this.api.camberAcpNavList({})).conversations?.find(
+      (await this.api.amberAcpNavList({})).conversations?.find(
         (row) =>
           row.sessionId === sessionId &&
           normalizeAgentServerName(row.agentServer) === normalizeAgentServerName(agent),

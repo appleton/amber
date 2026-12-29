@@ -1,4 +1,4 @@
-import type { ACPCompactionNotification } from "@camber/helperapi/schemas";
+import type { ACPCompactionNotification } from "@amber/helperapi/schemas";
 
 export class AmberSessionExtensions {
   compacting = $state(false);

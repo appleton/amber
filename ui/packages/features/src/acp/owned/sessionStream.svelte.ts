@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import type { ConversationEventV2, ConversationPayloadReference } from "@camber/helperapi/schemas";
+import type { ConversationEventV2, ConversationPayloadReference } from "@amber/helperapi/schemas";
 import type { AppStore } from "../hostAdapter";
 import { sessionRow, sessionRowKinds } from "./sessionEvents";
 import { hydratePayload, PayloadReadError, type SessionTransport } from "./sessionTransport";

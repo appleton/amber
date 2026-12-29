@@ -1,16 +1,16 @@
 <script lang="ts">
   import type { PermissionOption, ToolKind } from "@agentclientprotocol/sdk";
   import type { ToolCall } from "../../types";
-  import { insideModalOverlay, isAppleUser } from "@camber/components";
+  import { insideModalOverlay, isAppleUser } from "@amber/components";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { isRecord } from "../../owned/wire";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentName as getAgentName } from "../chat/menus/config/agentConfig";
-  import { Button } from "@camber/components/button";
-  import Icon from "@camber/components/icon";
-  import Kbd from "@camber/components/kbd";
+  import { Button } from "@amber/components/button";
+  import Icon from "@amber/components/icon";
+  import Kbd from "@amber/components/kbd";
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
-  import { HighlightedShellCommand } from "@camber/components/assistant-ui";
+  import { HighlightedShellCommand } from "@amber/components/assistant-ui";
   import type { ACPPendingPermissionRequest } from "../../features/Session.svelte";
   import { ACP_PERMISSION_SUGGESTED_RULES_META_KEY } from "../../permissionMeta";
   import { getToolCommand, getToolCommandLabel, getToolDescription } from "../shared/toolStatus";

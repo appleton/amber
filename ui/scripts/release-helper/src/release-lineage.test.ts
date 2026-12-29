@@ -24,7 +24,7 @@ const metadata = createReleaseTagMetadata({
 const desktopMetadata = createReleaseTagMetadata({
   product: "desktop",
   tagPrefix: "desktop",
-  destination: "camber/desktop-assistant",
+  destination: "amber/desktop-assistant",
   version: "1.0.0",
   sourceSha,
 });
@@ -76,7 +76,7 @@ describe("release tag metadata", () => {
       assertLineageAssociation(desktopMetadata, {
         product: "desktop",
         tagPrefix: "desktop",
-        destination: "camber/another-desktop-app",
+        destination: "amber/another-desktop-app",
       }),
     ).toThrow("is bound to");
   });

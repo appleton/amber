@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon, { type IconName } from "@camber/components/icon";
-  import type { GitHubLinksOutput } from "@camber/helperapi";
+  import Icon, { type IconName } from "@amber/components/icon";
+  import type { GitHubLinksOutput } from "@amber/helperapi";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
   import { githubDotColorClass } from "../../github/githubStatus";
   import { supportsNativeMenus } from "./desktopContextMenu";

@@ -1,5 +1,5 @@
 import type { SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
 import { get, writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
@@ -318,7 +318,7 @@ describe("draft config", () => {
     };
     const session = repo.createSession("/repo", DEFAULT_AGENT_SERVER, "conv-last-used");
     // Last-used defaults persist through the helper's shared
-    // camber/app/setAgentDefaultConfigOption operation.
+    // amber/app/setAgentDefaultConfigOption operation.
     const agentServersWrites = () =>
       helperJsonrpcCall.mock.calls.filter(([method]) =>
         String(method).includes("setAgentDefaultConfigOption"),
@@ -575,7 +575,7 @@ describe("repository routing and restore", () => {
     await session!.stream.waitFor(() => session!.stream.cursor === seq);
     expect(session!.metadata.edited).toEqual([{ fileName: "app.ts", filePath: "./src/app.ts" }]);
     expect(helperJsonrpcCall.mock.calls.map(([m]) => m)).not.toContain(
-      "camber/acpNav/upsertConversation",
+      "amber/acpNav/upsertConversation",
     );
     f.repo.dispose();
   });
@@ -933,7 +933,7 @@ describe("first prompt and terminal events", () => {
       },
     });
     const getProjectSettings = vi
-      .fn<typeof local.api.camberAcpNavGetProjectSettings>()
+      .fn<typeof local.api.amberAcpNavGetProjectSettings>()
       .mockResolvedValue({
         settings: {
           path: "/repo",
@@ -946,7 +946,7 @@ describe("first prompt and terminal events", () => {
       ...local,
       hostId: "remote",
       appState: remoteState,
-      api: { ...local.api, camberAcpNavGetProjectSettings: getProjectSettings },
+      api: { ...local.api, amberAcpNavGetProjectSettings: getProjectSettings },
     });
     const f = await pendingTurnFixture();
     getHostScope.mockReturnValue(local).mockClear();
@@ -965,7 +965,7 @@ describe("first prompt and terminal events", () => {
         expect.objectContaining({ content: [], uploadHandle: "remote-upload" }),
       );
       const upload = helperJsonrpcCall.mock.calls.find(
-        ([method]) => method === "camber/conversation/writeUpload",
+        ([method]) => method === "amber/conversation/writeUpload",
       );
       const content = JSON.parse(Buffer.from(upload?.[1].bytes, "base64").toString());
       expect(content[1]).toMatchObject({
@@ -973,7 +973,7 @@ describe("first prompt and terminal events", () => {
       });
       expect(JSON.stringify(content[1])).toContain("Remote workspace instructions");
       expect(helperJsonrpcCall).not.toHaveBeenCalledWith(
-        "camber/acpNav/getProjectSettings",
+        "amber/acpNav/getProjectSettings",
         expect.anything(),
       );
     } finally {
@@ -1118,7 +1118,7 @@ describe("first prompt and terminal events", () => {
           });
         if (!embedded)
           expect(helperJsonrpcCall).not.toHaveBeenCalledWith(
-            "camber/acpNav/getProjectSettings",
+            "amber/acpNav/getProjectSettings",
             expect.anything(),
           );
         const next = s.send("again", undefined);
@@ -1616,7 +1616,7 @@ describe("active turns and deferred work", () => {
 it("opens a pre-upgrade conversation by its existing nav ID, with its restored config and no synthetic draft", async () => {
   const f = ownedSessionFixture();
   helperJsonrpcCall.mockImplementation(async (method: string) =>
-    method === "camber/acpNav/list"
+    method === "amber/acpNav/list"
       ? {
           projects: [],
           conversations: [{ id: "old-nav-id", agentServer: "codex", sessionId: "old-provider-id" }],

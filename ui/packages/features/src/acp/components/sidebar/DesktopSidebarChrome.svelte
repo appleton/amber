@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Kbd from "@camber/components/kbd";
-  import { MarkdownBlock } from "@camber/components/markdown";
+  import Kbd from "@amber/components/kbd";
+  import { MarkdownBlock } from "@amber/components/markdown";
   import type { Snippet } from "svelte";
   import { desktopUpdate } from "../../desktopUpdate";
   import Gauge from "../ui/Gauge.svelte";

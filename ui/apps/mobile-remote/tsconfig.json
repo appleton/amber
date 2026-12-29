@@ -1,5 +1,5 @@
 {
-  "extends": "@camber/tsconfig/svelte",
+  "extends": "@amber/tsconfig/svelte",
   "include": ["**/*.js", "**/*.ts", "**/*.svelte"],
   "exclude": ["dist", "node_modules"]
 }

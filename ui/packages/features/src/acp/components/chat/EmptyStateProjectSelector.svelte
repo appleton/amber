@@ -26,8 +26,8 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
-  import Icon from "@camber/components/icon";
-  import { Badge } from "@camber/components/badge";
+  import Icon from "@amber/components/icon";
+  import { Badge } from "@amber/components/badge";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { flattenProjectsWithWorktrees } from "../../navTypes";

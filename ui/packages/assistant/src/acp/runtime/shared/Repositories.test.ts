@@ -6,7 +6,7 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   let repo!: Repositories;
   let revision = 2;
   const sender = vi.fn(async (_method: string, args: unknown[]) => {
-    if (args[0] === "camber/conversation/overview")
+    if (args[0] === "amber/conversation/overview")
       return { revision, pending: [], summaries: [], agentStates: [] };
     throw new Error("unexpected request " + args[0]);
   });
@@ -30,7 +30,7 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   expect(repo.acpRepo.disconnected).toBe(false);
   await waitFor(() =>
     expect(
-      sender.mock.calls.filter(([, args]) => args[0] === "camber/conversation/overview"),
+      sender.mock.calls.filter(([, args]) => args[0] === "amber/conversation/overview"),
     ).toHaveLength(2),
   );
   revision = 3;
@@ -41,9 +41,9 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   repo.ownedEndpoint.conversationResyncRequired({});
   await Promise.resolve();
   expect(sender.mock.calls.map(([, args]) => args[0])).toEqual([
-    "camber/conversation/overview",
-    "camber/conversation/overview",
-    "camber/conversation/overview",
+    "amber/conversation/overview",
+    "amber/conversation/overview",
+    "amber/conversation/overview",
   ]);
 });
 

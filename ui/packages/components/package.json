@@ -1,5 +1,5 @@
 {
-  "name": "@camber/components",
+  "name": "@amber/components",
   "version": "2.3.53",
   "private": true,
   "type": "module",
@@ -56,7 +56,7 @@
       "development": "./src/lib/components/icon/index.ts",
       "default": "./dist/components/icon/index.js"
     },
-    "./icon/camber-mark": {
+    "./icon/amber-mark": {
       "development": "./src/lib/components/icon/amberMark.ts",
       "default": "./dist/components/icon/amberMark.js"
     },
@@ -132,8 +132,8 @@
     "test": "vitest run",
     "test:storybook": "vitest run --project storybook",
     "test:storybook:watch": "vitest --project storybook",
-    "test:unit": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
-    "test:unit:watch": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
+    "test:unit": "AMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
+    "test:unit:watch": "AMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
     "test:watch": "vitest"
   },
   "lint-staged": {
@@ -142,9 +142,9 @@
     ]
   },
   "dependencies": {
-    "@camber/diff": "workspace:*",
-    "@camber/lib": "workspace:*",
-    "@camber/tailwind-config": "workspace:*",
+    "@amber/diff": "workspace:*",
+    "@amber/lib": "workspace:*",
+    "@amber/tailwind-config": "workspace:*",
     "@floating-ui/dom": "^1.7.4",
     "@melt-ui/svelte": "catalog:",
     "@pierre/diffs": "1.7.2",
@@ -175,12 +175,12 @@
     "uuid": "^9.0.1"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/storybook-config": "workspace:*",
-    "@camber/svelte-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/storybook-config": "workspace:*",
+    "@amber/svelte-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@chromatic-com/storybook": "catalog:",
     "@storybook/addon-a11y": "catalog:",
     "@storybook/addon-svelte-csf": "catalog:",

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ContentBlock, ResourceLink, EmbeddedResource } from "@agentclientprotocol/sdk";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { slide } from "svelte/transition";
   import { getDirname, getFilenameFromPath, removeRootPathFromFilename } from "../../shared/paths";
   import FileSelection from "../../prompt/menus/context/FileSelection.svelte";

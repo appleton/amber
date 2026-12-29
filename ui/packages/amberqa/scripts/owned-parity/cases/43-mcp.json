@@ -3,7 +3,7 @@
   "input": [
     {
       "action": "call",
-      "method": "camber/mcpServers/list",
+      "method": "amber/mcpServers/list",
       "params": {},
       "expect": {
         "servers": []
@@ -11,7 +11,7 @@
     },
     {
       "action": "call",
-      "method": "camber/mcpServers/upsert",
+      "method": "amber/mcpServers/upsert",
       "params": {
         "server": {
           "name": "fixture-disabled-connector",
@@ -22,7 +22,7 @@
     },
     {
       "action": "call",
-      "method": "camber/mcpServers/list",
+      "method": "amber/mcpServers/list",
       "expect": {
         "servers": [
           {
@@ -139,7 +139,7 @@
             "list": {}
           },
           "_meta": {
-            "camber/mcp_settings": true
+            "amber/mcp_settings": true
           }
         },
         "authMethods": []

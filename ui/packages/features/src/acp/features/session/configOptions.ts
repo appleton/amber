@@ -335,7 +335,7 @@ function withModelEffort(options: SessionConfigOption[], value: unknown): Sessio
   const model = options.find((o) => o.id === "model");
   if (!model || model.currentValue === value) return options;
   const choice = selectOptionValues(model).find((o) => o.value === value);
-  const effort = choice?._meta?.["camber/modelEffort"];
+  const effort = choice?._meta?.["amber/modelEffort"];
   if (effort !== null && !isModelEffort(effort)) return options;
   const next = options.filter(
     (o) => !(o.category === "thought_level" && (o.id === "effort" || o.id === "reasoning_effort")),

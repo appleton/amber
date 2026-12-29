@@ -38,7 +38,7 @@ class Peer(BaseHTTPRequestHandler):
     def json(self, value, cookie=False):
         self.send_response(200)
         if cookie:
-            self.send_header("Set-Cookie", "camber_remote_session=fake; HttpOnly; Secure; SameSite=Strict")
+            self.send_header("Set-Cookie", "amber_remote_session=fake; HttpOnly; Secure; SameSite=Strict")
         self.end_headers()
         self.wfile.write(json.dumps(value).encode())
 
@@ -73,7 +73,7 @@ class Peer(BaseHTTPRequestHandler):
             self.upgrade()
             msg = b'{"jsonrpc":"2.0","method":"fixture/connected"}'
             self.wfile.write(struct.pack("BB", 129, len(msg)) + msg)
-            for method in ("camber/workspaceFiles/read", "camber/workspaceFiles/exists"):
+            for method in ("amber/workspaceFiles/read", "amber/workspaceFiles/exists"):
                 opcode, length = self.rfile.read(2)
                 assert opcode == 129 and 128 <= length < 254
                 mask = self.rfile.read(4)
@@ -89,7 +89,7 @@ class Peer(BaseHTTPRequestHandler):
             self.upgrade()
             self.wfile.write(b"\x82\x03git")
             self.close_connection = True
-        elif self.headers.get("Cookie") != "camber_remote_session=fake":
+        elif self.headers.get("Cookie") != "amber_remote_session=fake":
             self.send_error(401)
         elif self.path == "/api/ws-ticket":
             self.json({"ticket":"fake/ticket","conversationCapability":{

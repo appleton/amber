@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { storedItem } from "@amber/lib/storage";
+
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { conversationProjectLabel } from "./sidebar/conversationProjectLabel";
   import {
@@ -7,12 +9,12 @@
     type RemoteConversationTarget,
     type RemoteSearchItem,
   } from "./sidebar/remoteConversations";
-  import Icon from "@camber/components/icon";
-  import { formatError } from "@camber/lib/errors";
-  import { InfoMessageType } from "@camber/rpc";
+  import Icon from "@amber/components/icon";
+  import { formatError } from "@amber/lib/errors";
+  import { InfoMessageType } from "@amber/rpc";
   import { onDestroy, onMount, tick, type Snippet } from "svelte";
   import { appState } from "../hostAdapter";
-  import { camberRemoteAccessStatus } from "@camber/helperapi";
+  import { amberRemoteAccessStatus } from "@amber/helperapi";
   import { rpc } from "../hostRpc";
   import { getHostScope } from "../hostScope";
   import { getWorkspaceActions, setWorkspaceActions } from "./hosts/workspaceActions.svelte";
@@ -24,7 +26,7 @@
     type CommandId,
   } from "../../keybindings";
   import { chordToNativeAccelerator } from "../../keybindings/nativeAccelerator";
-  import { moveItem, reorderable } from "@camber/dnd";
+  import { moveItem, reorderable } from "@amber/dnd";
   import {
     ACP_DESKTOP_CONVERSATIONS_EVENT,
     ACP_DESKTOP_PROJECTS_EVENT,
@@ -205,7 +207,7 @@
 
   type DesktopSidebarView = "main" | "settings";
 
-  const DESKTOP_SIDEBAR_SECTION_ORDER_STORAGE_KEY = "camber.desktop.sidebarSectionOrder.v1";
+  const DESKTOP_SIDEBAR_SECTION_ORDER_STORAGE_KEY = "amber.desktop.sidebarSectionOrder.v1";
   const DEFAULT_DESKTOP_SIDEBAR_SECTION_ORDER: DesktopSidebarSection[] = ["chats", "projects"];
 
   function loadDesktopSidebarSectionOrder(): DesktopSidebarSection[] {
@@ -311,11 +313,11 @@
   let rootProjects = $state<ACPNavProject[]>([]);
   // Only the local roots belong to the local helper's order. Save the slots
   // occupied by remote groups separately so local order still follows the helper.
-  const remoteOrderKey = "camber.desktop.remoteProjectSlots.v1";
-  const workspaceOrderKey = "camber.desktop.workspaceSlots.v1";
+  const remoteOrderKey = "amber.desktop.remoteProjectSlots.v1";
+  const workspaceOrderKey = "amber.desktop.workspaceSlots.v1";
   function readSlots(storageKey: string): Map<string, number> {
     try {
-      const entries: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      const entries: unknown = JSON.parse(storedItem(localStorage, storageKey) ?? "[]");
       const slots = new Map<string, number>();
       if (Array.isArray(entries)) {
         for (const entry of entries) {
@@ -720,7 +722,7 @@
   let activeWorkspaceLabel = $derived.by(() => {
     const desktopWorktreeName = $appState.environment.desktopInstance?.worktreeName?.trim();
     if (!desktopWorktreeName) return null;
-    const activeProject = camberqaWorktreeProject(desktopWorktreeName);
+    const activeProject = amberqaWorktreeProject(desktopWorktreeName);
     return activeProject ? projectDisplayName(activeProject) : desktopWorktreeName;
   });
   let activeWorkspaceColor = $derived(
@@ -977,7 +979,7 @@
     let cancelled = false;
     const poll = async () => {
       try {
-        const status = await camberRemoteAccessStatus();
+        const status = await amberRemoteAccessStatus();
         if (!cancelled) {
           connectedRemoteDevices = (status.devices ?? []).filter((d) => d.connected).length;
         }
@@ -1111,7 +1113,7 @@
     return project.nickname || project.name;
   }
 
-  function camberqaWorktreeProject(worktreeName: string): ACPNavProject | null {
+  function amberqaWorktreeProject(worktreeName: string): ACPNavProject | null {
     let match: ACPNavProject | null = null;
     for (const project of navProjects) {
       if (!project.isWorktree || project.name !== worktreeName) continue;
@@ -2405,9 +2407,9 @@
     try {
       const result = remote
         ? await federation?.model.withHost(remote.host.id, (core) =>
-            core.host.api.camberGitBranches({ path, createPrefix: prefix }),
+            core.host.api.amberGitBranches({ path, createPrefix: prefix }),
           )
-        : await localHost.api.camberGitBranches({ path, createPrefix: prefix });
+        : await localHost.api.amberGitBranches({ path, createPrefix: prefix });
       suggestedBranch = result?.suggestedBranch;
       for (const { name, inUse } of result?.branches ?? []) {
         items.push({
@@ -2416,7 +2418,7 @@
           disabled: inUse,
           callback: () =>
             changeBranch(path, name, remote?.host.id, (host) =>
-              host.api.camberGitSwitchBranch({ path, branch: name }),
+              host.api.amberGitSwitchBranch({ path, branch: name }),
             ),
         });
       }
@@ -2436,11 +2438,11 @@
       callback: () =>
         changeBranch(path, suggestedBranch, remote?.host.id, async (host) => {
           if (suggestedBranch)
-            return host.api.camberGitSwitchBranch({ path, createBranch: suggestedBranch });
+            return host.api.amberGitSwitchBranch({ path, createBranch: suggestedBranch });
           // Older helpers generate the name during checkout.
           const createPrefix =
-            prefix ?? (await localHost.api.camberAcpNavGetWorktreeBranchPrefix()).prefix;
-          return host.api.camberGitSwitchBranch({ path, createPrefix });
+            prefix ?? (await localHost.api.amberAcpNavGetWorktreeBranchPrefix()).prefix;
+          return host.api.amberGitSwitchBranch({ path, createPrefix });
         }),
     });
     return items;
@@ -2469,7 +2471,7 @@
     const canRename = canChangeBranch && !!currentBranch;
     const prefix =
       canSwitch || canRename
-        ? (await localHost.api.camberAcpNavGetWorktreeBranchPrefix().catch(() => undefined))?.prefix
+        ? (await localHost.api.amberAcpNavGetWorktreeBranchPrefix().catch(() => undefined))?.prefix
         : undefined;
     const branches = canSwitch ? await branchMenuItems(worktree.path, prefix, remote) : [];
     if (request !== menuRequest) return;

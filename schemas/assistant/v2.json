@@ -34,7 +34,7 @@
       "not": {
         "const": "default"
       },
-      "description": "Agent server selected for new conversations. Defaults to \"camber\" when omitted."
+      "description": "Agent server selected for new conversations. Defaults to \"amber\" when omitted."
     },
     "default_agent_server_pinned": {
       "type": "boolean",

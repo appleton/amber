@@ -1,4 +1,4 @@
-import { InfoMessageType } from "@camber/rpc";
+import { InfoMessageType } from "@amber/rpc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   performDesktopFilesTreeAction,

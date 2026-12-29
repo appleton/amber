@@ -1,32 +1,32 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import * as helper from "@camber/helperapi";
+import * as helper from "@amber/helperapi";
 import type {
   ConversationContentBlock,
   ConversationPayloadReference,
-} from "@camber/helperapi/schemas";
-import type { Assistant } from "@camber/rpc/assistant";
+} from "@amber/helperapi/schemas";
+import type { Assistant } from "@amber/rpc/assistant";
 import { get } from "svelte/store";
 import { appState, type AppStore } from "../hostAdapter";
 import { isRecord, ownedErrorReason } from "./wire";
 
 export const sessionMethods = {
-  readTurns: helper.camberConversationReadTurns,
-  open: helper.camberConversationOpen,
-  subscribeV2: helper.camberConversationSubscribeV2,
-  activateSubscription: helper.camberConversationActivateSubscription,
-  unsubscribe: helper.camberConversationUnsubscribe,
-  setPresence: helper.camberConversationSetPresence,
-  sendBlocks: helper.camberConversationSendBlocks,
-  updateQueue: helper.camberConversationUpdateQueue,
-  retry: helper.camberConversationRetry,
-  cancelTurn: helper.camberConversationCancelTurn,
-  configure: helper.camberConversationConfigure,
-  goalAction: helper.camberConversationGoalAction,
-  stageHandoff: helper.camberConversationStageHandoff,
-  readPayload: helper.camberConversationReadPayload,
-  beginUpload: helper.camberConversationBeginUpload,
-  writeUpload: helper.camberConversationWriteUpload,
-  finishUpload: helper.camberConversationFinishUpload,
+  readTurns: helper.amberConversationReadTurns,
+  open: helper.amberConversationOpen,
+  subscribeV2: helper.amberConversationSubscribeV2,
+  activateSubscription: helper.amberConversationActivateSubscription,
+  unsubscribe: helper.amberConversationUnsubscribe,
+  setPresence: helper.amberConversationSetPresence,
+  sendBlocks: helper.amberConversationSendBlocks,
+  updateQueue: helper.amberConversationUpdateQueue,
+  retry: helper.amberConversationRetry,
+  cancelTurn: helper.amberConversationCancelTurn,
+  configure: helper.amberConversationConfigure,
+  goalAction: helper.amberConversationGoalAction,
+  stageHandoff: helper.amberConversationStageHandoff,
+  readPayload: helper.amberConversationReadPayload,
+  beginUpload: helper.amberConversationBeginUpload,
+  writeUpload: helper.amberConversationWriteUpload,
+  finishUpload: helper.amberConversationFinishUpload,
 };
 
 export interface SessionTransport {

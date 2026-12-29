@@ -1,5 +1,5 @@
-import { getThemeContext, setThemeContext } from "@camber/components/providers";
-import { initializeACPHostRpc } from "@camber/features/acp";
+import { getThemeContext, setThemeContext } from "@amber/components/providers";
+import { initializeACPHostRpc } from "@amber/features/acp";
 import { onDestroy, onMount } from "svelte";
 
 import {
@@ -7,7 +7,7 @@ import {
   rpc as localRpc,
 } from "../../../lib/rpc/client";
 import { WebviewRPCServer } from "../../../lib/rpc/server";
-import { appState, type CamberInitialState } from "../../../lib/store";
+import { appState, type AmberInitialState } from "../../../lib/store";
 import type { Repositories } from "./Repositories.svelte";
 import type { RuntimeProps } from "./types";
 
@@ -24,7 +24,7 @@ export function registerRpcServer({
   getActiveConversationId,
 }: RegisterRpcServerOptions) {
   const rpc = props.host?.rpc ?? localRpc;
-  const initialState: CamberInitialState = props.initialState ?? window.CAMBER_INITIAL_STATE;
+  const initialState: AmberInitialState = props.initialState ?? window.AMBER_INITIAL_STATE;
   const theme = props.host
     ? getThemeContext()
     : setThemeContext({

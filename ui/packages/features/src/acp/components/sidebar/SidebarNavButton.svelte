@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon, { type IconName } from "@camber/components/icon";
-  import Kbd from "@camber/components/kbd";
+  import Icon, { type IconName } from "@amber/components/icon";
+  import Kbd from "@amber/components/kbd";
   import BadgedIcon from "../BadgedIcon.svelte";
   import SystemSymbol from "../ui/SystemSymbol.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";

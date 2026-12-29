@@ -1,16 +1,16 @@
-import type { GitHubPRStatus, GitHubWorktreeStatus } from "@camber/helperapi";
+import type { GitHubPRStatus, GitHubWorktreeStatus } from "@amber/helperapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACPGithubRepositoryWriter } from "./GithubRepository.svelte";
 
-vi.mock("@camber/helperapi", () => ({
-  camberGithubWorktreeStatuses: vi.fn(),
-  camberGithubPrDetail: vi.fn(),
-  camberGithubPrUrl: vi.fn(),
-  camberGithubLinks: vi.fn(),
-  camberGithubAuthStatus: vi.fn(),
-  camberGithubSetToken: vi.fn(),
-  camberAcpNavGetGithubColorMode: vi.fn(),
-  camberAcpNavSetGithubColorMode: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberGithubWorktreeStatuses: vi.fn(),
+  amberGithubPrDetail: vi.fn(),
+  amberGithubPrUrl: vi.fn(),
+  amberGithubLinks: vi.fn(),
+  amberGithubAuthStatus: vi.fn(),
+  amberGithubSetToken: vi.fn(),
+  amberAcpNavGetGithubColorMode: vi.fn(),
+  amberAcpNavSetGithubColorMode: vi.fn(),
 }));
 
 function prStatus(overrides: Partial<GitHubPRStatus> = {}): GitHubPRStatus {
@@ -33,7 +33,7 @@ function worktreeStatus(
   supported: boolean,
   status: GitHubPRStatus,
 ): GitHubWorktreeStatus {
-  return { path, branch: "camber/x", supported, status };
+  return { path, branch: "amber/x", supported, status };
 }
 
 describe("ACPGithubRepositoryWriter", () => {
@@ -46,8 +46,8 @@ describe("ACPGithubRepositoryWriter", () => {
   });
 
   it("maps statuses by path, exposes supported/category, and reports configured", async () => {
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses).mockResolvedValue({
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses).mockResolvedValue({
       configured: true,
       statuses: [
         worktreeStatus("/a", true, prStatus({ state: "merged" })),
@@ -60,7 +60,7 @@ describe("ACPGithubRepositoryWriter", () => {
 
     expect(repo.configured).toBe(true);
     expect(repo.statusFor("/a")?.state).toBe("merged");
-    expect(repo.branchFor("/a")).toBe("camber/x");
+    expect(repo.branchFor("/a")).toBe("amber/x");
     expect(repo.supportedFor("/a")).toBe(true);
     expect(repo.supportedFor("/b")).toBe(false);
     expect(repo.categoryFor("/a")).toBe("merged");
@@ -69,8 +69,8 @@ describe("ACPGithubRepositoryWriter", () => {
   });
 
   it("exposes isRepoFor, undefined until the status arrives", async () => {
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses).mockResolvedValue({
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses).mockResolvedValue({
       configured: false,
       statuses: [
         { ...worktreeStatus("/repo", false, prStatus({ state: "none" })), isRepo: true },
@@ -88,8 +88,8 @@ describe("ACPGithubRepositoryWriter", () => {
   });
 
   it("prunes paths that are no longer tracked", async () => {
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses)
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses)
       .mockResolvedValueOnce({
         configured: true,
         statuses: [worktreeStatus("/a", true, prStatus()), worktreeStatus("/b", true, prStatus())],
@@ -109,12 +109,12 @@ describe("ACPGithubRepositoryWriter", () => {
   });
 
   it("guards against overlapping refreshes (inFlight)", async () => {
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
     let resolveFirst!: (v: { configured: boolean; statuses: GitHubWorktreeStatus[] }) => void;
     const pending = new Promise<{ configured: boolean; statuses: GitHubWorktreeStatus[] }>((r) => {
       resolveFirst = r;
     });
-    vi.mocked(camberGithubWorktreeStatuses).mockReturnValueOnce(pending);
+    vi.mocked(amberGithubWorktreeStatuses).mockReturnValueOnce(pending);
 
     const repo = new ACPGithubRepositoryWriter();
     const first = repo.refresh(["/a"]);
@@ -122,39 +122,39 @@ describe("ACPGithubRepositoryWriter", () => {
     resolveFirst({ configured: true, statuses: [worktreeStatus("/a", true, prStatus())] });
     await Promise.all([first, second]);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(1);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(1);
   });
 
   it("a forced refresh of the tracked paths picks up a renamed branch (worktree rename)", async () => {
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses)
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses)
       .mockResolvedValueOnce({
         configured: true,
-        statuses: [{ ...worktreeStatus("/a", true, prStatus()), branch: "camber/old" }],
+        statuses: [{ ...worktreeStatus("/a", true, prStatus()), branch: "amber/old" }],
       })
       .mockResolvedValueOnce({
         configured: true,
-        statuses: [{ ...worktreeStatus("/a", true, prStatus()), branch: "camber/new" }],
+        statuses: [{ ...worktreeStatus("/a", true, prStatus()), branch: "amber/new" }],
       });
 
     const repo = new ACPGithubRepositoryWriter();
     const getPaths = () => ["/a"];
     repo.start(getPaths);
     repo.stop();
-    await vi.waitFor(() => expect(repo.branchFor("/a")).toBe("camber/old"));
+    await vi.waitFor(() => expect(repo.branchFor("/a")).toBe("amber/old"));
 
     await repo.refresh(undefined, { force: true });
-    expect(camberGithubWorktreeStatuses).toHaveBeenLastCalledWith({ paths: ["/a"] });
-    expect(repo.branchFor("/a")).toBe("camber/new");
+    expect(amberGithubWorktreeStatuses).toHaveBeenLastCalledWith({ paths: ["/a"] });
+    expect(repo.branchFor("/a")).toBe("amber/new");
   });
 
   it("force bypasses the inFlight guard (e.g. after a token change)", async () => {
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
     let resolveFirst!: (v: { configured: boolean; statuses: GitHubWorktreeStatus[] }) => void;
     const pending = new Promise<{ configured: boolean; statuses: GitHubWorktreeStatus[] }>((r) => {
       resolveFirst = r;
     });
-    vi.mocked(camberGithubWorktreeStatuses)
+    vi.mocked(amberGithubWorktreeStatuses)
       .mockReturnValueOnce(pending)
       .mockResolvedValueOnce({
         configured: true,
@@ -167,21 +167,21 @@ describe("ACPGithubRepositoryWriter", () => {
     resolveFirst({ configured: true, statuses: [] }); // superseded result
     await Promise.all([first, forced]);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(2);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(2);
     // The forced (newer) result wins; the stale in-flight one is discarded.
     expect(repo.statusFor("/a")).toBeDefined();
   });
 
   it("does not retry a stale failed refresh after a newer refresh succeeds", async () => {
     vi.useFakeTimers();
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
     let rejectFirst!: (error: Error) => void;
     const pending = new Promise<{ configured: boolean; statuses: GitHubWorktreeStatus[] }>(
       (_resolve, reject) => {
         rejectFirst = reject;
       },
     );
-    vi.mocked(camberGithubWorktreeStatuses)
+    vi.mocked(amberGithubWorktreeStatuses)
       .mockReturnValueOnce(pending)
       .mockResolvedValueOnce({
         configured: true,
@@ -195,14 +195,14 @@ describe("ACPGithubRepositoryWriter", () => {
     await Promise.all([first, forced]);
     await vi.advanceTimersByTimeAsync(1_500);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(2);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(2);
     expect(repo.statusFor("/a")).toBeDefined();
   });
 
   it("retries shortly after a failed refresh", async () => {
     vi.useFakeTimers();
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses)
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses)
       .mockRejectedValueOnce(new Error("helper unavailable"))
       .mockResolvedValueOnce({
         configured: true,
@@ -215,40 +215,40 @@ describe("ACPGithubRepositoryWriter", () => {
 
     await vi.advanceTimersByTimeAsync(1_500);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(2);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(2);
     expect(repo.statusFor("/a")).toBeDefined();
   });
 
   it("clears a pending retry when there are no tracked paths", async () => {
     vi.useFakeTimers();
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses).mockRejectedValueOnce(new Error("helper unavailable"));
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses).mockRejectedValueOnce(new Error("helper unavailable"));
 
     const repo = new ACPGithubRepositoryWriter();
     await repo.refresh(["/a"]);
     await repo.refresh([]);
     await vi.advanceTimersByTimeAsync(1_500);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(1);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(1);
   });
 
   it("does not schedule a retry after stop", async () => {
     vi.useFakeTimers();
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses).mockRejectedValueOnce(new Error("helper unavailable"));
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses).mockRejectedValueOnce(new Error("helper unavailable"));
 
     const repo = new ACPGithubRepositoryWriter();
     repo.stop();
     await repo.refresh(["/a"]);
     await vi.advanceTimersByTimeAsync(1_500);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(1);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(1);
   });
 
   it("bounds short retries during a sustained failure", async () => {
     vi.useFakeTimers();
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses).mockRejectedValue(new Error("helper unavailable"));
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses).mockRejectedValue(new Error("helper unavailable"));
 
     const repo = new ACPGithubRepositoryWriter();
     await repo.refresh(["/a"]);
@@ -257,13 +257,13 @@ describe("ACPGithubRepositoryWriter", () => {
     await vi.advanceTimersByTimeAsync(1_500);
     await vi.advanceTimersByTimeAsync(1_500);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(4);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(4);
   });
 
   it("resets bounded retries after a successful refresh", async () => {
     vi.useFakeTimers();
-    const { camberGithubWorktreeStatuses } = await import("@camber/helperapi");
-    vi.mocked(camberGithubWorktreeStatuses)
+    const { amberGithubWorktreeStatuses } = await import("@amber/helperapi");
+    vi.mocked(amberGithubWorktreeStatuses)
       .mockRejectedValueOnce(new Error("helper unavailable"))
       .mockResolvedValueOnce({
         configured: true,
@@ -280,26 +280,26 @@ describe("ACPGithubRepositoryWriter", () => {
     await vi.advanceTimersByTimeAsync(1_500);
     await vi.advanceTimersByTimeAsync(1_500);
 
-    expect(camberGithubWorktreeStatuses).toHaveBeenCalledTimes(6);
+    expect(amberGithubWorktreeStatuses).toHaveBeenCalledTimes(6);
   });
 
   it("persists the color mode and reflects it immediately", async () => {
-    const { camberAcpNavSetGithubColorMode, camberGithubWorktreeStatuses } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavSetGithubColorMode, amberGithubWorktreeStatuses } = await import(
+      "@amber/helperapi"
     );
-    vi.mocked(camberAcpNavSetGithubColorMode).mockResolvedValue({ colorMode: "review" });
-    vi.mocked(camberGithubWorktreeStatuses).mockResolvedValue({ configured: true, statuses: [] });
+    vi.mocked(amberAcpNavSetGithubColorMode).mockResolvedValue({ colorMode: "review" });
+    vi.mocked(amberGithubWorktreeStatuses).mockResolvedValue({ configured: true, statuses: [] });
 
     const repo = new ACPGithubRepositoryWriter();
     repo.setColorMode("review");
 
     expect(repo.colorMode).toBe("review");
-    expect(camberAcpNavSetGithubColorMode).toHaveBeenCalledWith({ colorMode: "review" });
+    expect(amberAcpNavSetGithubColorMode).toHaveBeenCalledWith({ colorMode: "review" });
   });
 
   it("loads the persisted color mode on start and cleans up on stop", async () => {
-    const { camberAcpNavGetGithubColorMode } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavGetGithubColorMode).mockResolvedValue({ colorMode: "review" });
+    const { amberAcpNavGetGithubColorMode } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavGetGithubColorMode).mockResolvedValue({ colorMode: "review" });
 
     const repo = new ACPGithubRepositoryWriter();
     expect(repo.colorMode).toBe("checks");

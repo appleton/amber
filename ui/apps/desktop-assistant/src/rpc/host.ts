@@ -11,13 +11,13 @@ import {
   type DesktopSystemContextMenuRequest,
   type NativeConfirmationRequest,
   type NativeErrorRequest,
-} from "@camber/features/acp";
+} from "@amber/features/acp";
 import type {
   DeleteSecretParams,
   GetSecretParams,
   ListSecretsParams,
   UpsertSecretParams,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import {
   INFO_MESSAGE_EVENT,
   InfoMessageType,
@@ -26,7 +26,7 @@ import {
   type ImageFileData,
   type OpenAcpChatOptions,
   type SaveTextFileOptions,
-} from "@camber/rpc";
+} from "@amber/rpc";
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
@@ -58,43 +58,43 @@ export type {
 export { connectRemoteHost } from "./remoteHost";
 export { createWebviewResponseSender };
 
-// The helper waits 15s for camber/desktopApp/* answers; fail first with a reason.
+// The helper waits 15s for amber/desktopApp/* answers; fail first with a reason.
 const DESKTOP_APP_REQUEST_TIMEOUT_MS = 10_000;
-export const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
-export const DESKTOP_OPEN_SETTINGS_PANEL_EVENT = "camber:desktop-open-settings-panel";
-export const DESKTOP_NEW_CONVERSATION_EVENT = "camber:desktop-new-conversation";
-export const DESKTOP_NEW_PROJECT_EVENT = "camber:desktop-new-project";
-export const DESKTOP_OPEN_HOSTS_EVENT = "camber:desktop-open-hosts";
-export const DESKTOP_OPEN_IN_IDE_EVENT = "camber:desktop-open-in-ide";
-export const DESKTOP_DEEP_LINK_EVENT = "camber:desktop-deep-link";
+export const DESKTOP_SETTINGS_CHANGED_EVENT = "amber:desktop-settings-changed";
+export const DESKTOP_OPEN_SETTINGS_PANEL_EVENT = "amber:desktop-open-settings-panel";
+export const DESKTOP_NEW_CONVERSATION_EVENT = "amber:desktop-new-conversation";
+export const DESKTOP_NEW_PROJECT_EVENT = "amber:desktop-new-project";
+export const DESKTOP_OPEN_HOSTS_EVENT = "amber:desktop-open-hosts";
+export const DESKTOP_OPEN_IN_IDE_EVENT = "amber:desktop-open-in-ide";
+export const DESKTOP_DEEP_LINK_EVENT = "amber:desktop-deep-link";
 // OAuth redirect deep links (must match the helper's DeepLinkOAuthRedirectURI):
 // the browser lands here after sign-in and the OS hands the URL to this app,
 // which forwards it to the helper to complete the pending flow.
 export const MCP_OAUTH_CALLBACK_DEEP_LINK = "camber://oauth/callback";
-export const DESKTOP_NEW_TAB_EVENT = "camber:desktop-new-tab";
-export const DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT = "camber:desktop-open-conversation-search";
-export const DESKTOP_CLOSE_TAB_EVENT = "camber:desktop-close-tab";
-export const DESKTOP_REOPEN_CLOSED_TAB_EVENT = "camber:desktop-reopen-closed-tab";
-export const DESKTOP_OPEN_FILE_TAB_EVENT = "camber:desktop-open-file-tab";
-export const DESKTOP_SELECT_PREVIOUS_TAB_EVENT = "camber:desktop-select-previous-tab";
-export const DESKTOP_SELECT_NEXT_TAB_EVENT = "camber:desktop-select-next-tab";
-export const DESKTOP_SPLIT_RIGHT_EVENT = "camber:desktop-split-right";
-export const DESKTOP_SPLIT_DOWN_EVENT = "camber:desktop-split-down";
-export const DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT = "camber:desktop-toggle-left-sidebar";
-export const DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT = "camber:desktop-toggle-right-sidebar";
-export const DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT = "camber:desktop-toggle-bottom-panel";
-export const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "camber:desktop-save-layout-as-default";
-export const DESKTOP_CHECK_FOR_UPDATES_EVENT = "camber:desktop-check-for-updates";
-export const DESKTOP_STABLE_UPDATE_OFFERED_EVENT = "camber:desktop-stable-update-offered";
-export const DESKTOP_UPDATE_PROGRESS_EVENT = "camber:desktop-update-progress";
-export const DESKTOP_BUNDLE_REPLACED_EVENT = "camber:desktop-bundle-replaced";
-export const DESKTOP_NAVIGATE_BACK_EVENT = "camber:desktop-navigate-back";
-export const DESKTOP_NAVIGATE_FORWARD_EVENT = "camber:desktop-navigate-forward";
-export const DESKTOP_NAVIGATION_AVAILABILITY_EVENT = "camber:desktop-navigation-availability";
-export const DESKTOP_CLOSE_WINDOW_EVENT = "camber:desktop-close-window";
+export const DESKTOP_NEW_TAB_EVENT = "amber:desktop-new-tab";
+export const DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT = "amber:desktop-open-conversation-search";
+export const DESKTOP_CLOSE_TAB_EVENT = "amber:desktop-close-tab";
+export const DESKTOP_REOPEN_CLOSED_TAB_EVENT = "amber:desktop-reopen-closed-tab";
+export const DESKTOP_OPEN_FILE_TAB_EVENT = "amber:desktop-open-file-tab";
+export const DESKTOP_SELECT_PREVIOUS_TAB_EVENT = "amber:desktop-select-previous-tab";
+export const DESKTOP_SELECT_NEXT_TAB_EVENT = "amber:desktop-select-next-tab";
+export const DESKTOP_SPLIT_RIGHT_EVENT = "amber:desktop-split-right";
+export const DESKTOP_SPLIT_DOWN_EVENT = "amber:desktop-split-down";
+export const DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT = "amber:desktop-toggle-left-sidebar";
+export const DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT = "amber:desktop-toggle-right-sidebar";
+export const DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT = "amber:desktop-toggle-bottom-panel";
+export const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "amber:desktop-save-layout-as-default";
+export const DESKTOP_CHECK_FOR_UPDATES_EVENT = "amber:desktop-check-for-updates";
+export const DESKTOP_STABLE_UPDATE_OFFERED_EVENT = "amber:desktop-stable-update-offered";
+export const DESKTOP_UPDATE_PROGRESS_EVENT = "amber:desktop-update-progress";
+export const DESKTOP_BUNDLE_REPLACED_EVENT = "amber:desktop-bundle-replaced";
+export const DESKTOP_NAVIGATE_BACK_EVENT = "amber:desktop-navigate-back";
+export const DESKTOP_NAVIGATE_FORWARD_EVENT = "amber:desktop-navigate-forward";
+export const DESKTOP_NAVIGATION_AVAILABILITY_EVENT = "amber:desktop-navigation-availability";
+export const DESKTOP_CLOSE_WINDOW_EVENT = "amber:desktop-close-window";
 export const DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT =
-  "camber:desktop-file-tree-context-menu-action";
-export const DESKTOP_FILE_TREE_CHANGED_EVENT = "camber:desktop-file-tree-changed";
+  "amber:desktop-file-tree-context-menu-action";
+export const DESKTOP_FILE_TREE_CHANGED_EVENT = "amber:desktop-file-tree-changed";
 
 type TauriMenuItemOptions = NonNullable<MenuOptions["items"]>[number];
 
@@ -103,11 +103,11 @@ const DESKTOP_SYSTEM_CONTEXT_MENU_CLOSE_DELAY_MS = 30_000;
 let activeDesktopSystemContextMenu: { menu: Menu; dismiss: () => Promise<void> } | undefined;
 
 type AssistantTerminalCommandMode = "interactive" | "nonInteractive" | "agentLogin";
-export const TERMINAL_DID_OPEN_EVENT = "camber:assistant-terminal-did-open";
-export const TERMINAL_DID_UPDATE_EVENT = "camber:assistant-terminal-did-update";
-export const TERMINAL_DID_WRITE_EVENT = "camber:assistant-terminal-did-write";
-export const TERMINAL_DID_EXIT_EVENT = "camber:assistant-terminal-did-exit";
-export const TERMINAL_DID_CLOSE_EVENT = "camber:assistant-terminal-did-close";
+export const TERMINAL_DID_OPEN_EVENT = "amber:assistant-terminal-did-open";
+export const TERMINAL_DID_UPDATE_EVENT = "amber:assistant-terminal-did-update";
+export const TERMINAL_DID_WRITE_EVENT = "amber:assistant-terminal-did-write";
+export const TERMINAL_DID_EXIT_EVENT = "amber:assistant-terminal-did-exit";
+export const TERMINAL_DID_CLOSE_EVENT = "amber:assistant-terminal-did-close";
 
 export interface DesktopSettings {
   themePreference: DesktopThemePreference;
@@ -463,11 +463,11 @@ export class DesktopHost {
   showInfoMessage(message: string, type: InfoMessageType = InfoMessageType.info): void {
     window.dispatchEvent(new CustomEvent(INFO_MESSAGE_EVENT, { detail: { message, type } }));
     const log = type === InfoMessageType.error ? console.error : console.info;
-    log(`camber: ${message}`);
+    log(`amber: ${message}`);
   }
 
   async mcpOAuthCallback(url: string): Promise<void> {
-    await this.#helper.request("camber/mcpOAuthCallback", { url });
+    await this.#helper.request("amber/mcpOAuthCallback", { url });
   }
 
   async openSettings(setting?: string): Promise<void> {
@@ -809,14 +809,14 @@ export class DesktopHost {
   }
 
   async setACPAgentServers(agentServers: ACPAgentServers): Promise<void> {
-    await this.#helper.request("camber/acpNav/setAgentServers", { agentServers });
+    await this.#helper.request("amber/acpNav/setAgentServers", { agentServers });
     this.initialState.userSettings.acpAgentServers = agentServers;
     await this.updateHelperConfig();
   }
 
   private async refreshCachedAgentServers(): Promise<void> {
     try {
-      const state = (await this.#helper.request("camber/acpNav/listAgentServers", {})) as {
+      const state = (await this.#helper.request("amber/acpNav/listAgentServers", {})) as {
         agentServers?: ACPAgentServers;
       } | null;
       if (state?.agentServers) {
@@ -831,7 +831,7 @@ export class DesktopHost {
     await this.focusWindow();
     // Desktop is a single window, so "open" means selecting the conversation
     // in place (e.g. a clicked notification, or `amber chat open` through
-    // camber/desktopApp/openConversation), not revealing a per-session panel.
+    // amber/desktopApp/openConversation), not revealing a per-session panel.
     if (opts?.conversationId) {
       void this.#helper.callWebview("setCurrentConversation", [opts.conversationId]);
     }
@@ -850,19 +850,19 @@ export class DesktopHost {
   }
 
   async upsertSecret(params: UpsertSecretParams): Promise<unknown> {
-    return await this.#helper.request("camber/upsertSecret", params);
+    return await this.#helper.request("amber/upsertSecret", params);
   }
 
   async deleteSecret(params: DeleteSecretParams): Promise<unknown> {
-    return await this.#helper.request("camber/deleteSecret", params);
+    return await this.#helper.request("amber/deleteSecret", params);
   }
 
   async listSecrets(params: ListSecretsParams): Promise<unknown> {
-    return await this.#helper.request("camber/listSecrets", params);
+    return await this.#helper.request("amber/listSecrets", params);
   }
 
   async getSecret(params: GetSecretParams): Promise<unknown> {
-    return await this.#helper.request("camber/getSecret", params);
+    return await this.#helper.request("amber/getSecret", params);
   }
 
   async writeToClipboard(text: string): Promise<void> {
@@ -915,9 +915,9 @@ export class DesktopHost {
 
   private async dispatchHelperRequest(method: string, params: unknown): Promise<unknown> {
     switch (method) {
-      // camber CLI control actions that need this window's own state; each
+      // amber CLI control actions that need this window's own state; each
       // runs the same app function its UI uses.
-      case "camber/desktopApp/openConversation": {
+      case "amber/desktopApp/openConversation": {
         // openAcpChat's steps, waiting for the webview to apply the selection.
         const { conversationId } = desktopAppParams(params, "conversationId");
         await this.focusWindow();
@@ -928,7 +928,7 @@ export class DesktopHost {
         );
         return {};
       }
-      case "camber/desktopApp/removeProject": {
+      case "amber/desktopApp/removeProject": {
         const { path } = desktopAppParams(params, "path");
         await this.#helper.callWebview("removeProject", [path], DESKTOP_APP_REQUEST_TIMEOUT_MS);
         return {};
@@ -940,10 +940,10 @@ export class DesktopHost {
 
   private handleDesktopNotification(method: string, params: unknown): boolean {
     switch (method) {
-      case "camber/mcpOAuthURL":
+      case "amber/mcpOAuthURL":
         this.openExternalURL(helperAuthURL(params));
         return true;
-      case "camber/acpNav/agentServersDidChange":
+      case "amber/acpNav/agentServersDidChange":
         // Settings and the CLI can update agent servers through the helper.
         void this.refreshCachedAgentServers();
         break;
@@ -1406,7 +1406,7 @@ async function invokeGetImageFileData(
   return (await invoke("get_image_file_data", { path, inlinePreview })) ?? undefined;
 }
 
-// Reads one required string field of a camber/desktopApp/* request.
+// Reads one required string field of a amber/desktopApp/* request.
 function desktopAppParams<K extends string>(params: unknown, key: K): Record<K, string> {
   const value = (params as Record<string, unknown> | null)?.[key];
   if (typeof value !== "string" || value === "") {

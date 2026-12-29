@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Badge } from "@camber/components/badge";
-  import Icon from "@camber/components/icon";
+  import { Badge } from "@amber/components/badge";
+  import Icon from "@amber/components/icon";
 
   interface Props {
     count: number;

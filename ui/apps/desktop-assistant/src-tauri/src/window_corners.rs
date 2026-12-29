@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use tauri::State;
 
 #[cfg(target_os = "macos")]
-const CORNERS_CHANGED_EVENT: &str = "camber:desktop-window-corners-changed";
+const CORNERS_CHANGED_EVENT: &str = "amber:desktop-window-corners-changed";
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

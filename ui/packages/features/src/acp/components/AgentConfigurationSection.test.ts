@@ -15,8 +15,8 @@ const { openExternalURL, recheck, refreshCachedConfig, applyNative, nativeOffers
 );
 
 vi.mock("../hostRpc", () => ({ rpc: { openExternalURL } }));
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavCheckAgentRuntimes: async () => ({ npx: { available: true } }),
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavCheckAgentRuntimes: async () => ({ npx: { available: true } }),
 }));
 vi.mock("../features/AgentRegistryRepository.svelte", () => ({
   getACPAgentRegistryRepo: () => ({

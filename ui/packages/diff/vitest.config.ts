@@ -1,1 +1,1 @@
-export { default } from "@camber/vite-config";
+export { default } from "@amber/vite-config";

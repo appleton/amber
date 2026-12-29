@@ -4,9 +4,9 @@ import DesktopWorktreeBranchPrefixSection from "./DesktopWorktreeBranchPrefixSec
 
 const api = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
 
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavGetWorktreeBranchPrefix: api.get,
-  camberAcpNavSetWorktreeBranchPrefix: api.set,
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavGetWorktreeBranchPrefix: api.get,
+  amberAcpNavSetWorktreeBranchPrefix: api.set,
 }));
 
 function deferred<T>() {

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 type Reply = oneshot::Sender<Result<Value, Error>>;
 pub enum Command {
+    Namespace(bool),
     Bind(Channel<Value>, oneshot::Sender<()>),
     Request(String, Value, Option<Reply>),
     Ack(u64, usize),
@@ -29,13 +30,14 @@ pub struct Bridge {
 impl Bridge {
     pub fn start(window: Webview, ws: Socket, capability: Value) -> Self {
         let (sender, rx) = mpsc::channel(128);
+        let _ = sender.try_send(Command::Namespace(capability["rpcNamespace"] != "amber"));
         let endpoint = Uuid::new_v4().to_string();
         let closed_endpoint = endpoint.clone();
         let actor = tauri::async_runtime::spawn(async move {
             let channel = run(ws, rx, Duration::from_secs(12), false).await;
             let _ = window.emit_to(
                 window.label(),
-                "camber:remote-connection-closed",
+                "amber:remote-connection-closed",
                 closed_endpoint,
             );
             if let Some(channel) = channel {
@@ -114,7 +116,7 @@ impl ConversationAck {
 }
 
 fn scoped_resync(message: &Value) -> bool {
-    message["method"] == "camber/primary/resync" && message["params"]["subscriptionId"].is_string()
+    message["method"] == "amber/primary/resync" && message["params"]["subscriptionId"].is_string()
 }
 
 // Dispatch inbound calls and replies even while awaiting application of a batch:
@@ -127,6 +129,7 @@ pub(super) async fn run(
 ) -> Option<Channel<Value>> {
     let mut target: Option<Channel<Value>> = None;
     let mut next_id = 0u64;
+    let mut legacy_protocol = false;
     let mut replies = HashMap::<u64, (Reply, Option<Value>)>::new();
     let mut notifications = VecDeque::<(Value, usize)>::new();
     let mut conversations = HashMap::<u64, ConversationAck>::new();
@@ -206,9 +209,13 @@ pub(super) async fn run(
                         None
                     } else { None }
                 }
+                Some(Command::Namespace(legacy)) => { legacy_protocol = legacy; None }
                 Some(Command::Request(method, params, reply)) => {
                     last_request = Instant::now();
+                    if method.starts_with("camber/") { legacy_protocol = true; }
+                    let method = crate::identity::method(&method);
                     let mut request = json!({"jsonrpc":"2.0","method":method,"params":params});
+                    crate::identity::protocol(&mut request, legacy_protocol);
                     if let Some(tx) = reply {
                         if replies.len() >= 1024 {
                             let _ = tx.send(Err(Error::transport("Too many pending remote requests")));
@@ -216,7 +223,7 @@ pub(super) async fn run(
                         }
                         next_id += 1;
                         request["id"] = json!(next_id);
-                        let stopped = (method == "camber/conversation/unsubscribe").then(||params["subscriptionId"].clone());
+                        let stopped = (method == "amber/conversation/unsubscribe").then(||params["subscriptionId"].clone());
                         replies.insert(next_id, (tx, stopped));
                     }
                     Some(Message::text(request.to_string()))
@@ -226,8 +233,10 @@ pub(super) async fn run(
                 last_frame = Instant::now();
                 match frame {
                     Some(Ok(Message::Text(frame))) => {
-                        let Ok(msg) = serde_json::from_str::<Value>(&frame) else { break };
-                        if msg["method"].is_string() && !msg["id"].is_null() && (background || msg["method"] != "camber/conversation/didAppend") {
+                        let Ok(mut msg) = serde_json::from_str::<Value>(&frame) else { break };
+                        if msg["method"].as_str().is_some_and(|m| m.starts_with("camber/")) { legacy_protocol = true; }
+                        crate::identity::protocol(&mut msg, false);
+                        if msg["method"].is_string() && !msg["id"].is_null() && (background || msg["method"] != "amber/conversation/didAppend") {
                             let error = json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32601,"message":"Method not found"}});
                             Some(Message::text(error.to_string()))
                         } else if msg["method"].is_string() {
@@ -282,7 +291,7 @@ fn ack_batch(
     if let Some((failed, _)) = batch.get(applied) {
         if matches!(
             failed["method"].as_str(),
-            Some("camber/conversation/didAppend" | "camber/primary/resync")
+            Some("amber/conversation/didAppend" | "amber/primary/resync")
         ) {
             return false;
         }
@@ -345,14 +354,14 @@ mod tests {
                 .await
                 .unwrap();
         }
-        daemon.send(Message::text(json!({"jsonrpc":"2.0","id":7,"method":"camber/conversation/didAppend","params":{"subscriptionId":"s","events":[{"seq":601},{"seq":602}]}}).to_string())).await.unwrap();
+        daemon.send(Message::text(json!({"jsonrpc":"2.0","id":7,"method":"amber/conversation/didAppend","params":{"subscriptionId":"s","events":[{"seq":601},{"seq":602}]}}).to_string())).await.unwrap();
         let batch = received.recv().await.unwrap();
         assert_eq!(batch["notifications"][0]["params"]["events"][1]["seq"], 602);
         assert!(timeout(Duration::from_millis(10), daemon.next())
             .await
             .is_err());
         // One subscription is still hydrating when another receives a batch.
-        daemon.send(Message::text(json!({"jsonrpc":"2.0","id":"other","method":"camber/conversation/didAppend","params":{"subscriptionId":"other","events":[{"seq":1}]}}).to_string())).await.unwrap();
+        daemon.send(Message::text(json!({"jsonrpc":"2.0","id":"other","method":"amber/conversation/didAppend","params":{"subscriptionId":"other","events":[{"seq":1}]}}).to_string())).await.unwrap();
         let other = timeout(Duration::from_secs(1), received.recv())
             .await
             .unwrap()
@@ -369,7 +378,7 @@ mod tests {
         let replacement = |id| {
             Message::text(
                 json!({
-                    "jsonrpc":"2.0", "id":id, "method":"camber/conversation/didAppend",
+                    "jsonrpc":"2.0", "id":id, "method":"amber/conversation/didAppend",
                     "params":{"subscriptionId":"other","events":[{"seq":2}]}
                 })
                 .to_string(),
@@ -401,7 +410,7 @@ mod tests {
             .unwrap();
         daemon
             .send(Message::text(
-                json!({"method":"camber/primary/resync","params":{"subscriptionId":"other"}})
+                json!({"method":"amber/primary/resync","params":{"subscriptionId":"other"}})
                     .to_string(),
             ))
             .await
@@ -432,7 +441,7 @@ mod tests {
         let stopping = received.recv().await.unwrap();
         let (done, stopped) = oneshot::channel();
         tx.send(Command::Request(
-            "camber/conversation/unsubscribe".into(),
+            "amber/conversation/unsubscribe".into(),
             json!({"subscriptionId":"other"}),
             Some(done),
         ))
@@ -481,10 +490,10 @@ mod tests {
         let mut daemon = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
         let (sender, requests) = mpsc::channel(1);
         let worker = tokio::spawn(run(ws, requests, Duration::from_secs(12), true));
-        let call = tokio::spawn(call(sender, "camber/acpNav/list".into(), json!({}), false));
+        let call = tokio::spawn(call(sender, "amber/acpNav/list".into(), json!({}), false));
         let frame = daemon.next().await.unwrap().unwrap();
         let request: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
-        assert_eq!(request["method"], "camber/acpNav/list");
+        assert_eq!(request["method"], "amber/acpNav/list");
         // Exceed the unbound interactive window's notification backlog.
         for _ in 0..300 {
             daemon
@@ -516,7 +525,7 @@ mod tests {
         assert!(ack_batch(
             vec![
                 (json!(1), 1),
-                (json!({"method":"camber/example"}), 1),
+                (json!({"method":"amber/example"}), 1),
                 (json!(3), 1),
                 (json!(4), 1)
             ],
@@ -528,13 +537,13 @@ mod tests {
             VecDeque::from([(json!(3), 1), (json!(4), 1), (json!(5), 1)])
         );
         assert!(!ack_batch(
-            vec![(json!({"method":"camber/conversation/didAppend"}), 1)],
+            vec![(json!({"method":"amber/conversation/didAppend"}), 1)],
             0,
             &mut queue
         ));
         assert!(!ack_batch(
             vec![(
-                json!({"method":"camber/primary/resync","params":{"subscriptionId":"retired"}}),
+                json!({"method":"amber/primary/resync","params":{"subscriptionId":"retired"}}),
                 1
             )],
             0,

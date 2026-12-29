@@ -25,6 +25,6 @@ mode yet). Both converge on the helper's approval store.
   fields.
 
 Consumers: the helper's ACP proxy
-(`pkg/camber-helper/internal/handler/acpproxy/`) speaks these methods to
+(`pkg/amber-helper/internal/handler/acpproxy/`) speaks these methods to
 agents; the shared UI state in `ui/packages/features/src/acp/` renders their
 client side.

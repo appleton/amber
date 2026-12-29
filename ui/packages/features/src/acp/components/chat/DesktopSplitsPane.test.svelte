@@ -6,7 +6,7 @@
     LogProvider,
     LanguagesProvider,
     setThemeContext,
-  } from "@camber/components/providers";
+  } from "@amber/components/providers";
   import { vi } from "vitest";
   import { _setContextRepoContextForTests } from "../../../context";
   import {

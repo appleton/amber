@@ -21,9 +21,9 @@
     LogProvider,
     EnvironmentProvider,
     FilesystemProvider,
-  } from "@camber/components/providers";
+  } from "@amber/components/providers";
   import { serializeError } from "serialize-error";
-  import { InfoMessageType } from "@camber/rpc";
+  import { InfoMessageType } from "@amber/rpc";
 
   interface Props {
     children: Snippet;

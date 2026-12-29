@@ -8,7 +8,7 @@
 </script>
 
 <script lang="ts">
-  import { CAMBER_ROUNDEL_ICON_URL, StreamingIndicator } from "@camber/features/acp/startup";
+  import { AMBER_ROUNDEL_ICON_URL, StreamingIndicator } from "@amber/features/acp/startup";
 
   interface Props {
     onCopyReport: () => Promise<void>;
@@ -65,7 +65,7 @@
 
 <div class="desktop-startup-working">
   {#if issue === null}
-    <StreamingIndicator iconUrl={CAMBER_ROUNDEL_ICON_URL} size={24} />
+    <StreamingIndicator iconUrl={AMBER_ROUNDEL_ICON_URL} size={24} />
   {:else}
     <div
       bind:this={panelElement}

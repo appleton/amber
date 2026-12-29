@@ -25,7 +25,7 @@ describe("matchesManagedProcessId", () => {
   test("matches prefix and suffix wildcards", () => {
     expect(matchesManagedProcessId("desktop-s3", "desktop*")).toBe(true);
     expect(matchesManagedProcessId("desktop-vite-s3", "*-s3")).toBe(true);
-    expect(matchesManagedProcessId("camberqa-s3", "*-s3")).toBe(true);
+    expect(matchesManagedProcessId("amberqa-s3", "*-s3")).toBe(true);
     expect(matchesManagedProcessId("desktop-s4", "*-s3")).toBe(false);
   });
 
@@ -37,7 +37,7 @@ describe("matchesManagedProcessId", () => {
 
 describe("resolveManagedStopTargets", () => {
   const states = [
-    state("camberqa-s3"),
+    state("amberqa-s3"),
     state("desktop-s4"),
     state("desktop-vite-s3"),
     state("desktop-s3"),
@@ -51,7 +51,7 @@ describe("resolveManagedStopTargets", () => {
 
   test("resolves wildcard matches in deterministic order", () => {
     expect(resolveManagedStopTargets("*-s3", states).map((s) => s.id)).toEqual([
-      "camberqa-s3",
+      "amberqa-s3",
       "desktop-s3",
       "desktop-vite-s3",
     ]);

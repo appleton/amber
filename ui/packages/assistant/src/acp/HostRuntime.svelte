@@ -1,6 +1,6 @@
 <script lang="ts">
   import MCPProvider from "../lib/mcp/MCPProvider.svelte";
-  import { provideHostScope } from "@camber/features/acp";
+  import { provideHostScope } from "@amber/features/acp";
   import { untrack, type Snippet } from "svelte";
   import { writable, get } from "svelte/store";
   import { appState } from "../lib/store";

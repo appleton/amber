@@ -8,17 +8,17 @@
 //   node scripts/dev-helper.mjs [workspacePath]
 //
 // Env:
-//   CAMBER_HELPER_BIN              path to a prebuilt helper (skips go build)
-//   CAMBER_REMOTE_BIND             loopback | tailscale | all   (default loopback)
-//   CAMBER_DEV_HELPER_REMOTE_PORT  port. Defaults to the worktree slot's
+//   AMBER_HELPER_BIN              path to a prebuilt helper (skips go build)
+//   AMBER_REMOTE_BIND             loopback | tailscale | all   (default loopback)
+//   AMBER_DEV_HELPER_REMOTE_PORT  port. Defaults to the worktree slot's
 //                                    remote port + 1 so a test helper never
 //                                    squats the port the worktree's desktop
-//                                    instance uses (CAMBER_REMOTE_PORT is
+//                                    instance uses (AMBER_REMOTE_PORT is
 //                                    exported by `amberqa desktop env` and
 //                                    points at the desktop's server, so it is
 //                                    deliberately NOT used here).
-//   CAMBER_REMOTE_STATIC           path to built mobile UI (default ../dist if built)
-//   CAMBER_REMOTE_DEV_SERVER       vite dev server URL to proxy UI traffic to
+//   AMBER_REMOTE_STATIC           path to built mobile UI (default ../dist if built)
+//   AMBER_REMOTE_DEV_SERVER       vite dev server URL to proxy UI traffic to
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -32,7 +32,7 @@ const appDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(appDir, "../../..");
 const workspace = path.resolve(process.argv[2] ?? repoRoot);
 
-let helperBin = process.env.CAMBER_HELPER_BIN;
+let helperBin = process.env.AMBER_HELPER_BIN ?? process.env.CAMBER_HELPER_BIN;
 if (!helperBin) {
   helperBin = path.join(os.tmpdir(), "amber-helper-mobile-dev");
   console.log("building amber-helper (go build)…");
@@ -43,6 +43,7 @@ if (!helperBin) {
 }
 
 const staticDir =
+  process.env.AMBER_REMOTE_STATIC ??
   process.env.CAMBER_REMOTE_STATIC ??
   (existsSync(path.join(appDir, "dist", "index.html")) ? path.join(appDir, "dist") : "");
 
@@ -117,12 +118,17 @@ function handleMessage(msg) {
 
 // ---- Boot sequence ----
 
-const bind = process.env.CAMBER_REMOTE_BIND ?? "loopback";
-const slot = Number(process.env.CAMBER_WORKTREE_SLOT ?? "0") || 0;
-const port = Number(process.env.CAMBER_DEV_HELPER_REMOTE_PORT ?? 8737 + slot * 10 + 1);
+const bind = process.env.AMBER_REMOTE_BIND ?? process.env.CAMBER_REMOTE_BIND ?? "loopback";
+const slot =
+  Number(process.env.AMBER_WORKTREE_SLOT ?? process.env.CAMBER_WORKTREE_SLOT ?? "0") || 0;
+const port = Number(
+  process.env.AMBER_DEV_HELPER_REMOTE_PORT ??
+    process.env.CAMBER_DEV_HELPER_REMOTE_PORT ??
+    8737 + slot * 10 + 1,
+);
 
 async function newPairingCode() {
-  const pairing = await call("camber/remoteAccess/createPairingCode", {});
+  const pairing = await call("amber/remoteAccess/createPairingCode", {});
   console.log("\n──────────────────────────────────────────");
   console.log(`  Pairing link expires ${pairing.expiresAt}`);
   for (const url of pairing.urls ?? []) {
@@ -141,11 +147,12 @@ try {
   });
   send({ jsonrpc: "2.0", method: "initialized", params: {} });
 
-  const status = await call("camber/remoteAccess/enable", {
+  const status = await call("amber/remoteAccess/enable", {
     bind,
     port,
     staticDir,
-    plainHttp: process.env.CAMBER_REMOTE_PLAIN_HTTP === "1",
+    plainHttp:
+      (process.env.AMBER_REMOTE_PLAIN_HTTP ?? process.env.CAMBER_REMOTE_PLAIN_HTTP) === "1",
   });
   console.log("remote access enabled:", JSON.stringify(status, null, 2));
   if (!staticDir) {

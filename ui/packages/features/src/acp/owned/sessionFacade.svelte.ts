@@ -5,8 +5,8 @@ import type {
   ConversationOpen,
   ConversationUpdateQueueAction,
   ConversationUpdateQueueDispatchPolicy,
-} from "@camber/helperapi/schemas";
-import { failure, loading, success, waiting } from "@camber/lib/async-state";
+} from "@amber/helperapi/schemas";
+import { failure, loading, success, waiting } from "@amber/lib/async-state";
 import { isEqual } from "lodash";
 import { SvelteMap } from "svelte/reactivity";
 import { get } from "svelte/store";

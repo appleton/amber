@@ -1,41 +1,41 @@
 import {
-  camberGitDiffClose,
-  camberGitDiffList,
-  camberGitDiffOpen,
-  camberGitDiffRead,
-  camberGitDiffStats,
-  camberGitStatus,
+  amberGitDiffClose,
+  amberGitDiffList,
+  amberGitDiffOpen,
+  amberGitDiffRead,
+  amberGitDiffStats,
+  amberGitStatus,
   type GitStatusOutput,
-} from "@camber/helperapi";
+} from "@amber/helperapi";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DESKTOP_FILE_TREE_CHANGED_EVENT } from "../../features/DesktopGitChangesState.svelte";
 import DesktopDiffPanel from "./DesktopDiffPanel.svelte";
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberGitDiffClose: vi.fn(),
-  camberGitDiffList: vi.fn(),
-  camberGitDiffOpen: vi.fn(),
-  camberGitDiffRead: vi.fn(),
-  camberGitDiffStats: vi.fn(),
-  camberGitStatus: vi.fn(),
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
+  amberGitDiffClose: vi.fn(),
+  amberGitDiffList: vi.fn(),
+  amberGitDiffOpen: vi.fn(),
+  amberGitDiffRead: vi.fn(),
+  amberGitDiffStats: vi.fn(),
+  amberGitStatus: vi.fn(),
 }));
 
 // jsdom cannot host @pierre/diffs' shadow-DOM CodeView (no
 // CSSStyleSheet.replaceSync); render items through the same mock the
 // document tests use.
-vi.mock("@camber/components/file-diff", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/components/file-diff")>()),
+vi.mock("@amber/components/file-diff", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/components/file-diff")>()),
   DiffCodeView: (await import("../shared/DiffCodeView.mock.svelte")).default,
 }));
 
-const closeMock = vi.mocked(camberGitDiffClose);
-const listMock = vi.mocked(camberGitDiffList);
-const openMock = vi.mocked(camberGitDiffOpen);
-const readMock = vi.mocked(camberGitDiffRead);
-const statsMock = vi.mocked(camberGitDiffStats);
-const statusMock = vi.mocked(camberGitStatus);
+const closeMock = vi.mocked(amberGitDiffClose);
+const listMock = vi.mocked(amberGitDiffList);
+const openMock = vi.mocked(amberGitDiffOpen);
+const readMock = vi.mocked(amberGitDiffRead);
+const statsMock = vi.mocked(amberGitDiffStats);
+const statusMock = vi.mocked(amberGitStatus);
 
 function unavailableStatus(gitMissing: boolean): GitStatusOutput {
   return {
@@ -57,9 +57,9 @@ function unavailableStatus(gitMissing: boolean): GitStatusOutput {
 function cleanStatus(overrides: Partial<GitStatusOutput> = {}): GitStatusOutput {
   return {
     isRepo: true,
-    branch: "camber/fair-forecastle",
+    branch: "amber/fair-forecastle",
     detached: false,
-    upstream: "origin/camber/fair-forecastle",
+    upstream: "origin/amber/fair-forecastle",
     ahead: 0,
     behind: 0,
     staged: [],
@@ -161,9 +161,9 @@ describe("DesktopDiffPanel empty state", () => {
       props: { worktreePath: "/tmp/clean-repo", openToken: 1 },
     });
 
-    await waitFor(() => expect(getByText("On branch camber/fair-forecastle")).toBeInTheDocument());
+    await waitFor(() => expect(getByText("On branch amber/fair-forecastle")).toBeInTheDocument());
     expect(
-      getByText("Your branch is up to date with 'origin/camber/fair-forecastle'."),
+      getByText("Your branch is up to date with 'origin/amber/fair-forecastle'."),
     ).toBeInTheDocument();
     expect(getByText("nothing to commit, working tree clean")).toBeInTheDocument();
   });

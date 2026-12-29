@@ -24,17 +24,17 @@ const DIAGNOSTIC_REPORT_LOG_LINES = 2000;
 // The counter lives in sessionStorage: it survives the reloads but resets on a
 // real app relaunch, and a successful reveal clears it.
 const AUTO_RETRY_DELAYS_MS = [1000, 3000];
-const AUTO_RETRY_COUNT_KEY = "camber.startup.autoRetryCount";
+const AUTO_RETRY_COUNT_KEY = "amber.startup.autoRetryCount";
 
 // Dev-only simulation of the startup failure modes so the issue panel and
 // retry flows can be exercised without breaking real startup: set
-// localStorage["camber.debug.simulateStartupIssue"] to "stall" (settle never
+// localStorage["amber.debug.simulateStartupIssue"] to "stall" (settle never
 // fires, so the watchdog panel appears), "fail" (start() rejects on every
 // attempt, exhausting auto-retry into the failed panel), or "fail-once" (only
 // the first attempt rejects, demonstrating silent auto-retry recovery) and
 // reload. Dead code in production builds.
 const simulatedStartupIssue = import.meta.env.DEV
-  ? window.localStorage.getItem("camber.debug.simulateStartupIssue")
+  ? window.localStorage.getItem("amber.debug.simulateStartupIssue")
   : null;
 
 initStartupDiagnostics();
@@ -163,7 +163,7 @@ async function revealApp(): Promise<void> {
     void unmount(startupFrame);
     document.getElementById("desktop-startup-frame")?.remove();
     document.body.classList.remove("desktop-app-ready");
-    window.dispatchEvent(new Event("camber:startup-revealed"));
+    window.dispatchEvent(new Event("amber:startup-revealed"));
   }, STARTUP_TRANSITION_MS);
 
   clearAutoRetryCount();

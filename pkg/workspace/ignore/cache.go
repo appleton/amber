@@ -4,7 +4,7 @@ import (
 	"container/list"
 	"sync"
 
-	"github.com/appleton/camber/pkg/workspace/path"
+	"github.com/appleton/amber/pkg/workspace/path"
 )
 
 // lruCache implements a thread-safe LRU cache for storing boolean values

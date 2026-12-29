@@ -9,7 +9,7 @@ import { RemoteTerminals } from "./remoteTerminals";
 // RPC server never sees unrelated window "message" traffic (browser
 // extensions, iframes) and helper messages never leak to other listeners.
 
-import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
+import { webviewCommandForHelperNotification } from "@amber/rpc/assistant";
 
 import { recoverSession, type SessionRecovery } from "./deviceSession";
 import {
@@ -20,7 +20,7 @@ import {
 } from "./ownedStream";
 import { RemoteRpcError, WsRpc, type WsRpcStatus } from "./wsRpc";
 
-// Structurally identical to @camber/assistant's WebviewRPCListener runtime
+// Structurally identical to @amber/assistant's WebviewRPCListener runtime
 // prop (Pick<Window, ...>); declared here so this transport package does not
 // depend on the whole assistant UI package for one type alias.
 export type WebviewRPCListener = Pick<Window, "addEventListener" | "removeEventListener">;
@@ -166,7 +166,7 @@ export class RemoteHost {
     // socket is dead — drop it so the reconnect path takes over.
     if (this.#probing) return;
     this.#probing = true;
-    const probe = this.#rpc.call("camber/hello", { ping: "keepalive" });
+    const probe = this.#rpc.call("amber/hello", { ping: "keepalive" });
     const timeout = new Promise((_, reject) =>
       setTimeout(() => reject(new Error("timeout")), 4000),
     );
@@ -218,7 +218,7 @@ export class RemoteHost {
   // alone can't authenticate the socket. A dead session cookie previously
   // wedged this path in a 401 retry loop ("Offline — retrying…" forever);
   // now it recovers with the device token and retries once.
-  async #resolveWsUrl(): Promise<string> {
+  async #resolveWsUrl(): Promise<{ url: string; rpcNamespace: string | undefined }> {
     let resp = await fetch("/api/ws-ticket", { credentials: "same-origin" });
     if (resp.status === 401 || resp.status === 403) {
       if ((await this.#recoverAuth()).status !== "recovered") {
@@ -227,8 +227,9 @@ export class RemoteHost {
       resp = await fetch("/api/ws-ticket", { credentials: "same-origin" });
     }
     if (!resp.ok) throw new Error(`ws-ticket ${resp.status}`);
-    const { ticket, conversationCapability } = (await resp.json()) as {
+    const { ticket, conversationCapability, rpcNamespace } = (await resp.json()) as {
       ticket: string;
+      rpcNamespace?: string;
       conversationCapability?: unknown;
     };
     try {
@@ -256,7 +257,10 @@ export class RemoteHost {
       throw error;
     }
     const wsProto = location.protocol === "https:" ? "wss" : "ws";
-    return `${wsProto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}&conversationProtocol=${this.#conversationCapability.protocolVersion}`;
+    return {
+      url: `${wsProto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}&conversationProtocol=${this.#conversationCapability.protocolVersion}`,
+      rpcNamespace,
+    };
   }
 
   // Fetch a file's bytes from the helper's session-gated /api/file endpoint,
@@ -325,27 +329,27 @@ export class RemoteHost {
       case "jsonrpc": {
         const rpcMethod = args[0] as string;
         if (
-          rpcMethod === "camber/conversation/unsubscribe" &&
+          rpcMethod === "amber/conversation/unsubscribe" &&
           typeof (args[1] as { subscriptionId?: unknown })?.subscriptionId === "string"
         )
           this.#retireDeliveries((args[1] as { subscriptionId: string }).subscriptionId);
-        if (rpcMethod.startsWith("camber/conversation/")) {
+        if (rpcMethod.startsWith("amber/conversation/")) {
           return await this.#rpc.callOnOpenSocket(
             rpcMethod,
-            rpcMethod === "camber/conversation/subscribeV2"
+            rpcMethod === "amber/conversation/subscribeV2"
               ? negotiateSubscription(args[1], this.#conversationCapability)
               : args[1],
           );
         }
-        if (rpcMethod.startsWith("camber/acp/session/"))
+        if (rpcMethod.startsWith("amber/acp/session/"))
           throw new Error("Use conversation protocol v2");
         return await this.#rpc.call(rpcMethod, args[1]);
       }
       case "jsonrpcNotify": {
         const rpcMethod = args[0] as string;
         if (
-          rpcMethod.startsWith("camber/acp/session/") ||
-          rpcMethod.startsWith("camber/conversation/")
+          rpcMethod.startsWith("amber/acp/session/") ||
+          rpcMethod.startsWith("amber/conversation/")
         ) {
           throw new Error("Conversation operations require a v2 request");
         }
@@ -369,7 +373,7 @@ export class RemoteHost {
         return undefined;
       }
       case "showInfoMessage":
-        console.info("camber:", args[0]);
+        console.info("amber:", args[0]);
         return undefined;
 
       case "createAssistantTerminal":
@@ -499,7 +503,7 @@ export class RemoteHost {
   #dispatchHelperNotification(method: string, params: unknown, isCurrent: () => boolean): void {
     // Terminal output and conversation streams are scoped to the current socket.
     if (!isCurrent()) return;
-    if (method === "camber/primary/resync") {
+    if (method === "amber/primary/resync") {
       const id = (params as { subscriptionId?: unknown } | null)?.subscriptionId;
       this.#retireDeliveries(typeof id === "string" ? id : undefined);
       void this.#callWebview("conversationResyncRequired", [params], isCurrent).catch(() => {
@@ -524,7 +528,7 @@ export class RemoteHost {
     void this.#callWebview(
       command,
       [params],
-      method.startsWith("camber/conversation/") || command === "jsonrpcNotify"
+      method.startsWith("amber/conversation/") || command === "jsonrpcNotify"
         ? isCurrent
         : undefined,
     );

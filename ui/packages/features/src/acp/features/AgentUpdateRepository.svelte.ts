@@ -1,5 +1,5 @@
-import type { NativeProviderOffer } from "@camber/helperapi/schemas";
-import type { ACPAgentServerConfig, ACPAgentServers, HostClient } from "@camber/rpc";
+import type { NativeProviderOffer } from "@amber/helperapi/schemas";
+import type { ACPAgentServerConfig, ACPAgentServers, HostClient } from "@amber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
 import {
@@ -83,7 +83,7 @@ export class ACPAgentUpdateRepository {
     this.checkingNative = true;
     const generation = ++this.nativeGeneration;
     try {
-      const { offers } = await this.api.camberAcpNavCheckNativeProviders({});
+      const { offers } = await this.api.amberAcpNavCheckNativeProviders({});
       if (generation !== this.nativeGeneration || !offers) return;
       const restarts = this.nativeOffers.filter((o) => o.action === "restart");
       this.nativeOffers = [
@@ -144,7 +144,7 @@ export class ACPAgentUpdateRepository {
     try {
       if (offer.action !== "restart") {
         this.stage = "downloading";
-        const result = await this.api.camberAcpNavInstallNativeProvider(offer);
+        const result = await this.api.amberAcpNavInstallNativeProvider(offer);
         if (!result.installed) throw new Error("The CLI installation did not complete.");
         if (offer.action === "install") {
           this.nativeOffers = this.nativeOffers.filter(
@@ -279,7 +279,7 @@ export class ACPAgentUpdateRepository {
         const mode = installMode(update.agent, update.nextConfig);
         this.stage = mode === "binary" ? "downloading" : "installing";
         await remoteAgentSettingsCall(this.rpc, "updateAgentServer", { agentServer: normalized });
-        const state = await this.api.camberAcpNavListAgentServers({});
+        const state = await this.api.amberAcpNavListAgentServers({});
         this.applyAgentServers((state.agentServers ?? {}) as ACPAgentServers);
         await this.options.sessionRepo.agents.refreshCachedConfig(normalized, "/", { fresh: true });
         this.refresh();
@@ -425,7 +425,7 @@ export class ACPAgentUpdateRepository {
 
     try {
       await Promise.all([
-        this.api.camberAcpNavInstallAgentServer({
+        this.api.amberAcpNavInstallAgentServer({
           agentServer: agent.id,
           config: $state.snapshot(config) as ACPAgentServerConfig,
         }),
@@ -442,7 +442,7 @@ export async function remoteAgentSettingsCall(
   action: "updateAgentServer" | "saveCustomAgentServer",
   params: object,
 ): Promise<object> {
-  const method = `camber/app/${action}`;
+  const method = `amber/app/${action}`;
   try {
     return await (rpc as HostClient).jsonrpc(method, params);
   } catch (error) {

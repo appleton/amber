@@ -1,4 +1,4 @@
-import type { ACPAgentServers } from "@camber/rpc";
+import type { ACPAgentServers } from "@amber/rpc";
 import { DEFAULT_AGENT_SERVER } from "../../../../agentServers";
 import type { AcpAgentRegistryRepository } from "../../../../features/AgentRegistryRepository.svelte";
 import type { ACPChatSessionScope } from "../../../../features/ChatSessionScope.svelte";

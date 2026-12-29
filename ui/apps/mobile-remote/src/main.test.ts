@@ -6,9 +6,9 @@ const { mount, negotiate, panel } = vi.hoisted(() => ({
   panel: vi.fn(),
 }));
 vi.mock("svelte", () => ({ mount }));
-vi.mock("@camber/assistant", () => ({ init: vi.fn(), MobilePanel: panel }));
-vi.mock("@camber/features/acp", () => ({ appState: { update: vi.fn() } }));
-vi.mock("@camber/remote-client", () => ({
+vi.mock("@amber/assistant", () => ({ init: vi.fn(), MobilePanel: panel }));
+vi.mock("@amber/features/acp", () => ({ appState: { update: vi.fn() } }));
+vi.mock("@amber/remote-client", () => ({
   adoptHandoffDeviceToken: vi.fn(),
   RemoteHost: class {
     getConversationCapability = negotiate;

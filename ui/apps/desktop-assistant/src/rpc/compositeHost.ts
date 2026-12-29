@@ -1,5 +1,5 @@
-import { RemoteTerminals } from "@camber/remote-client";
-import type { ACPAgentServerConfig, ACPAgentServers, OpenAcpChatOptions } from "@camber/rpc";
+import { RemoteTerminals } from "@amber/remote-client";
+import type { ACPAgentServerConfig, ACPAgentServers, OpenAcpChatOptions } from "@amber/rpc";
 import type { RemoteSession } from "./helperBridge";
 import type { DesktopFileTree, DesktopHost } from "./host";
 
@@ -114,9 +114,9 @@ export interface RemoteWindowPort {
   webview?: { events: EventTarget; remoteSession: RemoteSession; ready(): void };
 }
 
-const prefix = "camber/workspaceFiles/";
+const prefix = "amber/workspaceFiles/";
 
-const listAgentServers = "camber/acpNav/listAgentServers";
+const listAgentServers = "amber/acpNav/listAgentServers";
 
 function remoteAgentConfig(config: ACPAgentServerConfig): ACPAgentServerConfig {
   if (config.type !== "registry") {
@@ -284,9 +284,9 @@ export class CompositeHost {
   handleNotification(method: string, params: unknown): boolean {
     if (this.disposed) return false;
     if (this.terminals.notification(method, params)) return true;
-    if (method !== "camber/workspaceFiles/didChange") return false;
+    if (method !== "amber/workspaceFiles/didChange") return false;
     this.events.dispatchEvent(
-      new CustomEvent("camber:desktop-file-tree-changed", { detail: params }),
+      new CustomEvent("amber:desktop-file-tree-changed", { detail: params }),
     );
     return true;
   }
@@ -297,11 +297,11 @@ export class CompositeHost {
 
   private refreshRoots(roots: string[]) {
     this.events.dispatchEvent(
-      new CustomEvent("camber:desktop-file-tree-changed", {
+      new CustomEvent("amber:desktop-file-tree-changed", {
         detail: { resync: true, changes: roots.map((path) => ({ path, type: 2 })) },
       }),
     );
-    this.events.dispatchEvent(new Event("camber:desktop-git-changed"));
+    this.events.dispatchEvent(new Event("amber:desktop-git-changed"));
   }
 
   private file(path: string, viewerRoot?: unknown) {
@@ -435,10 +435,10 @@ export class CompositeHost {
       case "jsonrpcNotify": {
         const name = args[0] as string;
         if (
-          !name.startsWith("camber/") ||
-          name.startsWith("camber/conversation/") ||
-          name.startsWith("camber/primary/") ||
-          name.startsWith("camber/acp/session/")
+          !name.startsWith("amber/") ||
+          name.startsWith("amber/conversation/") ||
+          name.startsWith("amber/primary/") ||
+          name.startsWith("amber/acp/session/")
         )
           throw new RemoteActionUnavailable(name);
         return this.remote.notify(name, args[1] as object);
@@ -447,10 +447,10 @@ export class CompositeHost {
         const name = args[0] as string;
         const params = (args[1] ?? {}) as Record<string, unknown>;
         if (
-          name === "camber/acpNav/setAgentServers" ||
-          name === "camber/acpNav/checkNativeProviders" ||
-          name === "camber/acpNav/installNativeProvider" ||
-          name === "camber/acpNav/installAgentServer"
+          name === "amber/acpNav/setAgentServers" ||
+          name === "amber/acpNav/checkNativeProviders" ||
+          name === "amber/acpNav/installNativeProvider" ||
+          name === "amber/acpNav/installAgentServer"
         ) {
           throw new RemoteActionUnavailable(name);
         }
@@ -460,10 +460,10 @@ export class CompositeHost {
           return remoteAgentSettings(result as Parameters<typeof remoteAgentSettings>[0]);
         }
         if (
-          name === "camber/app/installAgentServer" ||
-          name === "camber/app/removeAgentServer" ||
-          name === "camber/app/setDefaultAgentServer" ||
-          name === "camber/app/setAgentDefaultConfigOption"
+          name === "amber/app/installAgentServer" ||
+          name === "amber/app/removeAgentServer" ||
+          name === "amber/app/setDefaultAgentServer" ||
+          name === "amber/app/setAgentDefaultConfigOption"
         ) {
           const { state, config, ...fields } = result as {
             state: Parameters<typeof remoteAgentSettings>[0];
@@ -478,9 +478,9 @@ export class CompositeHost {
         return result;
       }
       case "mcpOAuthCallback":
-        return this.remote.request("camber/mcpOAuthCallback", { url: args[0] });
+        return this.remote.request("amber/mcpOAuthCallback", { url: args[0] });
       default:
-        return this.remote.request("camber/" + method, args[0] as object);
+        return this.remote.request("amber/" + method, args[0] as object);
     }
   }
 
@@ -542,7 +542,7 @@ export class CompositeHost {
           throw new RemoteActionUnavailable(method);
         const i = method === "openPathWithOpener" ? 2 : 1;
         this.events.dispatchEvent(
-          new CustomEvent("camber:desktop-open-file-tab", {
+          new CustomEvent("amber:desktop-open-file-tab", {
             detail: { path, line: args[i], column: args[i + 1] },
             cancelable: true,
           }),

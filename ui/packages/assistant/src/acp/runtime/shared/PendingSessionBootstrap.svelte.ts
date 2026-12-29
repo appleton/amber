@@ -68,7 +68,7 @@ export class PendingSessionBootstrap {
         agentServer,
         inputs.pendingConversationId(),
       ).conversationId;
-      (globalThis as { __camberStartupDiag?: (event: string) => void }).__camberStartupDiag?.(
+      (globalThis as { __amberStartupDiag?: (event: string) => void }).__amberStartupDiag?.(
         "boot.draftSessionCreated",
       );
     });

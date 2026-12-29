@@ -29,50 +29,50 @@ use crate::updater::DesktopUpdaterState;
 const ASSISTANT_CONFIG_FILE_NAME: &str = "assistant-v2.json";
 const ASSISTANT_CONFIG_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v2.json";
-pub const SETTINGS_CHANGED_EVENT: &str = "camber:desktop-settings-changed";
-pub const OPEN_SETTINGS_PANEL_EVENT: &str = "camber:desktop-open-settings-panel";
-pub const NEW_CONVERSATION_EVENT: &str = "camber:desktop-new-conversation";
-pub const NEW_PROJECT_EVENT: &str = "camber:desktop-new-project";
-pub const OPEN_IN_IDE_EVENT: &str = "camber:desktop-open-in-ide";
-pub const DEEP_LINK_EVENT: &str = "camber:desktop-deep-link";
-pub const NEW_TAB_EVENT: &str = "camber:desktop-new-tab";
-pub const CLOSE_TAB_EVENT: &str = "camber:desktop-close-tab";
-pub const REOPEN_CLOSED_TAB_EVENT: &str = "camber:desktop-reopen-closed-tab";
-pub const OPEN_FILE_TAB_EVENT: &str = "camber:desktop-open-file-tab";
-pub const SELECT_PREVIOUS_TAB_EVENT: &str = "camber:desktop-select-previous-tab";
-pub const SELECT_NEXT_TAB_EVENT: &str = "camber:desktop-select-next-tab";
-pub const SPLIT_RIGHT_EVENT: &str = "camber:desktop-split-right";
-pub const SPLIT_DOWN_EVENT: &str = "camber:desktop-split-down";
-pub const TOGGLE_LEFT_SIDEBAR_EVENT: &str = "camber:desktop-toggle-left-sidebar";
-pub const TOGGLE_RIGHT_SIDEBAR_EVENT: &str = "camber:desktop-toggle-right-sidebar";
-pub const TOGGLE_BOTTOM_PANEL_EVENT: &str = "camber:desktop-toggle-bottom-panel";
-pub const SAVE_LAYOUT_AS_DEFAULT_EVENT: &str = "camber:desktop-save-layout-as-default";
-pub const CHECK_FOR_UPDATES_EVENT: &str = "camber:desktop-check-for-updates";
-pub const NAVIGATE_BACK_EVENT: &str = "camber:desktop-navigate-back";
-pub const NAVIGATE_FORWARD_EVENT: &str = "camber:desktop-navigate-forward";
-pub const OPEN_SETTINGS_MENU_ID: &str = "camber-open-settings";
-pub const CHECK_FOR_UPDATES_MENU_ID: &str = "camber-check-for-updates";
-pub const CHANGELOG_MENU_ID: &str = "camber-changelog";
-pub const OPEN_HELPER_LOGS_MENU_ID: &str = "camber-open-helper-logs";
-pub const SET_SYSTEM_THEME_MENU_ID: &str = "camber-set-system-theme";
-pub const SET_LIGHT_THEME_MENU_ID: &str = "camber-set-light-theme";
-pub const SET_DARK_THEME_MENU_ID: &str = "camber-set-dark-theme";
-pub const NEW_CONVERSATION_MENU_ID: &str = "camber-new-conversation";
-pub const NEW_PROJECT_MENU_ID: &str = "camber-new-project";
-pub const OPEN_IN_IDE_MENU_ID: &str = "camber-open-in-ide";
-pub const NEW_TAB_MENU_ID: &str = "camber-new-tab";
-pub const CLOSE_TAB_MENU_ID: &str = "camber-close-tab";
-pub const REOPEN_CLOSED_TAB_MENU_ID: &str = "camber-reopen-closed-tab";
-pub const SELECT_PREVIOUS_TAB_MENU_ID: &str = "camber-select-previous-tab";
-pub const SELECT_NEXT_TAB_MENU_ID: &str = "camber-select-next-tab";
-pub const SPLIT_RIGHT_MENU_ID: &str = "camber-split-right";
-pub const SPLIT_DOWN_MENU_ID: &str = "camber-split-down";
-pub const TOGGLE_LEFT_SIDEBAR_MENU_ID: &str = "camber-toggle-left-sidebar";
-pub const TOGGLE_RIGHT_SIDEBAR_MENU_ID: &str = "camber-toggle-right-sidebar";
-pub const TOGGLE_BOTTOM_PANEL_MENU_ID: &str = "camber-toggle-bottom-panel";
-pub const SAVE_LAYOUT_AS_DEFAULT_MENU_ID: &str = "camber-save-layout-as-default";
-pub const NAVIGATE_BACK_MENU_ID: &str = "camber-navigate-back";
-pub const NAVIGATE_FORWARD_MENU_ID: &str = "camber-navigate-forward";
+pub const SETTINGS_CHANGED_EVENT: &str = "amber:desktop-settings-changed";
+pub const OPEN_SETTINGS_PANEL_EVENT: &str = "amber:desktop-open-settings-panel";
+pub const NEW_CONVERSATION_EVENT: &str = "amber:desktop-new-conversation";
+pub const NEW_PROJECT_EVENT: &str = "amber:desktop-new-project";
+pub const OPEN_IN_IDE_EVENT: &str = "amber:desktop-open-in-ide";
+pub const DEEP_LINK_EVENT: &str = "amber:desktop-deep-link";
+pub const NEW_TAB_EVENT: &str = "amber:desktop-new-tab";
+pub const CLOSE_TAB_EVENT: &str = "amber:desktop-close-tab";
+pub const REOPEN_CLOSED_TAB_EVENT: &str = "amber:desktop-reopen-closed-tab";
+pub const OPEN_FILE_TAB_EVENT: &str = "amber:desktop-open-file-tab";
+pub const SELECT_PREVIOUS_TAB_EVENT: &str = "amber:desktop-select-previous-tab";
+pub const SELECT_NEXT_TAB_EVENT: &str = "amber:desktop-select-next-tab";
+pub const SPLIT_RIGHT_EVENT: &str = "amber:desktop-split-right";
+pub const SPLIT_DOWN_EVENT: &str = "amber:desktop-split-down";
+pub const TOGGLE_LEFT_SIDEBAR_EVENT: &str = "amber:desktop-toggle-left-sidebar";
+pub const TOGGLE_RIGHT_SIDEBAR_EVENT: &str = "amber:desktop-toggle-right-sidebar";
+pub const TOGGLE_BOTTOM_PANEL_EVENT: &str = "amber:desktop-toggle-bottom-panel";
+pub const SAVE_LAYOUT_AS_DEFAULT_EVENT: &str = "amber:desktop-save-layout-as-default";
+pub const CHECK_FOR_UPDATES_EVENT: &str = "amber:desktop-check-for-updates";
+pub const NAVIGATE_BACK_EVENT: &str = "amber:desktop-navigate-back";
+pub const NAVIGATE_FORWARD_EVENT: &str = "amber:desktop-navigate-forward";
+pub const OPEN_SETTINGS_MENU_ID: &str = "amber-open-settings";
+pub const CHECK_FOR_UPDATES_MENU_ID: &str = "amber-check-for-updates";
+pub const CHANGELOG_MENU_ID: &str = "amber-changelog";
+pub const OPEN_HELPER_LOGS_MENU_ID: &str = "amber-open-helper-logs";
+pub const SET_SYSTEM_THEME_MENU_ID: &str = "amber-set-system-theme";
+pub const SET_LIGHT_THEME_MENU_ID: &str = "amber-set-light-theme";
+pub const SET_DARK_THEME_MENU_ID: &str = "amber-set-dark-theme";
+pub const NEW_CONVERSATION_MENU_ID: &str = "amber-new-conversation";
+pub const NEW_PROJECT_MENU_ID: &str = "amber-new-project";
+pub const OPEN_IN_IDE_MENU_ID: &str = "amber-open-in-ide";
+pub const NEW_TAB_MENU_ID: &str = "amber-new-tab";
+pub const CLOSE_TAB_MENU_ID: &str = "amber-close-tab";
+pub const REOPEN_CLOSED_TAB_MENU_ID: &str = "amber-reopen-closed-tab";
+pub const SELECT_PREVIOUS_TAB_MENU_ID: &str = "amber-select-previous-tab";
+pub const SELECT_NEXT_TAB_MENU_ID: &str = "amber-select-next-tab";
+pub const SPLIT_RIGHT_MENU_ID: &str = "amber-split-right";
+pub const SPLIT_DOWN_MENU_ID: &str = "amber-split-down";
+pub const TOGGLE_LEFT_SIDEBAR_MENU_ID: &str = "amber-toggle-left-sidebar";
+pub const TOGGLE_RIGHT_SIDEBAR_MENU_ID: &str = "amber-toggle-right-sidebar";
+pub const TOGGLE_BOTTOM_PANEL_MENU_ID: &str = "amber-toggle-bottom-panel";
+pub const SAVE_LAYOUT_AS_DEFAULT_MENU_ID: &str = "amber-save-layout-as-default";
+pub const NAVIGATE_BACK_MENU_ID: &str = "amber-navigate-back";
+pub const NAVIGATE_FORWARD_MENU_ID: &str = "amber-navigate-forward";
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const MAX_TEXT_FILE_BYTES: u64 = 5 * 1024 * 1024;
@@ -96,8 +96,8 @@ const MIN_TERMINAL_FONT_SIZE: u16 = 8;
 const MAX_TERMINAL_FONT_SIZE: u16 = 24;
 const MAX_TERMINAL_FONT_FAMILY_LEN: usize = 200;
 
-const ACP_NAV_GET_FILE_OPENER_METHOD: &str = "camber/acpNav/getFileOpener";
-const ACP_NAV_SET_FILE_OPENER_METHOD: &str = "camber/acpNav/setFileOpener";
+const ACP_NAV_GET_FILE_OPENER_METHOD: &str = "amber/acpNav/getFileOpener";
+const ACP_NAV_SET_FILE_OPENER_METHOD: &str = "amber/acpNav/setFileOpener";
 static CODE_FONT_FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
 
 // Upper bound on how long a file-opener read may wait on the helper before
@@ -669,11 +669,11 @@ pub fn open_path_with_opener(
 }
 
 fn native_providers_enabled() -> bool {
-    env::var("AMBER_NATIVE_PROVIDERS").as_deref() != Ok("0")
+    crate::identity::var("AMBER_NATIVE_PROVIDERS").as_deref() != Ok("0")
 }
 
 fn assistant_config_path() -> Result<PathBuf, String> {
-    let original = match env::var("CAMBER_ASSISTANT_CONFIG_PATH") {
+    let original = match crate::identity::var("AMBER_ASSISTANT_CONFIG_PATH") {
         Ok(path) if !path.is_empty() => PathBuf::from(path),
         _ => crate::config_directory::prepare(&default_config_home()?)
             .map_err(|err| format!("Unable to prepare config directory: {err}"))?
@@ -3096,7 +3096,7 @@ mod tests {
 
     fn unique_temp_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "camber-{name}-{}-{}",
+            "amber-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3118,7 +3118,7 @@ mod tests {
             .arg("-c")
             .arg("user.name=Amber Test")
             .arg("-c")
-            .arg("user.email=test@camber.local")
+            .arg("user.email=test@amber.local")
             .args(args)
             .output()
             .unwrap();
@@ -3148,22 +3148,22 @@ mod tests {
     #[test]
     fn rejects_non_browser_external_urls() {
         assert!(validate_external_url("file:///etc/passwd").is_err());
-        assert!(validate_external_url("camber://auth/callback").is_err());
+        assert!(validate_external_url("amber://auth/callback").is_err());
     }
 
     #[test]
     fn accepts_file_paths() {
         assert_eq!(
-            validate_file_path("/tmp/camber.txt").unwrap(),
-            PathBuf::from("/tmp/camber.txt")
+            validate_file_path("/tmp/amber.txt").unwrap(),
+            PathBuf::from("/tmp/amber.txt")
         );
     }
 
     #[test]
     fn accepts_file_urls() {
         assert_eq!(
-            validate_file_path("file:///tmp/camber.txt").unwrap(),
-            PathBuf::from("/tmp/camber.txt")
+            validate_file_path("file:///tmp/amber.txt").unwrap(),
+            PathBuf::from("/tmp/amber.txt")
         );
     }
 
@@ -3195,12 +3195,12 @@ mod tests {
 
     #[test]
     fn detects_image_mime_types() {
-        assert_eq!(image_mime_type("/tmp/camber.PNG"), Some("image/png"));
+        assert_eq!(image_mime_type("/tmp/amber.PNG"), Some("image/png"));
         assert_eq!(
-            image_mime_type("file:///tmp/camber.svg"),
+            image_mime_type("file:///tmp/amber.svg"),
             Some("image/svg+xml")
         );
-        assert_eq!(image_mime_type("/tmp/camber.txt"), None);
+        assert_eq!(image_mime_type("/tmp/amber.txt"), None);
     }
 
     #[cfg(target_os = "macos")]
@@ -3286,10 +3286,10 @@ mod tests {
     #[test]
     fn opens_media_files_with_default_app() {
         for path in [
-            "/tmp/camber.PNG",
-            "/tmp/camber.pdf",
-            "/tmp/camber.MP3",
-            "/tmp/camber.mov",
+            "/tmp/amber.PNG",
+            "/tmp/amber.pdf",
+            "/tmp/amber.MP3",
+            "/tmp/amber.mov",
         ] {
             assert!(should_open_with_default_app(&PathBuf::from(path)), "{path}");
         }
@@ -3298,9 +3298,9 @@ mod tests {
     #[test]
     fn keeps_source_files_on_configured_opener() {
         for path in [
-            "/tmp/camber.ts",
-            "/tmp/camber.rs",
-            "/tmp/camber.md",
+            "/tmp/amber.ts",
+            "/tmp/amber.rs",
+            "/tmp/amber.md",
             "/tmp/Makefile",
         ] {
             assert!(
@@ -3313,7 +3313,7 @@ mod tests {
     #[test]
     fn text_file_command_reads_existing_utf8_file() {
         let path = std::env::temp_dir().join(format!(
-            "camber-text-file-command-{}.txt",
+            "amber-text-file-command-{}.txt",
             std::process::id()
         ));
         fs::write(&path, "before").unwrap();
@@ -3385,7 +3385,7 @@ mod tests {
         let path = directory.path().join("example.txt");
         fs::write(&path, "before").unwrap();
         let file = fs::File::open(&path).unwrap();
-        let name = c"com.apple.camber-save-test";
+        let name = c"com.apple.amber-save-test";
         let value = b"preserved";
         assert_eq!(
             unsafe {
@@ -3422,7 +3422,7 @@ mod tests {
     #[test]
     fn text_file_command_rejects_binary_file() {
         let path = std::env::temp_dir().join(format!(
-            "camber-text-file-command-{}.bin",
+            "amber-text-file-command-{}.bin",
             std::process::id()
         ));
         fs::write(&path, [0, 1, 2, 3]).unwrap();
@@ -3436,7 +3436,7 @@ mod tests {
     #[test]
     fn text_file_command_reads_utf8_file_with_late_nul_byte() {
         let path = std::env::temp_dir().join(format!(
-            "camber-text-file-command-{}-late-nul.ts",
+            "amber-text-file-command-{}-late-nul.ts",
             std::process::id()
         ));
         let mut contents = "a".repeat(BINARY_SNIFF_BYTES);
@@ -3657,7 +3657,7 @@ mod tests {
             theme_preference_for_menu_id(SET_DARK_THEME_MENU_ID),
             Some(DesktopThemePreference::Dark)
         );
-        assert_eq!(theme_preference_for_menu_id("camber-other"), None);
+        assert_eq!(theme_preference_for_menu_id("amber-other"), None);
     }
 
     #[test]
@@ -4021,15 +4021,13 @@ mod tests {
 
     #[test]
     fn rejects_non_directory_paths_for_directory_openers() {
-        assert!(validate_existing_directory_path("/definitely/not/a/camber/dir").is_err());
+        assert!(validate_existing_directory_path("/definitely/not/a/amber/dir").is_err());
     }
 
     #[test]
     fn open_path_validation_accepts_existing_files_and_directories() {
-        let temp_root = std::env::temp_dir().join(format!(
-            "camber-open-path-validation-{}",
-            std::process::id()
-        ));
+        let temp_root =
+            std::env::temp_dir().join(format!("amber-open-path-validation-{}", std::process::id()));
         let dir_path = temp_root.join("project");
         let file_path = dir_path.join("README.md");
         fs::create_dir_all(&dir_path).unwrap();
@@ -4050,7 +4048,7 @@ mod tests {
     #[test]
     fn desktop_file_tree_lists_sorted_relative_paths() {
         let temp_root = std::env::temp_dir().join(format!(
-            "camber-file-tree-{}-{}",
+            "amber-file-tree-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4096,7 +4094,7 @@ mod tests {
     #[test]
     fn desktop_file_tree_hides_git_internals() {
         let temp_root = std::env::temp_dir().join(format!(
-            "camber-file-tree-git-{}-{}",
+            "amber-file-tree-git-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4137,7 +4135,7 @@ mod tests {
     #[test]
     fn desktop_file_tree_loads_one_directory_level_at_a_time() {
         let temp_root = std::env::temp_dir().join(format!(
-            "camber-file-tree-deferred-{}-{}",
+            "amber-file-tree-deferred-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4242,7 +4240,7 @@ mod tests {
     static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     const CONFIG_ENV_VARS: [&str; 5] = [
-        "CAMBER_ASSISTANT_CONFIG_PATH",
+        "AMBER_ASSISTANT_CONFIG_PATH",
         "AMBER_NATIVE_PROVIDERS",
         "XDG_CONFIG_HOME",
         "HOME",
@@ -4291,7 +4289,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let custom = root.path().join("custom/assistant.json");
         let config_home = root.path().join("config");
-        env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", &custom);
+        env::set_var("AMBER_ASSISTANT_CONFIG_PATH", &custom);
         env::set_var("XDG_CONFIG_HOME", &config_home);
         let current = custom.with_file_name(ASSISTANT_CONFIG_FILE_NAME);
         assert_eq!(assistant_config_path().unwrap(), current);
@@ -4316,7 +4314,7 @@ mod tests {
         );
 
         // An empty override falls through to the regular resolution.
-        env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", "");
+        env::set_var("AMBER_ASSISTANT_CONFIG_PATH", "");
         assert_eq!(
             assistant_config_path().unwrap(),
             config_home.join("amber").join(ASSISTANT_CONFIG_FILE_NAME)
@@ -4433,7 +4431,7 @@ mod tests {
     #[test]
     fn desktop_file_tree_parses_git_status_entries() {
         let context = DesktopFileTreeGitContext {
-            files_root: PathBuf::from("/tmp/camber-files-root"),
+            files_root: PathBuf::from("/tmp/amber-files-root"),
             worktree_relative_prefix: "project/".to_string(),
         };
         let output = b" M project/modified.txt\0A  project/added.txt\0 D project/deleted.txt\0R  project/renamed.txt\0project/old.txt\0?? project/untracked.txt\0!! project/ignored.log\0 M other/outside.txt\0";
@@ -4547,7 +4545,7 @@ mod tests {
         }
 
         let temp_root = std::env::temp_dir().join(format!(
-            "camber-file-tree-ignored-{}-{}",
+            "amber-file-tree-ignored-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

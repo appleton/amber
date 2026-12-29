@@ -1,16 +1,16 @@
-import type { IconName } from "@camber/components/icon";
+import type { IconName } from "@amber/components/icon";
 import type {
   GitHubPRDetailOutput,
   GitHubPRUrlOutput,
   GitHubWorktreeStatusesOutput,
-} from "@camber/helperapi";
+} from "@amber/helperapi";
 
 import type { ACPNavState } from "../../navTypes";
 import type { WorkspaceProgressEvent } from "./workspaceProgress";
 
 export type RemoteHostTransport = "tailscale" | "ssh";
 
-// Remote hosts are enrolled camber-helper instances on other machines. The
+// Remote hosts are enrolled amber-helper instances on other machines. The
 // enrolment credentials live in the desktop host, so the shared UI
 // only sees this narrow API, injected by the desktop app.
 export interface RemoteHost {

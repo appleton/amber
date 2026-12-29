@@ -1,4 +1,4 @@
-//! Runtime selection of the macOS app icon. CamberQA can tint the selected
+//! Runtime selection of the macOS app icon. AmberQA can tint the selected
 //! artwork so worktree instances are easy to identify in the Dock.
 
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ pub enum AppIconVariant {
 
 /// Apply the icon to the running app on AppKit's main thread.
 pub fn apply(app_handle: &AppHandle, variant: AppIconVariant) {
-    let color = std::env::var("CAMBERQA_DOCK_ICON_COLOR").ok();
+    let color = crate::identity::var("AMBERQA_DOCK_ICON_COLOR").ok();
     if let Err(err) = app_handle.run_on_main_thread(move || {
         platform::apply(variant, color.as_deref().filter(|color| !color.is_empty()))
     }) {
@@ -44,7 +44,7 @@ mod platform {
     use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
 
     /// The icon Tauri bundles, embedded so an unbundled `tauri dev` build — what
-    /// camberqa launches — still has artwork to tint.
+    /// amberqa launches — still has artwork to tint.
     const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
 
     const PLAIN_ICON_PNG: &[u8] = include_bytes!("../icons/icon-plain.png");

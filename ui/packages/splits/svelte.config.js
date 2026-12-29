@@ -1,3 +1,3 @@
-import config from "@camber/svelte-config";
+import config from "@amber/svelte-config";
 
 export default config;

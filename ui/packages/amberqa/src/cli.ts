@@ -1,3 +1,5 @@
+import { amberCommand, legacyCommand, legacyStateFile } from "./compat.js";
+import { parseWorktreeEnv } from "./worktree/slot.js";
 /**
  * AmberQA CLI — thin wrapper that talks to the persistent server.
  *
@@ -26,10 +28,11 @@ interface ServerState {
 }
 
 function getStateFile(): string {
-  if (process.env.CAMBERQA_STATE_FILE) return process.env.CAMBERQA_STATE_FILE;
-  const port = parseInt(process.env.CAMBERQA_PORT || "0", 10);
+  const explicitStateFile = process.env.AMBERQA_STATE_FILE ?? process.env.CAMBERQA_STATE_FILE;
+  if (explicitStateFile) return explicitStateFile;
+  const port = parseInt((process.env.AMBERQA_PORT ?? process.env.CAMBERQA_PORT) || "0", 10);
   const suffix = port ? `-${port}` : "";
-  return `/tmp/camberqa-server${suffix}.json`;
+  return `/tmp/amberqa-server${suffix}.json`;
 }
 
 function readState(): ServerState | null {
@@ -37,6 +40,8 @@ function readState(): ServerState | null {
 }
 
 function readStateFromFile(filePath: string): ServerState | null {
+  if (!fs.existsSync(filePath) && fs.existsSync(legacyStateFile(filePath)))
+    filePath = legacyStateFile(filePath);
   try {
     const data = JSON.parse(fs.readFileSync(filePath, "utf-8")) as Omit<ServerState, "stateFile">;
     if (
@@ -188,7 +193,7 @@ async function sendCommand(state: ServerState, command: string, args: string[]):
 }
 
 function stateFileForPort(port: number): string {
-  return `/tmp/camberqa-server-${port}.json`;
+  return `/tmp/amberqa-server-${port}.json`;
 }
 
 function isGitRepo(dir: string): boolean {
@@ -218,7 +223,7 @@ function findWorktreeEnvFile(startDir: string): string | null {
 function readWorktreeEnv(startDir: string): WorktreeEnv | null {
   const envFile = findWorktreeEnvFile(startDir);
   if (!envFile) return null;
-  return JSON.parse(fs.readFileSync(envFile, "utf-8")) as WorktreeEnv;
+  return parseWorktreeEnv(fs.readFileSync(envFile, "utf-8"));
 }
 
 function consumeTargetFlag(args: string[]): { target?: "desktop"; args: string[] } {
@@ -235,14 +240,15 @@ function consumeTargetFlag(args: string[]): { target?: "desktop"; args: string[]
 }
 
 async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
-  // CAMBERQA_STATE_FILE is the explicit per-invocation override (it is what
-  // `amberqa desktop env` prints). CAMBERQA_PORT alone is NOT an
+  // AMBERQA_STATE_FILE is the explicit per-invocation override (it is what
+  // `amberqa desktop env` prints). AMBERQA_PORT alone is NOT an
   // override inside a worktree: shells spawned from an amberqa-launched app
   // inherit it, and it points at the instance that spawned the shell — which
   // may be a different worktree entirely.
-  if (!target && process.env.CAMBERQA_STATE_FILE) return;
+  if (!target && (process.env.AMBERQA_STATE_FILE ?? process.env.CAMBERQA_STATE_FILE)) return;
 
-  const startDir = process.env.CAMBERQA_CALLER_CWD || process.cwd();
+  const startDir =
+    (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd();
   let env = readWorktreeEnv(startDir);
 
   // A slot can be reclaimed by another worktree after a missed teardown, which
@@ -265,9 +271,10 @@ async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
   }
 
   if (!env) {
-    const inherited = process.env.CAMBERQA_PORT
-      ? ` (ignoring CAMBERQA_PORT=${process.env.CAMBERQA_PORT} — likely inherited from the app that spawned this shell; set CAMBERQA_STATE_FILE to override explicitly)`
-      : "";
+    const inherited =
+      (process.env.AMBERQA_PORT ?? process.env.CAMBERQA_PORT)
+        ? ` (ignoring AMBERQA_PORT=${process.env.AMBERQA_PORT ?? process.env.CAMBERQA_PORT} — likely inherited from the app that spawned this shell; set AMBERQA_STATE_FILE to override explicitly)`
+        : "";
     const gitInfo = detectGitWorktreeInfo(startDir);
     if (!gitInfo) {
       // The main workspace keeps the default state-file behavior, but a
@@ -314,8 +321,8 @@ async function applyTargetEnvironment(target?: "desktop"): Promise<void> {
     selected = healthy[0] ?? candidates[0];
   }
 
-  process.env.CAMBERQA_PORT = String(selected.port);
-  process.env.CAMBERQA_STATE_FILE = stateFileForPort(selected.port);
+  process.env.AMBERQA_PORT = String(selected.port);
+  process.env.AMBERQA_STATE_FILE = stateFileForPort(selected.port);
   process.env.VITE_DEV_PORT = String(
     selected.target === "desktop" ? env.ports.desktopVite : env.ports.vite,
   );
@@ -472,7 +479,13 @@ Refs:
   const state = await requireServer();
   for (const cmd of commands) {
     // Existing QA servers use the original command name on the wire.
-    await sendCommand(state, cmd.command === "focusAmber" ? "focusCamber" : cmd.command, cmd.args);
+    await sendCommand(
+      state,
+      state.stateFile.includes("/camberqa-")
+        ? legacyCommand(amberCommand(cmd.command))
+        : amberCommand(cmd.command),
+      cmd.args,
+    );
   }
 }
 

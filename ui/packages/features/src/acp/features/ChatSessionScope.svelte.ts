@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { waiting } from "@camber/lib/async-state";
+import { waiting } from "@amber/lib/async-state";
 import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
 import { createACPChatWorkingDirectory } from "../chatWorkspaces";
@@ -405,7 +405,7 @@ export class ACPChatSessionScopeWriter {
   async selectPendingChat() {
     const id = this.pendingConversationId;
     if (!id || this.isChat) return;
-    const cwd = await createACPChatWorkingDirectory(id, this.host.api.camberAcpNavCreateChat);
+    const cwd = await createACPChatWorkingDirectory(id, this.host.api.amberAcpNavCreateChat);
     if (this.pendingConversationId === id)
       this.createSession(cwd, this.selectedAgentServer, id, { isChat: true, moveDraft: true });
   }

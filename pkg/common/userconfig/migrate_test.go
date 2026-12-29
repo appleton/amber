@@ -13,6 +13,8 @@ import (
 	"github.com/adrg/xdg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/appleton/amber/pkg/common/identity"
 )
 
 func TestMigratePreservesLegacyDirectory(t *testing.T) {
@@ -39,8 +41,8 @@ func TestMigratePreservesLegacyDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Symlink("settings.yaml", filepath.Join(legacy, "relative-link")))
 	require.NoError(t, Migrate())
-	assert.Equal(t, current, CamberDirectory())
-	assert.Equal(t, filepath.Join(current, "assistant.json"), CamberConfigFile("assistant.json"))
+	assert.Equal(t, current, AmberDirectory())
+	assert.Equal(t, filepath.Join(current, "assistant.json"), AmberConfigFile("assistant.json"))
 	after, err := os.Stat(current)
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(before, after), "move preserves directory metadata and open handles")
@@ -170,7 +172,7 @@ func TestMigrateUsesXDGOrHomeOnly(t *testing.T) {
 }
 
 func TestMigrateConcurrentProcesses(t *testing.T) {
-	if home := os.Getenv("AMBER_TEST_MIGRATION_HOME"); home != "" {
+	if home := identity.Getenv("AMBER_TEST_MIGRATION_HOME"); home != "" {
 		require.NoError(t, migrateDirectory(home))
 		return
 	}

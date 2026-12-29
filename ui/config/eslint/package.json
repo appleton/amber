@@ -1,5 +1,5 @@
 {
-  "name": "@camber/eslint-config",
+  "name": "@amber/eslint-config",
   "version": "2.3.53",
   "private": true,
   "description": "Common eslint configuration",
@@ -28,7 +28,7 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
     "eslint": "catalog:",
     "eslint-plugin-svelte": "catalog:",
@@ -37,8 +37,8 @@
     "typescript-eslint": "catalog:"
   },
   "devDependencies": {
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
     "prettier": "catalog:",
     "typescript": "catalog:"
   }

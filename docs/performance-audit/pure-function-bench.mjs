@@ -1,5 +1,5 @@
 // Synthetic CPU scaling probe; these are Node/V8 timings, not UI frame timings.
-// Build @camber/components first, then run with node from any directory.
+// Build @amber/components first, then run with node from any directory.
 import {
   chunkSettledMarkdown,
   segmentStreamingMarkdown,

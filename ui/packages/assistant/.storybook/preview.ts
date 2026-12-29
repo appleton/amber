@@ -1,6 +1,6 @@
-import { Providers } from "@camber/components/storybook";
-import { AcpProvider } from "@camber/features/acp";
-import { definePreviewConfig } from "@camber/storybook-config";
+import { Providers } from "@amber/components/storybook";
+import { AcpProvider } from "@amber/features/acp";
+import { definePreviewConfig } from "@amber/storybook-config";
 import AppStateDecorator from "./AppStateDecorator.svelte";
 import ElicitationDecorator from "./ElicitationDecorator.svelte";
 import "./globals.css";

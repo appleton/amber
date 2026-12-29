@@ -1,4 +1,4 @@
-import type { RemoteHostSetupEvent } from "@camber/features/acp";
+import type { RemoteHostSetupEvent } from "@amber/features/acp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { tauriRemoteHostsApi } from "./remoteHostsApi";
@@ -72,7 +72,7 @@ it("reads the remote composer catalog through the narrow native operation", asyn
   await expect(workspaces.listAgents("remote")).resolves.toEqual(catalog);
   expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
     hostId: "remote",
-    method: "camber/acpNav/listAgents",
+    method: "amber/acpNav/listAgents",
     params: {},
   });
 });
@@ -88,7 +88,7 @@ it("verifies only the selected agent and preserves the narrow native failure", a
   await expect(workspaces.verifyAgent("remote", "codex")).rejects.toEqual(failure);
   expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
     hostId: "remote",
-    method: "camber/acpNav/verifyAgent",
+    method: "amber/acpNav/verifyAgent",
     params: { agentServer: "codex" },
   });
 });
@@ -108,7 +108,7 @@ describe("host project transfers", () => {
     });
     await expect(workspaces.list("host")).resolves.toMatchObject({ homeDirectory: "/home/build" });
     await workspaces.list("host", { requestKeychainAccess: true });
-    const request = { hostId: "host", method: "camber/acpNav/list", params: {} };
+    const request = { hostId: "host", method: "amber/acpNav/list", params: {} };
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["project_host_call", request],
       ["project_host_call", { ...request, requestKeychainAccess: true }],
@@ -121,7 +121,7 @@ describe("host project transfers", () => {
     await expect(workspaces.revision?.("remote", checkout.workspaceId)).resolves.toEqual(revision);
     expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
       hostId: "remote",
-      method: "camber/acpNav/workspaceRevision",
+      method: "amber/acpNav/workspaceRevision",
       params: { workspaceId: checkout.workspaceId },
     });
   });
@@ -164,7 +164,7 @@ describe("host project transfers", () => {
     channel.onmessage(event);
     expect(onProgress).toHaveBeenCalledTimes(2);
     expect(vi.mocked(invoke).mock.calls).toEqual([
-      ["project_host_call", { hostId: sourceHostId, method: "camber/acpNav/list", params: {} }],
+      ["project_host_call", { hostId: sourceHostId, method: "amber/acpNav/list", params: {} }],
       [
         "transfer_git_workspace",
         {
@@ -182,7 +182,7 @@ describe("host project transfers", () => {
     await expect(imported.verify()).resolves.toBe(false);
     expect(invoke).toHaveBeenLastCalledWith("project_host_call", {
       hostId: destinationHostId,
-      method: "camber/acpNav/verifyWorkspaceImport",
+      method: "amber/acpNav/verifyWorkspaceImport",
       params: { ...result, requestId },
     });
   });

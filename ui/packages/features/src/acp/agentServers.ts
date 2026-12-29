@@ -1,4 +1,4 @@
-import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
+import type { ACPAgentServerConfig, ACPAgentServers } from "@amber/rpc";
 
 export const DEFAULT_AGENT_SERVER = "poolside";
 export const LEGACY_DEFAULT_AGENT_SERVER = "default";
@@ -6,18 +6,18 @@ const LEGACY_SELF_PLACEHOLDERS = new Set(["{{SELF}}", "{{$SELF}}"]);
 
 export function resolveAgentServers(agentServers?: ACPAgentServers | null): ACPAgentServers {
   const input = agentServers ?? {};
-  const configuredCamber = input[DEFAULT_AGENT_SERVER] ?? input[LEGACY_DEFAULT_AGENT_SERVER];
-  const shouldUseConfiguredCamber =
-    configuredCamber?.command && !LEGACY_SELF_PLACEHOLDERS.has(configuredCamber.command);
+  const configuredAmber = input[DEFAULT_AGENT_SERVER] ?? input[LEGACY_DEFAULT_AGENT_SERVER];
+  const shouldUseConfiguredAmber =
+    configuredAmber?.command && !LEGACY_SELF_PLACEHOLDERS.has(configuredAmber.command);
   const resolved: ACPAgentServers = {};
   if (
-    configuredCamber &&
-    (shouldUseConfiguredCamber || configuredCamber.type === "registry" || configuredCamber.binary)
+    configuredAmber &&
+    (shouldUseConfiguredAmber || configuredAmber.type === "registry" || configuredAmber.binary)
   ) {
-    resolved[DEFAULT_AGENT_SERVER] = shouldUseConfiguredCamber
-      ? configuredCamber
+    resolved[DEFAULT_AGENT_SERVER] = shouldUseConfiguredAmber
+      ? configuredAmber
       : {
-          ...configuredCamber,
+          ...configuredAmber,
           command: "",
           args: undefined,
         };

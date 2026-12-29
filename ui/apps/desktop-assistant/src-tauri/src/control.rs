@@ -19,9 +19,9 @@ impl ControlState {
         #[cfg(unix)]
         if let Some(server) = self.server.lock().unwrap().as_ref() {
             let mut env = vec![
-                ("CAMBER_INSTANCE_ID".into(), server.instance_id.clone()),
+                ("AMBER_INSTANCE_ID".into(), server.instance_id.clone()),
                 (
-                    "CAMBER_CONTROL_DIR".into(),
+                    "AMBER_CONTROL_DIR".into(),
                     server.discovery_dir.to_string_lossy().into_owned(),
                 ),
             ];
@@ -51,7 +51,7 @@ impl ControlState {
         }
         // A desktop launched from an existing agent must never pass that
         // agent's instance identity through when its own endpoint is unavailable.
-        vec![("CAMBER_INSTANCE_ID".into(), String::new())]
+        vec![("AMBER_INSTANCE_ID".into(), String::new())]
     }
 
     pub(crate) fn shutdown(&self) {
@@ -104,6 +104,7 @@ mod unix {
         pub(super) discovery_dir: PathBuf,
         socket_path: PathBuf,
         discovery_path: PathBuf,
+        legacy_discovery_path: Option<PathBuf>,
         stop: Arc<AtomicBool>,
     }
 
@@ -111,9 +112,9 @@ mod unix {
         pub(super) fn start(app: AppHandle) -> io::Result<Self> {
             let discovery_dir = discovery_dir()?;
             let uid = unsafe { libc::geteuid() };
-            let socket_dir = PathBuf::from(format!("/tmp/camber-control-{uid}"));
+            let socket_dir = PathBuf::from(format!("/tmp/amber-control-{uid}"));
             let version = app.package_info().version.to_string();
-            Self::bind(
+            let mut server = Self::bind(
                 &discovery_dir,
                 &socket_dir,
                 &version,
@@ -125,7 +126,7 @@ mod unix {
                             .state::<crate::helper::HelperState>()
                             .control_readiness()
                             .await;
-                        if matches!(method, "camber/control/handshake" | "camber/control/status") {
+                        if matches!(method, "amber/control/handshake" | "amber/control/status") {
                             let mut status = identity.clone();
                             status["helperReady"] = json!(helper_ready);
                             status["notificationBridgeReady"] = json!(bridge_ready);
@@ -160,7 +161,15 @@ mod unix {
                     }
                     })
                 },
-            )
+            )?;
+            if crate::identity::var_os("AMBER_CONTROL_DIR").is_none() {
+                let legacy = legacy_discovery_dir()?;
+                private_dir(&legacy)?;
+                let path = legacy.join(format!("{}.json", server.instance_id));
+                std::os::unix::fs::symlink(&server.discovery_path, &path)?;
+                server.legacy_discovery_path = Some(path);
+            }
+            Ok(server)
         }
 
         fn bind(
@@ -191,6 +200,7 @@ mod unix {
                 discovery_dir: discovery_dir.to_path_buf(),
                 socket_path,
                 discovery_path,
+                legacy_discovery_path: None,
                 stop: stop.clone(),
             };
             // Publish discovery only after bind succeeds. A unique random identity
@@ -206,7 +216,7 @@ mod unix {
             fs::rename(&temporary_path, &server.discovery_path)?;
             let dispatch = Arc::new(dispatch);
             thread::Builder::new()
-                .name("camber-control".into())
+                .name("amber-control".into())
                 .spawn(move || {
                     let active = Arc::new(AtomicUsize::new(0));
                     while !stop.load(Ordering::Acquire) {
@@ -237,7 +247,7 @@ mod unix {
                                 // A fixed connection limit and bounded reads prevent a
                                 // local client from allocating unbounded workers or frames.
                                 if let Err(error) = thread::Builder::new()
-                                    .name("camber-control-client".into())
+                                    .name("amber-control-client".into())
                                     .spawn(move || {
                                         let _guard = ConnectionGuard(active);
                                         let _ = serve(stream, &identity, &*dispatch);
@@ -266,6 +276,9 @@ mod unix {
     impl Drop for Server {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
+            if let Some(path) = &self.legacy_discovery_path {
+                let _ = fs::remove_file(path);
+            }
             let _ = fs::remove_file(&self.discovery_path);
             let _ = fs::remove_file(self.discovery_path.with_extension("tmp"));
             let _ = fs::remove_file(&self.socket_path);
@@ -280,9 +293,21 @@ mod unix {
     }
 
     fn discovery_dir() -> io::Result<PathBuf> {
-        if let Some(path) = std::env::var_os("CAMBER_CONTROL_DIR") {
+        if let Some(path) = crate::identity::var_os("AMBER_CONTROL_DIR") {
             return Ok(PathBuf::from(path));
         }
+        let home = std::env::var_os("HOME")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is unavailable"))?;
+        #[cfg(target_os = "macos")]
+        return Ok(PathBuf::from(home).join("Library/Application Support/amber/control"));
+        #[cfg(not(target_os = "macos"))]
+        return Ok(std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(home).join(".local/state"))
+            .join("amber/control"));
+    }
+
+    fn legacy_discovery_dir() -> io::Result<PathBuf> {
         let home = std::env::var_os("HOME")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is unavailable"))?;
         #[cfg(target_os = "macos")]
@@ -382,10 +407,13 @@ mod unix {
                 return Ok(());
             }
             let response = match serde_json::from_slice::<Value>(&frame) {
-                Ok(request) => match validate(&request, identity) {
-                    Ok(()) => dispatch(request, identity),
-                    Err(response) => response,
-                },
+                Ok(mut request) => {
+                    crate::identity::protocol(&mut request, false);
+                    match validate(&request, identity) {
+                        Ok(()) => dispatch(request, identity),
+                        Err(response) => response,
+                    }
+                }
                 Err(_) => failure(Value::Null, -32700, "Invalid JSON"),
             };
             write_response(&mut stream, &response)?;
@@ -406,11 +434,11 @@ mod unix {
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
         if !matches!(
             method,
-            "camber/control/handshake" | "camber/control/status" | "camber/control/dispatch"
+            "amber/control/handshake" | "amber/control/status" | "amber/control/dispatch"
         ) {
             return Err(failure(id, -32601, "Control method not found"));
         }
-        if method != "camber/control/handshake"
+        if method != "amber/control/handshake"
             && request.get("instanceId") != identity.get("instanceId")
         {
             return Err(failure(
@@ -446,19 +474,19 @@ mod unix {
         #[test]
         fn requests_require_identity_and_only_expose_control_methods() {
             let identity = json!({"instanceId":"expected"});
-            assert!(validate(&request("camber/control/dispatch"), &identity).is_ok());
-            let mut stale = request("camber/control/dispatch");
+            assert!(validate(&request("amber/control/dispatch"), &identity).is_ok());
+            let mut stale = request("amber/control/dispatch");
             stale["instanceId"] = json!("stale");
             assert_eq!(
                 validate(&stale, &identity).unwrap_err()["error"]["code"],
                 -32001
             );
             assert_eq!(
-                validate(&request("camber/jsonrpc/request"), &identity).unwrap_err()["error"]
+                validate(&request("amber/jsonrpc/request"), &identity).unwrap_err()["error"]
                     ["code"],
                 -32601
             );
-            let mut handshake = request("camber/control/handshake");
+            let mut handshake = request("amber/control/handshake");
             handshake.as_object_mut().unwrap().remove("instanceId");
             assert!(validate(&handshake, &identity).is_ok());
         }
@@ -479,7 +507,7 @@ mod unix {
                 serde_json::from_str::<Value>(&line).unwrap()["error"]["code"],
                 -32700
             );
-            write_response(&mut client, &request("camber/control/handshake")).unwrap();
+            write_response(&mut client, &request("amber/control/handshake")).unwrap();
             line.clear();
             reader.read_line(&mut line).unwrap();
             assert_eq!(
@@ -521,7 +549,7 @@ mod unix {
             thread::sleep(Duration::from_millis(150));
             write_response(
                 &mut client,
-                &json!({"jsonrpc":"2.0","id":1,"method":"camber/control/handshake"}),
+                &json!({"jsonrpc":"2.0","id":1,"method":"amber/control/handshake"}),
             )
             .unwrap();
             let mut response = String::new();
@@ -568,7 +596,7 @@ mod unix {
                     .unwrap();
                 write_response(
                     &mut client,
-                    &json!({"jsonrpc":"2.0","id":1,"method":"camber/control/handshake"}),
+                    &json!({"jsonrpc":"2.0","id":1,"method":"amber/control/handshake"}),
                 )
                 .unwrap();
                 let mut response = String::new();

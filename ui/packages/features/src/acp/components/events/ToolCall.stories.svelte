@@ -17,8 +17,8 @@
       title: "Read README.md",
       kind: "read",
       status: "completed",
-      locations: [{ path: "/Users/poolie/camber/assistant/README.md" }],
-      rawInput: { path: "/Users/poolie/camber/assistant/README.md" },
+      locations: [{ path: "/Users/poolie/amber/assistant/README.md" }],
+      rawInput: { path: "/Users/poolie/amber/assistant/README.md" },
       rawOutput: { lines: 42 },
       content: [
         {

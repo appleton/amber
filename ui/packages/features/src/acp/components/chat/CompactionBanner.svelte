@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Spinner } from "@camber/components/spinner";
+  import { Spinner } from "@amber/components/spinner";
   import { slide } from "svelte/transition";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
 

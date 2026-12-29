@@ -1,4 +1,4 @@
-import { camberAcpNavList } from "@camber/helperapi";
+import { amberAcpNavList } from "@amber/helperapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
 import type { OwnedAgentServices } from "../owned/agentServices";
@@ -10,12 +10,12 @@ import {
 } from "./HistoryRepository.svelte";
 import { ACPLocalHistoryRepositoryWriter } from "./LocalHistoryRepository.svelte";
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberAcpNavList: vi.fn(),
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
+  amberAcpNavList: vi.fn(),
 }));
 
-const navListMock = vi.mocked(camberAcpNavList);
+const navListMock = vi.mocked(amberAcpNavList);
 
 // Nav state with every listed session archived, so they all appear in the
 // archive view.
@@ -53,8 +53,8 @@ const historyPage: Awaited<ReturnType<History>> = {
       title: "Native chat",
       updatedAt: "2026-03-30T10:00:00Z",
       _meta: {
-        "camber/source": "native_session",
-        "camber/read_only": false,
+        "amber/source": "native_session",
+        "amber/read_only": false,
       },
     },
     {
@@ -63,10 +63,10 @@ const historyPage: Awaited<ReturnType<History>> = {
       title: "Agentic conversation",
       updatedAt: "2026-03-30T09:00:00Z",
       _meta: {
-        "camber/source": "conversation",
-        "camber/read_only": true,
-        "camber/conversation_id": "agentic",
-        "camber/conversation_kind": "agentic",
+        "amber/source": "conversation",
+        "amber/read_only": true,
+        "amber/conversation_id": "agentic",
+        "amber/conversation_kind": "agentic",
       },
     },
     {
@@ -75,10 +75,10 @@ const historyPage: Awaited<ReturnType<History>> = {
       title: "Legacy chat",
       updatedAt: "2026-03-30T08:00:00Z",
       _meta: {
-        "camber/source": "conversation",
-        "camber/read_only": true,
-        "camber/conversation_id": "legacy",
-        "camber/conversation_kind": "legacy",
+        "amber/source": "conversation",
+        "amber/read_only": true,
+        "amber/conversation_id": "legacy",
+        "amber/conversation_kind": "legacy",
       },
     },
   ],

@@ -1,5 +1,5 @@
 import type { ContentBlock, EmbeddedResourceResource } from "@agentclientprotocol/sdk";
-import { basename } from "@camber/lib/path";
+import { basename } from "@amber/lib/path";
 
 export interface PromptContentOptions {
   supportsEmbeddedContext: boolean;

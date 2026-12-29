@@ -1,5 +1,5 @@
 {
-  "name": "@camber/splits",
+  "name": "@amber/splits",
   "version": "2.3.53",
   "private": true,
   "description": "Svelte split-pane tab controller and view components.",
@@ -22,7 +22,7 @@
     "!dist/**/*.test.*"
   ],
   "scripts": {
-    "build": "CAMBER_SKIP_STORYBOOK_VITE=1 svelte-package --input src --tsconfig tsconfig.build.json",
+    "build": "AMBER_SKIP_STORYBOOK_VITE=1 svelte-package --input src --tsconfig tsconfig.build.json",
     "build:storybook": "storybook build --stats-json",
     "check:format": "prettier . --check --cache --ignore-path ../../.gitignore",
     "check:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}'",
@@ -31,9 +31,9 @@
     "fix:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}' --fix",
     "prepublishOnly": "turbo build",
     "storybook": "storybook dev -p 6009",
-    "test": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run",
-    "test:unit": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
-    "test:unit:watch": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
+    "test": "AMBER_SKIP_STORYBOOK_VITE=1 vitest run",
+    "test:unit": "AMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
+    "test:unit:watch": "AMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
     "test:watch": "vitest"
   },
   "lint-staged": {
@@ -42,16 +42,16 @@
     ]
   },
   "dependencies": {
-    "@camber/components": "workspace:*"
+    "@amber/components": "workspace:*"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/storybook-config": "workspace:*",
-    "@camber/svelte-config": "workspace:*",
-    "@camber/tailwind-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/storybook-config": "workspace:*",
+    "@amber/svelte-config": "workspace:*",
+    "@amber/tailwind-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@chromatic-com/storybook": "catalog:",
     "@storybook/addon-a11y": "catalog:",
     "@storybook/addon-svelte-csf": "catalog:",

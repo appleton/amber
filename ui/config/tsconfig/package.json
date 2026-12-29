@@ -1,5 +1,5 @@
 {
-  "name": "@camber/tsconfig",
+  "name": "@amber/tsconfig",
   "version": "2.3.53",
   "private": true,
   "description": "Common typescript configuration",
@@ -17,9 +17,9 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "devDependencies": {
-    "@camber/prettier-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
     "prettier": "catalog:"
   }
 }

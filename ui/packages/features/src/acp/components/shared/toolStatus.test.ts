@@ -150,7 +150,7 @@ EOF
     const tool = {
       kind: "execute",
       title: 'Change directory and greet: cd ./ && echo "hello"',
-      _meta: { "camber/permission_command_heads": ["cd", "echo"] },
+      _meta: { "amber/permission_command_heads": ["cd", "echo"] },
       rawInput: { cmd: 'cd ./ && echo "hello"', commands: ["cd"] },
     } as const;
 

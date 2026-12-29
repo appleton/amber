@@ -4,7 +4,7 @@
     DisplayProvider,
     EnvironmentProvider,
     LogProvider,
-  } from "@camber/components/providers";
+  } from "@amber/components/providers";
   import { vi } from "vitest";
   import { setACPAgentRegistryContext } from "../../features/AgentRegistryRepository.svelte";
   import { _setACPContextForTests } from "../../features/SessionRepository.svelte";

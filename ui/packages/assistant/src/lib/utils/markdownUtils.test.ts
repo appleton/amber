@@ -1,4 +1,4 @@
-import { encodeMarkdownHtmlEntries, sanitizeMarkdownHtml } from "@camber/components/markdown";
+import { encodeMarkdownHtmlEntries, sanitizeMarkdownHtml } from "@amber/components/markdown";
 import { describe, expect, it } from "vitest";
 
 describe("encodeMarkdownHtmlEntries", () => {

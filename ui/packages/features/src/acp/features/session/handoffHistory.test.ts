@@ -1,4 +1,4 @@
-import type { ACPNavConversationLeg } from "@camber/helperapi/schemas";
+import type { ACPNavConversationLeg } from "@amber/helperapi/schemas";
 import { describe, expect, it } from "vitest";
 import { TurnMaterializer } from "../../TurnMaterializer";
 import { handoffSnapshotEvent } from "../../codexNotice";

@@ -1,3 +1,4 @@
+import { legacyMethod, ProtocolPeer, protocolValue } from "@amber/lib/identity";
 // Minimal JSON-RPC 2.0 client over a WebSocket, matching the wire format of
 // the helper's remote access endpoint (one JSON object per text frame,
 // bidirectional requests/notifications).
@@ -44,7 +45,7 @@ export const CONNECTION_LOST_MESSAGE = "connection to desktop lost";
 export interface WsRpcOptions {
   // Resolves the WebSocket URL, fetching a fresh single-use auth ticket each
   // time (tickets expire quickly, so this runs before every connect attempt).
-  resolveUrl: () => Promise<string>;
+  resolveUrl: () => Promise<string | { url: string; rpcNamespace?: string }>;
   onNotification: NotificationHandler;
   onRequest?: RequestHandler;
   onStatusChange?: (status: WsRpcStatus) => void;
@@ -52,6 +53,7 @@ export interface WsRpcOptions {
 
 export class WsRpc {
   #ws: WebSocket | null = null;
+  #peer = new ProtocolPeer();
   #nextId = 1;
   #pending = new Map<number, Pending>();
   // Frames queued while the socket is connecting; flushed on open. Without this
@@ -120,7 +122,13 @@ export class WsRpc {
 
     let url: string;
     try {
-      url = await this.#opts.resolveUrl();
+      const resolved = await this.#opts.resolveUrl();
+      if (typeof resolved === "string") {
+        url = resolved;
+      } else {
+        url = resolved.url;
+        this.#peer.legacy = resolved.rpcNamespace !== "amber";
+      }
     } catch {
       // Ticket fetch failed (e.g. session expired); back off and retry.
       this.#connecting = false;
@@ -143,7 +151,8 @@ export class WsRpc {
       this.#opts.onStatusChange?.("open");
       const queued = this.#outbox;
       this.#outbox = [];
-      for (const frame of queued) ws.send(frame);
+      for (const frame of queued)
+        ws.send(JSON.stringify(protocolValue(JSON.parse(frame), this.#peer.legacy)));
     };
     const isCurrent = () => this.#ws === ws && ws.readyState === WebSocket.OPEN;
     ws.onmessage = (event) => {
@@ -185,7 +194,7 @@ export class WsRpc {
     if (typeof data !== "string") return;
     let msg: any;
     try {
-      msg = JSON.parse(data);
+      msg = protocolValue(JSON.parse(data));
     } catch {
       return;
     }
@@ -242,13 +251,16 @@ export class WsRpc {
     if (this.#closed) return;
     const frame = JSON.stringify(msg);
     if (this.#ws?.readyState === WebSocket.OPEN) {
-      this.#ws.send(frame);
+      this.#ws.send(JSON.stringify(protocolValue(JSON.parse(frame), this.#peer.legacy)));
     } else {
       this.#outbox.push(frame);
     }
   }
 
   call(method: string, params: unknown): Promise<unknown> {
+    return this.#peer.call((m, p) => this.#call(m, p), method, params as object);
+  }
+  #call(method: string, params: unknown): Promise<unknown> {
     if (this.#closed) return Promise.reject(new Error("Connection closed"));
     const id = this.#nextId++;
     const promise = new Promise<unknown>((resolve, reject) => {
@@ -261,6 +273,17 @@ export class WsRpc {
   // Owned requests belong to the negotiated socket. A later socket must
   // subscribe anew from the consumer's last applied cursor.
   callOnOpenSocket(method: string, params: unknown): Promise<unknown> {
+    const socket = this.#ws;
+    return this.#peer.call(
+      (m, p) => {
+        if (socket !== this.#ws) return Promise.reject(new Error(CONNECTION_LOST_MESSAGE));
+        return this.#callOnOpenSocket(m, p);
+      },
+      method,
+      params as object,
+    );
+  }
+  #callOnOpenSocket(method: string, params: unknown): Promise<unknown> {
     const ws = this.#ws;
     if (ws?.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error(CONNECTION_LOST_MESSAGE));
@@ -278,6 +301,10 @@ export class WsRpc {
   }
 
   notify(method: string, params: unknown): void {
-    this.#send({ jsonrpc: "2.0", method, params });
+    this.#send({
+      jsonrpc: "2.0",
+      method: this.#peer.legacy ? legacyMethod(method) : method,
+      params: protocolValue(params, this.#peer.legacy),
+    });
   }
 }

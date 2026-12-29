@@ -1,4 +1,4 @@
-import type { GitHubWorktreeStatus } from "@camber/helperapi";
+import type { GitHubWorktreeStatus } from "@amber/helperapi";
 import { SvelteMap } from "svelte/reactivity";
 import { extractErrorMessage } from "../../errors";
 import type { ACPConversationRepository } from "../../features/ConversationRepository.svelte";

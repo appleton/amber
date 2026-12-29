@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import type { VideoFrame } from "./videoFrame";
 
   interface Props {
@@ -40,8 +40,8 @@
       <img
         src={image ?? frame}
         {alt}
-        data-camber-image-path={path}
-        data-camber-image-name={name}
+        data-amber-image-path={path}
+        data-amber-image-name={name}
         class="size-full object-cover"
         onerror={() => (failed = true)}
       />

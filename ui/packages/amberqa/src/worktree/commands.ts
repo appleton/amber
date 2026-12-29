@@ -14,6 +14,7 @@ import {
   findWorktreeEnv,
   findWorktreeRoot,
   listSlots,
+  parseWorktreeEnv,
   releaseSlot,
   slotOwnerId,
   updateSlotOwner,
@@ -63,7 +64,10 @@ function startManagedProcess(
   cwd: string,
   env: Record<string, string>,
 ): void {
-  const worktreeRoot = env.CAMBERQA_CALLER_CWD || process.env.CAMBERQA_CALLER_CWD || cwd;
+  const worktreeRoot =
+    env.AMBERQA_CALLER_CWD ||
+    (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) ||
+    cwd;
   const tsx = resolveTsx(worktreeRoot);
   const child = spawn(tsx, [CLI_PATH, "manage", "run", "--name", name, "--cwd", cwd, ...command], {
     cwd,
@@ -127,9 +131,9 @@ function ensureDesktopDependenciesBuilt(worktreeRoot: string): void {
   }
 
   console.log(
-    "[worktree] Desktop dependencies not built — running pnpm turbo build -F @camber/desktop-assistant^...",
+    "[worktree] Desktop dependencies not built — running pnpm turbo build -F @amber/desktop-assistant^...",
   );
-  execFileSync("pnpm", ["turbo", "build", "-F", "@camber/desktop-assistant^..."], {
+  execFileSync("pnpm", ["turbo", "build", "-F", "@amber/desktop-assistant^..."], {
     cwd: worktreeRoot,
     stdio: "inherit",
   });
@@ -223,7 +227,8 @@ async function waitForProcess(
 }
 
 function resolveWorktreeId(): string {
-  const startDir = process.env.CAMBERQA_CALLER_CWD || process.cwd();
+  const startDir =
+    (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd();
   const gitInfo = detectGitWorktreeInfo(startDir);
   if (gitInfo) return gitInfo.id;
 
@@ -238,7 +243,8 @@ function isMainWorkspace(id: string): boolean {
 function resolveWorktreeRoot(): string {
   const detected = findWorktreeRoot();
   if (detected) return detected;
-  if (process.env.CAMBERQA_CALLER_CWD) return process.env.CAMBERQA_CALLER_CWD;
+  const callerCwd = process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD;
+  if (callerCwd) return callerCwd;
 
   try {
     return execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -265,8 +271,8 @@ function cleanupDesktopOrphans(slot: number): void {
     const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
     if (!match) continue;
     const [, , pgidRaw, command] = match;
-    if (!command.includes("camberqa-tauri-") || !command.includes(".json")) continue;
-    const configPath = command.match(/\/[^ ]*camberqa-tauri-[^ ]+\.json/)?.[0];
+    if (!/(?:amberqa|camberqa)-tauri-/.test(command) || !command.includes(".json")) continue;
+    const configPath = command.match(/\/[^ ]*(?:amberqa|camberqa)-tauri-[^ ]+\.json/)?.[0];
     if (!configPath) continue;
     try {
       const config = JSON.parse(fs.readFileSync(configPath, "utf-8")) as {
@@ -330,7 +336,7 @@ async function worktreeUp(args: string[], target: "desktop" = "desktop"): Promis
       : `[worktree] Claimed slot ${slot} for ${id}`,
   );
   console.log(
-    `[worktree] Ports — Desktop Vite: ${ports.desktopVite}, Mobile Vite: ${ports.mobileVite}, API: 8889, Desktop AmberQA: ${ports.desktopCamberQA}, Remote: ${ports.remote}`,
+    `[worktree] Ports — Desktop Vite: ${ports.desktopVite}, Mobile Vite: ${ports.mobileVite}, API: 8889, Desktop AmberQA: ${ports.desktopAmberQA}, Remote: ${ports.remote}`,
   );
   if (opts.agentMode) {
     console.log(`[worktree] Amber agent mode: ${opts.agentMode}`);
@@ -341,17 +347,17 @@ async function worktreeUp(args: string[], target: "desktop" = "desktop"): Promis
   const selectedAmberQAPort = targetAmberQAPort(slot, target);
   const env: Record<string, string> = {
     VITE_DEV_PORT: String(selectedVitePort),
-    CAMBERQA_PORT: String(selectedAmberQAPort),
-    CAMBERQA_PORT_START: String(selectedAmberQAPort),
-    CAMBER_WORKTREE_SLOT: String(slot),
-    CAMBER_WORKTREE_ID: isMain ? id : (opts.worktreeName ?? id),
+    AMBERQA_PORT: String(selectedAmberQAPort),
+    AMBERQA_PORT_START: String(selectedAmberQAPort),
+    AMBER_WORKTREE_SLOT: String(slot),
+    AMBER_WORKTREE_ID: isMain ? id : (opts.worktreeName ?? id),
   };
   // Clear stale server state and profile dirs, but never while the server for
   // this target is still alive (re-running `up` reuses it).
   const serverName = `desktop-s${slot}`;
   if (!isManagedAlive(serverName)) {
     try {
-      fs.unlinkSync(`/tmp/camberqa-server-${selectedAmberQAPort}.json`);
+      fs.unlinkSync(`/tmp/amberqa-server-${selectedAmberQAPort}.json`);
     } catch {}
   }
 
@@ -376,19 +382,19 @@ async function desktopUp(
   cleanupDesktopOrphans(slot);
 
   // Pin the per-slot remote-access env explicitly: shells spawned by another
-  // instance's helper leak that instance's CAMBER_REMOTE_* values (e.g. the
+  // instance's helper leak that instance's AMBER_REMOTE_* values (e.g. the
   // main desktop's dev-server URL on 5179), and helper.rs treats a pre-set
   // value as a deliberate override — so without the pin, this desktop's
   // helper would proxy the mobile UI to the wrong slot's vite.
-  env.CAMBER_REMOTE_PORT = String(ports.remote);
-  env.CAMBER_REMOTE_DEV_SERVER = `http://127.0.0.1:${ports.mobileVite}`;
-  env.CAMBER_REMOTE_STATIC = path.join(worktreeRoot, "ui/apps/mobile-remote/dist");
+  env.AMBER_REMOTE_PORT = String(ports.remote);
+  env.AMBER_REMOTE_DEV_SERVER = `http://127.0.0.1:${ports.mobileVite}`;
+  env.AMBER_REMOTE_STATIC = path.join(worktreeRoot, "ui/apps/mobile-remote/dist");
   if (opts.color) {
-    env.CAMBERQA_DESKTOP_COLOR = opts.color;
-    env.VITE_CAMBERQA_COLOR = opts.color;
+    env.AMBERQA_DESKTOP_COLOR = opts.color;
+    env.VITE_AMBERQA_COLOR = opts.color;
   }
   if (opts.worktreeName) {
-    env.VITE_CAMBERQA_WORKTREE_NAME = opts.worktreeName;
+    env.VITE_AMBERQA_WORKTREE_NAME = opts.worktreeName;
   }
 
   const desktopAppDir = path.join(worktreeRoot, "ui/apps/desktop-assistant");
@@ -429,7 +435,7 @@ async function desktopUp(
   } else {
     startManagedProcess(
       mobileViteName,
-      ["pnpm", "-F", "@camber/mobile-remote", "dev"],
+      ["pnpm", "-F", "@amber/mobile-remote", "dev"],
       worktreeRoot,
       env,
     );
@@ -439,7 +445,7 @@ async function desktopUp(
   if (isManagedAlive(desktopName)) {
     console.log(`[worktree] ${desktopName} already running — reusing it.`);
   } else {
-    await ensurePortFree(ports.desktopCamberQA, "Desktop AmberQA");
+    await ensurePortFree(ports.desktopAmberQA, "Desktop AmberQA");
     startManagedProcess(
       desktopName,
       [
@@ -460,7 +466,7 @@ async function desktopUp(
   try {
     await waitForProcess(desktopName, {
       timeoutMs: 90_000,
-      healthUrl: `http://localhost:${ports.desktopCamberQA}/health`,
+      healthUrl: `http://localhost:${ports.desktopAmberQA}/health`,
       stableMs: 2000,
     });
     const desktopState = readState(desktopName);
@@ -490,11 +496,13 @@ async function worktreeDown(target: "desktop", args: string[]): Promise<void> {
   const all = args.includes("--all");
   const targets: Array<"desktop"> = all ? ["desktop"] : [target];
   const worktreeRoot = realpathSafe(resolveWorktreeRoot());
-  const envFile = findWorktreeEnv(process.env.CAMBERQA_CALLER_CWD || process.cwd());
+  const envFile = findWorktreeEnv(
+    (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd(),
+  );
   let env: WorktreeEnv | null = null;
   if (envFile) {
     try {
-      env = JSON.parse(fs.readFileSync(envFile, "utf-8"));
+      env = parseWorktreeEnv(fs.readFileSync(envFile, "utf-8"));
     } catch {}
   }
 
@@ -543,7 +551,7 @@ async function worktreeDown(target: "desktop", args: string[]): Promise<void> {
     // fast instead of finding a dead server's state.
     for (const t of targets) {
       try {
-        fs.unlinkSync(`/tmp/camberqa-server-${targetAmberQAPort(slot, t)}.json`);
+        fs.unlinkSync(`/tmp/amberqa-server-${targetAmberQAPort(slot, t)}.json`);
       } catch {}
     }
   }
@@ -580,7 +588,9 @@ async function worktreeDown(target: "desktop", args: string[]): Promise<void> {
 }
 
 async function worktreeStatus(): Promise<void> {
-  const envFile = findWorktreeEnv(process.env.CAMBERQA_CALLER_CWD || process.cwd());
+  const envFile = findWorktreeEnv(
+    (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd(),
+  );
   const detected = detectWorktree();
 
   if (!envFile && !detected) {
@@ -589,7 +599,7 @@ async function worktreeStatus(): Promise<void> {
       `Ports — Desktop Vite: 5177, Mobile Vite: 5179, API: 8889, Desktop AmberQA: 9505, Remote: 8737`,
     );
   } else if (envFile) {
-    const env: WorktreeEnv = JSON.parse(fs.readFileSync(envFile, "utf-8"));
+    const env: WorktreeEnv = parseWorktreeEnv(fs.readFileSync(envFile, "utf-8"));
     console.log(`Worktree: ${env.id}`);
     console.log(`Slot: ${env.slot}`);
     const owner = slotOwnerId(env.slot);
@@ -602,7 +612,7 @@ async function worktreeStatus(): Promise<void> {
     // Older .worktree-env.json files predate the remote/mobileVite ports.
     const slotPorts = portsForSlot(env.slot);
     console.log(
-      `Ports — Desktop Vite: ${env.ports.desktopVite}, Mobile Vite: ${env.ports.mobileVite ?? slotPorts.mobileVite}, API: 8889, Desktop AmberQA: ${env.ports.desktopCamberQA}, Remote: ${env.ports.remote ?? slotPorts.remote}`,
+      `Ports — Desktop Vite: ${env.ports.desktopVite}, Mobile Vite: ${env.ports.mobileVite ?? slotPorts.mobileVite}, API: 8889, Desktop AmberQA: ${env.ports.desktopAmberQA}, Remote: ${env.ports.remote ?? slotPorts.remote}`,
     );
     console.log(`Agent mode override: ${env.agentMode ?? "none"}`);
   }
@@ -618,21 +628,23 @@ async function worktreeStatus(): Promise<void> {
       const ports = portsForSlot(s.slot);
       const status = s.alive ? "alive" : "dead";
       console.log(
-        `  Slot ${s.slot}: ${s.id} (PID ${s.pid}, ${status}) — VSCodeVite:${ports.vite} DesktopVite:${ports.desktopVite} MobileVite:${ports.mobileVite} API:8889 VSCodeAmberQA:${ports.camberqa} DesktopAmberQA:${ports.desktopCamberQA} Remote:${ports.remote}`,
+        `  Slot ${s.slot}: ${s.id} (PID ${s.pid}, ${status}) — VSCodeVite:${ports.vite} DesktopVite:${ports.desktopVite} MobileVite:${ports.mobileVite} API:8889 VSCodeAmberQA:${ports.amberqa} DesktopAmberQA:${ports.desktopAmberQA} Remote:${ports.remote}`,
       );
     }
   }
 }
 
 function worktreeEnvCmd(): void {
-  const envFile = findWorktreeEnv(process.env.CAMBERQA_CALLER_CWD || process.cwd());
+  const envFile = findWorktreeEnv(
+    (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd(),
+  );
   const detected = detectWorktree();
 
   let slot: number;
   let id: string;
 
   if (envFile) {
-    const env: WorktreeEnv = JSON.parse(fs.readFileSync(envFile, "utf-8"));
+    const env: WorktreeEnv = parseWorktreeEnv(fs.readFileSync(envFile, "utf-8"));
     slot = env.slot;
     id = env.id;
   } else if (detected) {
@@ -645,16 +657,16 @@ function worktreeEnvCmd(): void {
 
   const ports = portsForSlot(slot);
 
-  console.log(`export CAMBER_WORKTREE_SLOT=${slot}`);
-  console.log(`export CAMBER_WORKTREE_ID=${id}`);
+  console.log(`export AMBER_WORKTREE_SLOT=${slot}`);
+  console.log(`export AMBER_WORKTREE_ID=${id}`);
   console.log(`export VITE_DEV_PORT=${ports.vite}`);
   console.log(`export DESKTOP_VITE_DEV_PORT=${ports.desktopVite}`);
-  console.log(`export CAMBERQA_PORT=${ports.camberqa}`);
-  console.log(`export DESKTOP_CAMBERQA_PORT=${ports.desktopCamberQA}`);
-  console.log(`export CAMBERQA_PORT_START=${ports.camberqa}`);
-  console.log(`export CAMBERQA_STATE_FILE=/tmp/camberqa-server-${ports.camberqa}.json`);
-  console.log(`export CAMBER_REMOTE_PORT=${ports.remote}`);
-  console.log(`export CAMBER_MOBILE_VITE_PORT=${ports.mobileVite}`);
+  console.log(`export AMBERQA_PORT=${ports.amberqa}`);
+  console.log(`export DESKTOP_AMBERQA_PORT=${ports.desktopAmberQA}`);
+  console.log(`export AMBERQA_PORT_START=${ports.amberqa}`);
+  console.log(`export AMBERQA_STATE_FILE=/tmp/amberqa-server-${ports.amberqa}.json`);
+  console.log(`export AMBER_REMOTE_PORT=${ports.remote}`);
+  console.log(`export AMBER_MOBILE_VITE_PORT=${ports.mobileVite}`);
 }
 
 export async function handleTargetCommand(target: "desktop", args: string[]): Promise<void> {

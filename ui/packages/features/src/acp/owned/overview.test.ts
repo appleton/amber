@@ -1,10 +1,10 @@
-import { initializeStatefulModule } from "@camber/helperapi";
+import { initializeStatefulModule } from "@amber/helperapi";
 import type {
   ConversationOverviewResult,
   ConversationOverviewSummary,
   ConversationPendingApproval,
   ConversationRespond,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { describe, expect, it, vi } from "vitest";
 import { ElicitationRepository } from "../../elicitation/ElicitationRepository.svelte";
 import { ACPConversationRepositoryWriter } from "../features/ConversationRepository.svelte";
@@ -446,7 +446,7 @@ describe("owned navigation", () => {
     const created = repository.createPendingConversation("/workspace", "/workspace", agentServer);
     const draft = repository.sessions[0]!;
     expect(draft.sessionId).toBeNull();
-    expect(jsonrpcCall).toHaveBeenCalledExactlyOnceWith("camber/conversation/open", {
+    expect(jsonrpcCall).toHaveBeenCalledExactlyOnceWith("amber/conversation/open", {
       conversationId: draft.id,
       intent: "draft",
       cwd: "/workspace",
@@ -457,8 +457,8 @@ describe("owned navigation", () => {
     opening.resolve({});
     expect((await created).id).toBe(draft.id);
     expect(jsonrpcCall.mock.calls.map(([method]) => method)).toEqual([
-      "camber/conversation/open",
-      "camber/acpNav/list",
+      "amber/conversation/open",
+      "amber/acpNav/list",
     ]);
   });
 
@@ -480,12 +480,12 @@ describe("owned navigation", () => {
     let rows = [parent, child, independent];
     const jsonrpcCall = vi.fn(async (method: string, params: unknown) => {
       switch (method) {
-        case "camber/acpNav/list":
+        case "amber/acpNav/list":
           return { projects: [], conversations: rows };
-        case "camber/conversation/rename":
+        case "amber/conversation/rename":
           rows = [{ ...parent, nickname: "New name" }, child, independent];
           return {};
-        case "camber/conversation/manage": {
+        case "amber/conversation/manage": {
           const { action, conversationId } = params as { action: string; conversationId: string };
           if (action === "delete") rows = rows.filter(({ id }) => id !== conversationId);
           else
@@ -524,11 +524,11 @@ describe("owned navigation", () => {
     expect((await repository.restoreConversation(parent.cwd, restore))?.id).toBe("parent");
     await repository.deleteSession("session-parent", agentServer);
     expect(repository.sessions.map(({ id }) => id)).toEqual(["other"]);
-    const writes = jsonrpcCall.mock.calls.filter(([method]) => method !== "camber/acpNav/list");
+    const writes = jsonrpcCall.mock.calls.filter(([method]) => method !== "amber/acpNav/list");
     expect(writes).toEqual([
-      ["camber/conversation/rename", expect.objectContaining({ title: "New name" })],
+      ["amber/conversation/rename", expect.objectContaining({ title: "New name" })],
       ...["archive", "restore", "delete"].map((action) => [
-        "camber/conversation/manage",
+        "amber/conversation/manage",
         expect.objectContaining({ action }),
       ]),
     ]);

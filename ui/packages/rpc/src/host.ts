@@ -7,7 +7,7 @@ import type {
   ListSecretsParams,
   UpsertSecretOutput,
   UpsertSecretParams,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import type { ErrorObject } from "serialize-error";
 import type { Client } from "./generics";
 
@@ -32,9 +32,9 @@ export interface Host {
   ): Promise<ImageFileData | undefined>;
   getPromptContext: () => Promise<PromptContextFacet[]>;
   getUrlContents(url: string): Promise<AttachedUrl | undefined>;
-  // jsonrpc performs a jsonrpc request to the camber Helper over jsonrpc,
+  // jsonrpc performs a jsonrpc request to the amber Helper over jsonrpc,
   // and returns the response. Throws an error if an error response is received.
-  /** @deprecated Use generated `@camber/helperapi` methods instead. */
+  /** @deprecated Use generated `@amber/helperapi` methods instead. */
   jsonrpc(methodName: string, params: object): Promise<object>;
   jsonrpcNotify(methodName: string, params: object): Promise<void>;
   openExternalURL: (url: string) => void;
@@ -103,7 +103,7 @@ export enum InfoMessageType {
   warning = "warning",
 }
 
-export const INFO_MESSAGE_EVENT = "camber:info-message";
+export const INFO_MESSAGE_EVENT = "amber:info-message";
 
 /**
  * HostClient is the interface which should be implemented to communicate with the RPC Host process
@@ -236,7 +236,7 @@ export interface Configuration {
   renderScan?: boolean;
   highlightTelemetryElements?: boolean;
   // boolean only feature flags, matching the server-side features.
-  // These are pre-processed to allow us to specify full "camber.boolFeatures.foo"
+  // These are pre-processed to allow us to specify full "amber.boolFeatures.foo"
   // keys, but end up with a single object, where all non-booleans are dropped.
   // VSCode only currently
   boolFeatures?: {

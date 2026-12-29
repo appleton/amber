@@ -84,9 +84,9 @@ export async function runCase(testCase, { helper, workspace, state, counter, sto
   const variables = { agentServer, workspace, conversationId };
   const command = () => ({ conversationId, commandId: randomUUID() });
   const driver = (method, params = {}) =>
-    helper.call("camber/primary/request", {
+    helper.call("amber/primary/request", {
       endpoint: "fixture",
-      method: "camber/conversation/" + method,
+      method: "amber/conversation/" + method,
       params,
     });
   const expand = (value) => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MarkdownBlock } from "@camber/components/markdown";
+  import { MarkdownBlock } from "@amber/components/markdown";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
   import { getMarkdownHost } from "../../markdownHost";
   import { getHostScope } from "../../hostScope";

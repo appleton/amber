@@ -1,5 +1,5 @@
-import type { FileEditorSelection } from "@camber/components/file-diff";
-import type { NeovimPosition, NeovimSnapshot } from "@camber/helperapi/schemas";
+import type { FileEditorSelection } from "@amber/components/file-diff";
+import type { NeovimPosition, NeovimSnapshot } from "@amber/helperapi/schemas";
 
 const specialKeys: Record<string, string> = {
   Backspace: "BS",

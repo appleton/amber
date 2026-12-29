@@ -169,7 +169,8 @@ impl ClientOrigin {
             .iter()
             .filter_map(|h| h.to_str().ok()?.split(';').next())
             .find(|v| {
-                v.starts_with("camber_remote_session=") && v.len() > "camber_remote_session=".len()
+                (v.starts_with("amber_remote_session=") || v.starts_with("camber_remote_session="))
+                    && v.len() > "amber_remote_session=".len()
             })
             .map(str::to_owned)
             .ok_or_else(|| "Session cookie missing".into())
@@ -272,7 +273,8 @@ impl ClientOrigin {
                 .header(header::COOKIE, cookie),
         )
         .await?;
-        let capability = ticket["conversationCapability"].clone();
+        let mut capability = ticket["conversationCapability"].clone();
+        capability["rpcNamespace"] = ticket["rpcNamespace"].clone();
         if capability["protocolVersion"] != 2
             || capability["mode"] != "owned"
             || !capability["storeId"].as_str().is_some_and(|id| {
@@ -346,6 +348,9 @@ fn git_request(url: &Url, stream_token: &str) -> Result<Request<()>, String> {
     let mut header =
         header::HeaderValue::from_str(stream_token).map_err(|_| "Invalid Git stream token")?;
     header.set_sensitive(true);
+    request
+        .headers_mut()
+        .insert("x-camber-stream", header.clone());
     request.headers_mut().insert("x-amber-stream", header);
     Ok(request)
 }
@@ -508,7 +513,7 @@ mod tests {
         let frame = socket.next().await.unwrap().unwrap();
         let value: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
         assert_eq!(value["method"], "fixture/connected");
-        for method in ["camber/workspaceFiles/read", "camber/workspaceFiles/exists"] {
+        for method in ["amber/workspaceFiles/read", "amber/workspaceFiles/exists"] {
             socket
                 .send(tokio_tungstenite::tungstenite::Message::text(
                     json!({"jsonrpc":"2.0","id":1,"method":method}).to_string(),

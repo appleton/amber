@@ -33,7 +33,7 @@
       "live": true,
       "frames": [
         {
-          "method": "camber/jsonrpc/notify",
+          "method": "amber/jsonrpc/notify",
           "params": {
             "agentServer": "$agentServer",
             "message": {
@@ -92,7 +92,7 @@
       "live": true,
       "frames": [
         {
-          "method": "camber/acp/serverDidExit",
+          "method": "amber/acp/serverDidExit",
           "params": {
             "agentServer": "$agentServer"
           }

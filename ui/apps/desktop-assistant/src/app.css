@@ -1,9 +1,9 @@
 @import "tailwindcss";
-@import "@camber/tailwind-config/vscode.css";
+@import "@amber/tailwind-config/vscode.css";
 
-@import "@camber/tailwind-config";
-@import "@camber/assistant/theme.css";
-@import "@camber/assistant/syntax-theme.css";
+@import "@amber/tailwind-config";
+@import "@amber/assistant/theme.css";
+@import "@amber/assistant/syntax-theme.css";
 
 @source "../../../packages/assistant";
 @source "../../../packages/components";
