@@ -26,9 +26,13 @@ func setOwnedSeedConfig(v *View) error {
 // A seed has no nav row until the response identity has been checked. Omit
 // the legacy conversation-ID meta which lets NewSession bind before returning.
 func (s *Service) openOwnedSeed(ctx context.Context, v *View) error {
+	meta, err := s.controlSessionMeta(ctx, *v, s.owned.g)
+	if err != nil {
+		return err
+	}
 	out, err := s.agent.NewSession(ctx, &methods.ACPNewSessionParams{
 		ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer},
-		NewSessionRequest:    acpsdk.NewSessionRequest{Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}},
+		NewSessionRequest:    acpsdk.NewSessionRequest{Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: meta},
 	}, s.owned.g)
 	if err != nil {
 		return err

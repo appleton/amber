@@ -424,7 +424,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	p := acpproxy.OwnedLoadParams{
 		ACPLoadSessionParams: methods.ACPLoadSessionParams{
 			ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: b.AgentServer},
-			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: ownedSessionMeta(b.AgentServer, agentInfo)},
+			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: d.s.hostSessionMeta(ctx, v, agentInfo, d.initialize)},
 		},
 		ConversationID: v.ID, FallbackCwds: cwds, Restore: restore, LoadTitle: restore && needsCodexLoadTitle(v), InitializeRequest: &d.initialize,
 	}

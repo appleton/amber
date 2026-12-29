@@ -481,7 +481,11 @@ func (s *Service) restoreSessionReserved(ctx context.Context, v *View, caller st
 			}
 		}
 	}()
-	resp, err := s.agent.LoadSession(ctx, &methods.ACPLoadSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, LoadSessionRequest: acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(v.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}}}, g)
+	meta, err := s.controlSessionMeta(ctx, *v, g)
+	if err != nil {
+		return err
+	}
+	resp, err := s.agent.LoadSession(ctx, &methods.ACPLoadSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, LoadSessionRequest: acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(v.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: meta}}, g)
 	if err != nil {
 		return err
 	}

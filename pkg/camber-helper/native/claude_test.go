@@ -167,6 +167,29 @@ func TestClaudeSession(t *testing.T) {
 	claudeHandle(t, d, "session/close", claudeJSON{"sessionId": id}, nil)
 }
 
+func TestClaudeSystemContextOnCreateAndResume(t *testing.T) {
+	d, _, dir := claudeFixture(t)
+	meta := claudeJSON{"claudeCode": claudeJSON{"options": claudeJSON{"appendSystemPrompt": "Host and project instructions"}}}
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir, "_meta": meta}, &opened)
+	id := string(opened.SessionId)
+	for _, resume := range []bool{false, true} {
+		if resume {
+			claudeHandle(t, d, "session/resume", claudeJSON{"sessionId": id, "cwd": dir, "_meta": meta}, nil)
+		}
+		claudeHandle(t, d, "session/prompt", claudeJSON{"sessionId": id, "prompt": []claudeJSON{claudeText("fixture")}}, nil)
+		claudeHandle(t, d, "session/close", claudeJSON{"sessionId": id}, nil)
+	}
+	log := claudeLog(t, dir)
+	assert.Equal(t, 2, strings.Count(log, `"appendSystemPrompt":"Host and project instructions"`))
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, `"type":"user"`) {
+			assert.NotContains(t, line, "instructions")
+			assert.NotContains(t, line, "host-context.md")
+		}
+	}
+}
+
 func TestClaudePermissionAndCancel(t *testing.T) {
 	d, h, dir := claudeFixture(t)
 	var opened acpsdk.NewSessionResponse

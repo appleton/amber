@@ -343,32 +343,17 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 					return err
 				}
 				delete(meta, "useHostContext")
-				if draft.Setup.NewSessionMeta.UseHostContext && caps.PromptCapabilities.EmbeddedContext {
-					if code, ok := meta["claudeCode"].(map[string]any); ok {
-						options, ok := code["options"].(map[string]any)
-						if !ok {
-							options = map[string]any{}
-							code["options"] = options
-						}
-						var userPrompt string
-						if target.WorkspacePath != "" && target.WorkspacePath != "IDE" && target.WorkspacePath != "CHAT" {
-							project, err := d.s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: target.WorkspacePath}, nil)
-							if err == nil {
-								userPrompt = project.Settings.UserPrompt
-							}
-						}
-						var version string
-						if d.initialize.ClientInfo != nil {
-							version = d.initialize.ClientInfo.Version
-						}
-						options["appendSystemPrompt"] = ownedHostContext(version, userPrompt)
-					}
-				}
 			}
 			if draft.Setup.SandboxDefinitionID != nil {
 				delete(meta, "enabled_tools")
 				meta["sandbox_definition_id"] = *draft.Setup.SandboxDefinitionID
 			}
+		}
+
+		// Older clients can explicitly request this route for a custom Claude adapter.
+		useHostContext := isClaudeAdapter(target.AgentServer, agentInfo) || (draft.Setup != nil && draft.Setup.NewSessionMeta != nil && draft.Setup.NewSessionMeta.UseHostContext)
+		if useHostContext && caps.PromptCapabilities.EmbeddedContext {
+			d.s.addHostSystemPrompt(ctx, *target, meta, d.initialize)
 		}
 
 		resp, err := d.s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: target.AgentServer}, NewSessionRequest: acpsdk.NewSessionRequest{Cwd: target.Cwd, McpServers: []acpsdk.McpServer{}, Meta: meta}}, d.s.owned.g)

@@ -389,6 +389,10 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 	if err == nil {
 		blocks, err = p.blocks()
 	}
+	var sessionMeta map[string]any
+	if err == nil && (p.origin == "control" || p.rich == nil) {
+		sessionMeta, err = s.controlSessionMeta(ctx, v, s.owned.g)
+	}
 	if err != nil {
 		p.previousDebug.Publish()
 		v.Status = "failed"
@@ -397,20 +401,13 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		s.finishOwnedLocked(v, t)
 		return
 	}
-	// Interactive clients already construct first-send host context. Only the
-	// control CLI supplies project instructions separately on every prompt.
+	// Claude receives project instructions through initialize, including on
+	// resume. Other agents keep their per-prompt control CLI instructions.
 	if p.origin == "control" || p.rich == nil {
-		path := v.WorkspacePath
-		if state, e := s.nav.List(ctx, &methods.ACPNavListParams{}, s.owned.g); e == nil {
-			for _, project := range state.Projects {
-				if project.Path == path && project.ParentPath != nil {
-					path = *project.ParentPath
-					break
-				}
+		if sessionMeta == nil {
+			if prompt := s.projectPrompt(ctx, v.WorkspacePath); strings.TrimSpace(prompt) != "" {
+				blocks = append(blocks, acpsdk.TextBlock("<camber-system-instructions>\n<project-instructions>\n"+prompt+"\n</project-instructions>\n</camber-system-instructions>"))
 			}
-		}
-		if settings, e := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: path}, s.owned.g); e == nil && strings.TrimSpace(settings.Settings.UserPrompt) != "" {
-			blocks = append(blocks, acpsdk.TextBlock("<camber-system-instructions>\n<project-instructions>\n"+settings.Settings.UserPrompt+"\n</project-instructions>\n</camber-system-instructions>"))
 		}
 	}
 	turn := t.id

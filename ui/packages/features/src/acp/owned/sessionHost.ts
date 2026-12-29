@@ -28,8 +28,13 @@ export async function firstPrompt(
   meta?: Record<string, unknown>,
 ) {
   const state = get(appState);
+  const claude =
+    isClaudeAgent?.(s.agentServer) ??
+    (s.agentServer === "claude-acp" || s.agentServer === "claude-native");
+
   let context;
-  if (agents.promptCapabilitiesFor(s.agentServer)?.embeddedContext) {
+  const embedded = agents.promptCapabilitiesFor(s.agentServer)?.embeddedContext;
+  if (embedded && !claude) {
     const project = draftScope(state, s.cwd, s.isChat).workspace;
     const settings =
       state.environment.assistantHost === "desktop" && project && project !== ACP_IDE_WORKSPACE_PATH
@@ -40,14 +45,6 @@ export async function firstPrompt(
       userPrompt: settings?.settings.userPrompt,
     });
   }
-  const claude =
-    isClaudeAgent?.(s.agentServer) ??
-    (s.agentServer === "claude-acp" || s.agentServer === "claude-native");
-  const slash =
-    claude &&
-    content.length === 1 &&
-    content[0]?.type === "text" &&
-    /^\/[A-Za-z0-9][A-Za-z0-9:_-]*(?:\s|$)/.test(content[0].text);
   const options = withClaudeSessionFeatures(s.agentServer, meta, claude)?.claudeCode;
   // The v2 metadata schema accepts only the Claude presentation switches.
   // Provider routing and caller identity are supplied by the helper.
@@ -67,7 +64,7 @@ export async function firstPrompt(
     : undefined;
   const newSessionMeta = code
     ? {
-        ...(slash && context ? { useHostContext: true } : {}),
+        ...(claude && embedded ? { useHostContext: true } : {}),
         claudeCode: {
           ...(typeof flags?.promptSuggestions === "boolean"
             ? { options: { promptSuggestions: flags.promptSuggestions } }
@@ -76,5 +73,5 @@ export async function firstPrompt(
         },
       }
     : undefined;
-  return { content: context && !slash ? [...content, context] : content, newSessionMeta };
+  return { content: context && !claude ? [...content, context] : content, newSessionMeta };
 }
