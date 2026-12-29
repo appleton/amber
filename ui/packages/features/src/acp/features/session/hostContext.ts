@@ -36,7 +36,7 @@ function hostContextText(options: HostContextOptions = {}): string {
   return `<${SYSTEM_INSTRUCTIONS_TAG}>
 # Amber Host Context
 
-You are running within Amber via the Agent Client Protocol (ACP). Amber is a GUI application for working with agents.
+You are running within Amber, a GUI application for working with agents.
 ${versionText}${userPromptText}</${SYSTEM_INSTRUCTIONS_TAG}>`;
 }
 

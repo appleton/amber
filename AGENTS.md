@@ -15,11 +15,12 @@ New to the repo? Set up with [`INSTALL.md`](INSTALL.md#build-from-source)
 
 ## The protocol
 
-Amber is a client for agents speaking the
-[Agent Client Protocol](https://agentclientprotocol.com/) (ACP). Upstream
+Amber connects to Claude Code and Codex through their native protocols and
+supports other agents through the
+[Agent Client Protocol](https://agentclientprotocol.com/) (ACP). Upstream ACP
 protocol and schema documentation live there. Amber's `_poolside/*`
-extension methods are defined in `pkg/acp/README.md`. The helper is the only
-ACP client. Desktop, phone and CLI consume its conversation state.
+extension methods are defined in `pkg/acp/README.md`. The helper owns provider
+connections. Desktop, phone and CLI consume its conversation state.
 
 ## Repository map
 

@@ -175,6 +175,16 @@ take precedence when names overlap. The app leaves source-controlled project
 directories in place. User config skills move with the config root, while shared
 `~/.agents/skills` keeps its existing location.
 
+The control skill is named `amber`, both in this repository and in new
+`amber skill setup` installations. Existing user-managed skill directories and
+symlinks are not overwritten or renamed; a link to a separate skills checkout
+continues to expose that checkout's name and contents until updated separately.
+The skill body is not injected with host context. Agents discover installed
+skills normally, and the per-turn CLI caller context points to `amber skill show`
+when the conversation's phone-sensitive protection permits that context.
+Host context itself contains the app identity, version, and project instructions
+without assuming a provider transport.
+
 ## Publishing
 
 The old desktop update endpoint and signing public key are removed. Update checks
