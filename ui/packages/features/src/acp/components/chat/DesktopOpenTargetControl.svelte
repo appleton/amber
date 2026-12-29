@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { removeStoredItem, storedItem } from "@amber/lib/storage";
   import { onMount } from "svelte";
   import type { RPCClient } from "../../hostRpc";
   import DesktopOpenTargetButton, {
@@ -116,7 +117,7 @@
 
   function readStoredOpenTargetOpenerId(): string | null {
     try {
-      return globalThis.localStorage?.getItem(DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY) ?? null;
+      return storedItem(globalThis.localStorage, DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY) ?? null;
     } catch (error) {
       console.debug("Unable to read desktop open target opener", error);
       return null;
@@ -133,7 +134,7 @@
 
   function clearStoredOpenTargetOpenerId() {
     try {
-      globalThis.localStorage?.removeItem(DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY);
+      removeStoredItem(globalThis.localStorage, DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY);
     } catch (error) {
       console.debug("Unable to clear desktop open target opener", error);
     }

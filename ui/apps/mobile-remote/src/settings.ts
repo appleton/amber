@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 // Mobile-app-local settings, persisted in the phone browser's localStorage so
 // they stay independent from the desktop app's settings: the phone can run a
 // light theme while the desktop stays dark.
@@ -14,7 +15,7 @@ const DEFAULT_SETTINGS: MobileSettings = { theme: "system" };
 
 export function loadMobileSettings(): MobileSettings {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = storedItem(window.localStorage, STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<MobileSettings>;
     return {

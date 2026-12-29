@@ -25,6 +25,7 @@ import {
   type RemoteWorkspaceTarget,
 } from "@amber/features/acp";
 import { auditUnwiredCommands } from "@amber/features/keybindings";
+import { storedItem } from "@amber/lib/storage";
 import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
@@ -1273,7 +1274,7 @@ function hasDesktopOpener(openers: DesktopOpenerInfo[], openerId: string): boole
 
 function readStoredDesktopOpenTargetOpenerId(): string | null {
   try {
-    return globalThis.localStorage?.getItem(DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY) ?? null;
+    return storedItem(globalThis.localStorage, DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY) ?? null;
   } catch {
     return null;
   }
@@ -1281,7 +1282,7 @@ function readStoredDesktopOpenTargetOpenerId(): string | null {
 
 function readStoredDesktopWorkspacePanelStates(): Record<string, DesktopWorkspacePanelState> {
   try {
-    const value = globalThis.localStorage?.getItem(DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY);
+    const value = storedItem(globalThis.localStorage, DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY);
     if (!value) return {};
 
     const parsed = JSON.parse(value);

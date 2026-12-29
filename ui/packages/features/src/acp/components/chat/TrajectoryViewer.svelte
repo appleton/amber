@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { storedItem } from "@amber/lib/storage";
   import { onMount } from "svelte";
   import Icon from "@amber/components/icon";
   import { FileCodeView } from "@amber/components/file-diff";
@@ -63,7 +64,7 @@
   const DETAIL_MIN_WIDTH = 280;
 
   function getSavedSidebarWidth(): number {
-    const value = globalThis.localStorage?.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    const value = storedItem(globalThis.localStorage, SIDEBAR_WIDTH_STORAGE_KEY);
     const parsed = value ? Number.parseInt(value, 10) : Number.NaN;
     if (Number.isNaN(parsed)) return SIDEBAR_DEFAULT_WIDTH;
     return Math.max(parsed, SIDEBAR_MIN_WIDTH);

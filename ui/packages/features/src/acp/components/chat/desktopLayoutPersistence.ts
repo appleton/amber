@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 import type { SerializedSplitsState, SplitNode, TabID } from "@amber/splits";
 import type { AssistantTerminalPlacement } from "../../features/AssistantTerminalRepository.svelte";
 import { subagentKeyProvidesTranscript } from "../../subagents";
@@ -21,7 +22,7 @@ export type DesktopWorktreeSetupSurface = "sidebar" | "bottomPanel" | "mainTab";
 
 export function readStoredWorktreeSetupSurface(): DesktopWorktreeSetupSurface {
   try {
-    const value = globalThis.localStorage?.getItem(WORKTREE_SETUP_SURFACE_STORAGE_KEY);
+    const value = storedItem(globalThis.localStorage, WORKTREE_SETUP_SURFACE_STORAGE_KEY);
     return normalizeWorktreeSetupSurface(value);
   } catch {
     return "sidebar";
@@ -411,7 +412,7 @@ function tabIdsForSplitNode(node: SplitNode): TabID[] {
 
 function readDesktopLayoutStore(): PersistedDesktopLayoutStore {
   try {
-    const value = globalThis.localStorage?.getItem(DESKTOP_LAYOUT_STORAGE_KEY);
+    const value = storedItem(globalThis.localStorage, DESKTOP_LAYOUT_STORAGE_KEY);
     if (!value) return emptyDesktopLayoutStore();
     return normalizeDesktopLayoutStore(JSON.parse(value));
   } catch {

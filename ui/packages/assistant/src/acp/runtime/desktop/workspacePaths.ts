@@ -7,6 +7,7 @@ import {
   type ACPNavProject,
   type AppState,
 } from "@amber/features/acp";
+import { storedItem } from "@amber/lib/storage";
 
 const LAST_CONVERSATION_CWD_STORAGE_KEY = "amber.desktop.lastConversationCwd";
 
@@ -14,7 +15,7 @@ const LAST_CONVERSATION_CWD_STORAGE_KEY = "amber.desktop.lastConversationCwd";
 // "New conversation" can reopen there across restarts.
 export function readStoredLastConversationCwd(): string | null {
   try {
-    return window.localStorage.getItem(LAST_CONVERSATION_CWD_STORAGE_KEY);
+    return storedItem(window.localStorage, LAST_CONVERSATION_CWD_STORAGE_KEY);
   } catch {
     return null;
   }

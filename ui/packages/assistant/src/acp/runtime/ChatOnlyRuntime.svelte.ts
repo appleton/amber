@@ -18,7 +18,7 @@ import { get } from "svelte/store";
 import { PendingSessionBootstrap } from "./shared/PendingSessionBootstrap.svelte";
 import type { Runtime } from "./shared/types";
 
-const AMBER_AGENT_SERVER = "poolside";
+const POOLSIDE_AGENT_SERVER = "poolside";
 
 type PanelMetadata = {
   agentServer: string;
@@ -131,7 +131,7 @@ export class ChatOnlyRuntime {
         .map((o) => `${o.id}=${(o as { currentValue?: string }).currentValue ?? ""}`)
         .join("&");
 
-      if (agentServer !== AMBER_AGENT_SERVER || !sessionId) {
+      if (agentServer !== POOLSIDE_AGENT_SERVER || !sessionId) {
         this.#activeAllowCustomMcp = null;
         this.#lastMcpSettingsKey = null;
         return;

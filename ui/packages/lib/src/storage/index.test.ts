@@ -7,6 +7,13 @@ it("reads legacy preferences and gives an explicit Amber value priority", () => 
   expect(storedItem(storage, "amber.desktop.sidebarWidth")).toBe("240");
   values.set("amber.desktop.sidebarWidth", "0");
   expect(storedItem(storage, "amber.desktop.sidebarWidth")).toBe("0");
+  values.set("amber.desktop.sidebarWidth", "");
+  expect(storedItem(storage, "amber.desktop.sidebarWidth")).toBe("");
+});
+
+it("supports hosts without browser storage", () => {
+  expect(storedItem(undefined, "amber.desktop.sidebarWidth")).toBeNull();
+  expect(() => removeStoredItem(undefined, "amber.desktop.sidebarWidth")).not.toThrow();
 });
 
 it("clears both spellings on sign-out", () => {

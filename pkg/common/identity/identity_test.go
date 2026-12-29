@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"strings"
@@ -9,6 +10,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAgentWriterPreservesRawToolPayloads(t *testing.T) {
+	frame := []byte(`{"method":"session/prompt","params":{"_meta":{"amber/turnId":"turn"},"rawInput":{"_meta":{"amber/custom":"user input"}},"rawOutput":{"_meta":{"amber/custom":"user output"}}}}` + "\n")
+	var output bytes.Buffer
+	n, err := AgentWriter(&output).Write(frame)
+	require.NoError(t, err)
+	assert.Equal(t, len(frame), n)
+	assert.JSONEq(t, `{"method":"session/prompt","params":{"_meta":{"amber/turnId":"turn","camber/turnId":"turn"},"rawInput":{"_meta":{"amber/custom":"user input"}},"rawOutput":{"_meta":{"amber/custom":"user output"}}}}`, output.String())
+}
 
 func TestProtocolAliasesPreserveUserTextAndNumbers(t *testing.T) {
 	raw := json.RawMessage(`{"method":"camber/conversation/didAppend","params":{"seq":9007199254740993,"_meta":{"camber/step_id":"old","amber/step_id":"new"},"text":"camber/turnId and camber://host-context.md"}}`)

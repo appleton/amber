@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 // Owns desktop bottom-panel height persistence and resize gesture state.
 const HEIGHT_STORAGE_KEY = "amber.desktop.bottomPanelHeight";
 const DEFAULT_HEIGHT = 280;
@@ -63,7 +64,7 @@ export class DesktopBottomPanel {
   };
 
   #getSavedHeight(): number {
-    const value = window.localStorage.getItem(HEIGHT_STORAGE_KEY);
+    const value = storedItem(window.localStorage, HEIGHT_STORAGE_KEY);
     if (!value) return DEFAULT_HEIGHT;
 
     const parsed = Number.parseInt(value, 10);

@@ -29,7 +29,7 @@ gh release download "$tag" -R appleton/amber \
 To download the same files over HTTPS using `curl`, set `tag` and `arch` as above.
 
 ```sh
-base_url="https://github.com/appleton/camber/releases/download/$tag"
+base_url="https://github.com/appleton/amber/releases/download/$tag"
 for binary in amber-helper amber-cli; do
   curl -fLO "$base_url/$binary-linux-$arch.tar.gz" || exit 1
   curl -fLO "$base_url/$binary-linux-$arch.checksum" || exit 1

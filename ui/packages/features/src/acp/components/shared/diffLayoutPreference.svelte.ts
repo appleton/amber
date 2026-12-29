@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 /**
  * App-wide diff layout preference (unified vs side-by-side), shared by every
  * pierre-based diff view (chat tool diffs, the desktop Diff tab). One
@@ -11,7 +12,7 @@ const STORAGE_KEY = "amber.diffLayout";
 
 function loadInitial(): DiffLayout {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "split" ? "split" : "unified";
+    return storedItem(window.localStorage, STORAGE_KEY) === "split" ? "split" : "unified";
   } catch {
     return "unified";
   }

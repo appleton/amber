@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { storedItem } from "@amber/lib/storage";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
@@ -1730,7 +1731,7 @@
   }
 
   function getSavedDesktopTerminalWidth(): number {
-    const value = window.localStorage.getItem(DESKTOP_TERMINAL_WIDTH_STORAGE_KEY);
+    const value = storedItem(window.localStorage, DESKTOP_TERMINAL_WIDTH_STORAGE_KEY);
     if (!value) return DESKTOP_TERMINAL_DEFAULT_WIDTH;
 
     const parsed = Number.parseInt(value, 10);

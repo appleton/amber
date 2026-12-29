@@ -33,7 +33,10 @@ func (w agentWriter) Write(frame []byte) (int, error) {
 				visit(item)
 			}
 		case map[string]any:
-			for _, item := range value {
+			for key, item := range value {
+				if key == "rawInput" || key == "rawOutput" {
+					continue
+				}
 				visit(item)
 			}
 			if meta, ok := value["_meta"].(map[string]any); ok {

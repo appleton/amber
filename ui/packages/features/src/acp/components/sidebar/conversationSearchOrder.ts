@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 const RECENTLY_VIEWED_CONVERSATIONS_STORAGE_KEY = "amber.desktop.recentlyViewedConversations.v1";
 const RECENTLY_VIEWED_CONVERSATIONS_LIMIT = 100;
 
@@ -49,7 +50,7 @@ export function readRecentlyViewedConversations(
 ): string[] {
   try {
     const parsed: unknown = JSON.parse(
-      storage?.getItem(RECENTLY_VIEWED_CONVERSATIONS_STORAGE_KEY) ?? "[]",
+      storedItem(storage, RECENTLY_VIEWED_CONVERSATIONS_STORAGE_KEY) ?? "[]",
     );
     if (!Array.isArray(parsed)) return [];
     return Array.from(

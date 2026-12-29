@@ -26,6 +26,25 @@ describe("desktop layout persistence", () => {
     window.localStorage.clear();
   });
 
+  it("reads saved workspace layouts from the previous identity and writes only the current one", () => {
+    const key = desktopWorkspaceLayoutKey("local", "/repo", null);
+    const layout = captureDesktopSplitsLayout(createEntry(key), {
+      rightSidebarVisible: true,
+      bottomPanelVisible: false,
+    })!;
+    const legacy = JSON.stringify({
+      version: 1,
+      conversations: { [key]: layout },
+      applyDefaultLayoutToChats: false,
+    });
+    window.localStorage.setItem("camber.desktop.layouts.v1", legacy);
+    expect(readStoredDesktopLayout(key)).toMatchObject({ rightSidebarVisible: true });
+    writeStoredDesktopLayout(key, { ...layout, rightSidebarVisible: false });
+    expect(readStoredDesktopLayout(key)).toMatchObject({ rightSidebarVisible: false });
+    expect(window.localStorage.getItem("camber.desktop.layouts.v1")).toBe(legacy);
+    expect(window.localStorage.getItem("amber.desktop.layouts.v1")).not.toBeNull();
+  });
+
   it("restores standalone layouts only for the same host and chat", () => {
     const key = desktopWorkspaceLayoutKey("build", "CHAT", "one");
     const entry = createEntry(key);

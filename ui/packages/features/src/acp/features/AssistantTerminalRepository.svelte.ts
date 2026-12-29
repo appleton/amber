@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 import type { AssistantTerminalTab, AssistantTerminalUpdate } from "@amber/rpc";
 import { createContext } from "svelte";
 import { getHostScope } from "../hostScope";
@@ -68,7 +69,7 @@ function isValidSize(size: Partial<AssistantTerminalSize> | null | undefined): b
 
 function readStoredMeasuredSize(): AssistantTerminalSize | null {
   try {
-    const raw = globalThis.localStorage?.getItem(LAST_MEASURED_SIZE_STORAGE_KEY);
+    const raw = storedItem(globalThis.localStorage, LAST_MEASURED_SIZE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AssistantTerminalSize>;
     if (!isValidSize(parsed)) return null;

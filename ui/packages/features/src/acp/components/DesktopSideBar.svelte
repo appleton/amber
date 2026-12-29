@@ -212,7 +212,7 @@
 
   function loadDesktopSidebarSectionOrder(): DesktopSidebarSection[] {
     try {
-      const raw = globalThis.localStorage?.getItem(DESKTOP_SIDEBAR_SECTION_ORDER_STORAGE_KEY);
+      const raw = storedItem(globalThis.localStorage, DESKTOP_SIDEBAR_SECTION_ORDER_STORAGE_KEY);
       if (!raw) return [...DEFAULT_DESKTOP_SIDEBAR_SECTION_ORDER];
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [...DEFAULT_DESKTOP_SIDEBAR_SECTION_ORDER];

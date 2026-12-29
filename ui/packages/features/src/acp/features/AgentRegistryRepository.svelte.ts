@@ -1,5 +1,6 @@
 import { fromPromise, isSuccess, loading, success, type AsyncState } from "@amber/lib/async-state";
 import { toError } from "@amber/lib/errors";
+import { storedItem } from "@amber/lib/storage";
 import { createContext } from "svelte";
 import {
   ACP_AGENT_REGISTRY_URL,
@@ -65,7 +66,7 @@ export class AcpAgentRegistryRepository {
 function readCachedRegistry(): ACPAgentRegistry | null {
   try {
     const storage = globalThis.localStorage;
-    const raw = storage?.getItem(ACP_AGENT_REGISTRY_CACHE_KEY);
+    const raw = storedItem(storage, ACP_AGENT_REGISTRY_CACHE_KEY);
     return raw ? (JSON.parse(raw) as ACPAgentRegistry) : null;
   } catch {
     return null;

@@ -1,3 +1,4 @@
+import { removeStoredItem, storedItem } from "@amber/lib/storage";
 import { invoke } from "@tauri-apps/api/core";
 import { mount, unmount } from "svelte";
 import "./app.css";
@@ -34,7 +35,7 @@ const AUTO_RETRY_COUNT_KEY = "amber.startup.autoRetryCount";
 // the first attempt rejects, demonstrating silent auto-retry recovery) and
 // reload. Dead code in production builds.
 const simulatedStartupIssue = import.meta.env.DEV
-  ? window.localStorage.getItem("amber.debug.simulateStartupIssue")
+  ? storedItem(window.localStorage, "amber.debug.simulateStartupIssue")
   : null;
 
 initStartupDiagnostics();
@@ -172,7 +173,7 @@ async function revealApp(): Promise<void> {
 
 function readAutoRetryCount(): number {
   try {
-    return Number(window.sessionStorage.getItem(AUTO_RETRY_COUNT_KEY)) || 0;
+    return Number(storedItem(window.sessionStorage, AUTO_RETRY_COUNT_KEY)) || 0;
   } catch {
     return 0;
   }
@@ -184,7 +185,7 @@ function readAutoRetryCount(): number {
 function writeAutoRetryCount(count: number): boolean {
   try {
     window.sessionStorage.setItem(AUTO_RETRY_COUNT_KEY, String(count));
-    return window.sessionStorage.getItem(AUTO_RETRY_COUNT_KEY) === String(count);
+    return storedItem(window.sessionStorage, AUTO_RETRY_COUNT_KEY) === String(count);
   } catch {
     return false;
   }
@@ -192,7 +193,7 @@ function writeAutoRetryCount(count: number): boolean {
 
 function clearAutoRetryCount(): void {
   try {
-    window.sessionStorage.removeItem(AUTO_RETRY_COUNT_KEY);
+    removeStoredItem(window.sessionStorage, AUTO_RETRY_COUNT_KEY);
   } catch {
     // Best effort; a stale counter only skips future silent retries.
   }
