@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,4 +199,22 @@ func TestRenderSkillCatalog(t *testing.T) {
 	assert.Contains(t, catalog, `"path":"/home/.config/amber/skills/ponytail/SKILL.md"`)
 	assert.NotContains(t, catalog, "</camber-system-instructions>", "descriptions cannot close the context tag")
 	assert.Empty(t, renderSkillCatalog(nil))
+}
+
+func TestRenderSkillCatalogBounds(t *testing.T) {
+	skill := SkillSummary{Name: "example", Description: "a" + strings.Repeat("界", 300), DirPath: "/skills/example"}
+	skills := make([]SkillSummary, 100)
+	for i := range skills {
+		skills[i] = skill
+	}
+	catalog := renderSkillCatalog(skills)
+	require.LessOrEqual(t, len(catalog), 16*1024)
+	lines := strings.Split(strings.TrimSpace(catalog), "\n")
+	require.Greater(t, len(lines), 1)
+	require.Less(t, len(lines)-1, len(skills))
+	for _, line := range lines[1:] {
+		var entry map[string]string
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		assert.Equal(t, "a"+strings.Repeat("界", 170), entry["description"])
+	}
 }

@@ -15,6 +15,8 @@ import (
 
 	protocol "github.com/appleton/camber/pkg/camber-helper/gopls/pkg/protocol"
 	"github.com/appleton/camber/pkg/common/userconfig"
+
+	"github.com/appleton/camber/pkg/common/stringutil"
 )
 
 type ListSkillsParams struct{}
@@ -54,21 +56,31 @@ func agentSkillCatalog(workspacePath string) string {
 	return renderSkillCatalog(installedSkills(workspacePaths))
 }
 
+const (
+	maxSkillDescriptionBytes = 512
+	maxSkillCatalogBytes     = 16 * 1024
+)
+
 func renderSkillCatalog(skills []SkillSummary) string {
-	var lines strings.Builder
+	const header = "\nSkills installed in Amber (this list replaces any earlier one). When the user explicitly writes $name, read the file at path before starting and follow it. Resolve relative paths from that file's directory. A listed path takes precedence over a built-in skill of the same name.\n"
+	var catalog strings.Builder
+	catalog.WriteString(header)
 	for _, skill := range skills {
 		line, _ := json.Marshal(map[string]string{
 			"name":        skill.Name,
-			"description": skill.Description,
+			"description": stringutil.TruncateUTF8(skill.Description, maxSkillDescriptionBytes),
 			"path":        filepath.Join(skill.DirPath, "SKILL.md"),
 		})
-		lines.Write(line)
-		lines.WriteByte('\n')
+		if catalog.Len()+len(line)+1 > maxSkillCatalogBytes {
+			continue
+		}
+		catalog.Write(line)
+		catalog.WriteByte('\n')
 	}
-	if lines.Len() == 0 {
+	if catalog.Len() == len(header) {
 		return ""
 	}
-	return "\nSkills installed in Amber (this list replaces any earlier one). When the user writes $name, or a task matches a description, read the file at path before starting and follow it; resolve its relative paths from that file's directory. These may not appear in your built-in skill list, and a listed path takes precedence over a built-in skill of the same name.\n" + lines.String()
+	return catalog.String()
 }
 
 func (h *CamberHandler) workspaceFolderPaths() []string {

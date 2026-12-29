@@ -101,7 +101,7 @@ type Handler struct {
 	// skillCatalog renders the installed skills for the host context.
 	// Set once at wiring time.
 	skillCatalog func(workspacePath string) string
-	// sentSkills is promptSessionKey -> the catalog already in that session's context.
+	// sentSkills is promptSessionKey -> SHA-256 digest of the catalog sent to that session.
 	sentSkills sync.Map
 	// closed is set by Close, before it stops the processes. A session call
 	// that arrives during shutdown must not restart an agent (see
@@ -686,6 +686,7 @@ func (h *Handler) DeleteSession(ctx context.Context, params *methods.ACPDeleteSe
 		return nil, preserveACPError("acpproxy: delete session", err)
 	}
 
+	h.clearSkillCatalogCache(params.AgentServer, string(params.SessionId))
 	return &resp, nil
 }
 
@@ -736,6 +737,7 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 		// closed by another trigger — archive then evict, or an agent restart)
 		// is in the desired state.
 		if isSessionGoneError(err) {
+			h.clearSkillCatalogCache(params.AgentServer, string(params.SessionId))
 			proc.forgetClosedSession(conn, string(params.SessionId))
 			return &methods.ACPCloseSessionOutput{}, nil
 		}
@@ -743,6 +745,7 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 	}
 
 	proc.forgetClosedSession(conn, string(params.SessionId))
+	h.clearSkillCatalogCache(params.AgentServer, string(params.SessionId))
 	return &resp, nil
 }
 
@@ -1096,13 +1099,17 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	origin := h.promptControlContext(ctx, serverName, string(sessionID))
 	if origin != nil {
 		defer h.expirePromptToken(origin.CallerToken)
-		origin.skills = h.unsentSkills(serverName, string(sessionID), origin.WorkspacePath)
+		origin.skills = h.skillCatalogForPrompt(serverName, string(sessionID), origin.WorkspacePath)
 	}
 	req.Prompt = withControlContext(req.Prompt, origin, embeddedContext)
 
 	resp, promptErr := conn.Prompt(promptCtx, req)
 	if promptErr != nil {
-		h.forgetSentSkills(serverName, string(sessionID))
+		h.clearSkillCatalogCache(serverName, string(sessionID))
+		if origin != nil && origin.skills == emptySkillCatalog {
+			// Retry the replacement because the provider may still have the old list.
+			h.sentSkills.Store(promptSessionKey{normalizeServerName(serverName), string(sessionID)}, [32]byte{})
+		}
 	}
 	if proc.claudeSettlesSteeredPromptEarly() {
 		h.markPromptReturned(turn)

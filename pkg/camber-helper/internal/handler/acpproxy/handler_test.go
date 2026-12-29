@@ -139,7 +139,7 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 	default:
 		t.Fatal("provider received no caller credential")
 	}
-	assert.Equal(t, "installed skills", h.unsentSkills(DefaultAgentServerName, "sess-1", ""), "a failed prompt resends the catalog")
+	assert.Equal(t, "installed skills", h.skillCatalogForPrompt(DefaultAgentServerName, "sess-1", ""), "a failed prompt resends the catalog")
 	require.NoError(t, client.waitForSessionUpdates(context.Background()))
 
 	require.Len(t, frames, 1)

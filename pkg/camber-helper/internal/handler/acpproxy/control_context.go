@@ -2,6 +2,7 @@ package acpproxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
+
+const emptySkillCatalog = "\nNo skills are installed in Amber. This replaces any earlier Amber skill list.\n"
 
 const controlHostContextURI = "camber://host-context.md"
 
@@ -72,22 +75,30 @@ func (h *Handler) promptControlContext(ctx context.Context, serverName, sessionI
 	return nil
 }
 
-// unsentSkills returns the skill catalog if this session does not have it yet,
+// skillCatalogForPrompt returns the skill catalog if this session does not have it yet,
 // and records it as sent. Compaction and failed prompts forget the record.
-func (h *Handler) unsentSkills(serverName, sessionID, workspacePath string) string {
+func (h *Handler) skillCatalogForPrompt(serverName, sessionID, workspacePath string) string {
 	if h.skillCatalog == nil {
 		return ""
 	}
 	catalog := h.skillCatalog(workspacePath)
-	previous, _ := h.sentSkills.Swap(promptSessionKey{serverName, sessionID}, catalog)
-	if previous == catalog {
+	key := promptSessionKey{normalizeServerName(serverName), sessionID}
+	if catalog == "" {
+		if _, sent := h.sentSkills.LoadAndDelete(key); sent {
+			return emptySkillCatalog
+		}
+		return ""
+	}
+	digest := sha256.Sum256([]byte(catalog))
+	previous, _ := h.sentSkills.Swap(key, digest)
+	if previous == digest {
 		return ""
 	}
 	return catalog
 }
 
-func (h *Handler) forgetSentSkills(serverName, sessionID string) {
-	h.sentSkills.Delete(promptSessionKey{serverName, sessionID})
+func (h *Handler) clearSkillCatalogCache(serverName, sessionID string) {
+	h.sentSkills.Delete(promptSessionKey{normalizeServerName(serverName), sessionID})
 }
 
 func withControlContext(prompt []acpsdk.ContentBlock, origin *controlContext, embedded bool) []acpsdk.ContentBlock {

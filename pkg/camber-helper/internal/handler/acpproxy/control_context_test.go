@@ -126,7 +126,7 @@ func TestSkillCatalogSentOncePerSessionUntilItChangesOrCompacts(t *testing.T) {
 		assert.Equal(t, "/w", workspace)
 		return catalog
 	})
-	next := func(session string) string { return h.unsentSkills("agent", session, "/w") }
+	next := func(session string) string { return h.skillCatalogForPrompt("agent", session, "/w") }
 
 	assert.Equal(t, "skills v1", next("s-a"))
 	assert.Empty(t, next("s-a"))
@@ -143,4 +143,9 @@ func TestSkillCatalogSentOncePerSessionUntilItChangesOrCompacts(t *testing.T) {
 	out := withControlContext([]acpsdk.ContentBlock{acpsdk.TextBlock("Task")}, &controlContext{skills: catalog}, false)
 	require.Len(t, out, 2)
 	assert.Contains(t, out[1].Text.Text, "skills v2</camber-system-instructions>")
+	catalog = ""
+	assert.Contains(t, next("s-a"), "replaces any earlier Amber skill list")
+	assert.Empty(t, next("s-a"))
+	assert.Empty(t, next("new-session"))
+
 }
