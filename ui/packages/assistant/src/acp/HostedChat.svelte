@@ -75,8 +75,9 @@
     };
   });
   // Coalesce bursts of helper notifications. Polling still covers missed events.
+  const overviewRevision = $derived(core.overviewRevision);
   $effect(() => {
-    const revision = core.overviewRevision;
+    const revision = overviewRevision;
     const projects = acpProjectRepo.refreshState;
     const conversations = acpConversationRepo.refreshState;
     if (

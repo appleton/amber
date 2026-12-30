@@ -1,8 +1,8 @@
 <script lang="ts">
   import MCPProvider from "../lib/mcp/MCPProvider.svelte";
   import { provideHostScope } from "@camber/features/acp";
-  import { untrack, type Snippet } from "svelte";
-  import { writable, get } from "svelte/store";
+  import { onDestroy, untrack, type Snippet } from "svelte";
+  import { derived, writable, get } from "svelte/store";
   import { appState } from "../lib/store";
   import { CoreRuntime } from "./runtime/CoreRuntime.svelte";
   import { setHostRuntime, type HostConnection } from "./runtime/hostConnection";
@@ -24,6 +24,14 @@
       workspaces: [],
     };
     const store = writable(initialState);
+    // Focus belongs to the desktop window. Remote runtimes can stay mounted
+    // across many focus changes, including a connection made in the background.
+    const focused = derived(appState, (state) => state.isEditorFocused, local.isEditorFocused);
+    onDestroy(
+      focused.subscribe((isEditorFocused) => {
+        store.update((state) => ({ ...state, isEditorFocused }));
+      }),
+    );
     const scope = provideHostScope(
       hostId,
       store,

@@ -128,7 +128,7 @@ describe("DesktopPanel integration", () => {
     window.localStorage.clear();
   });
 
-  async function renderLinkedProjects() {
+  async function renderLinkedProjects({ isEditorFocused = true } = {}) {
     const localPath = "/tmp/main/repo";
     const remotePath = localPath;
     const repositories = new TestRepositories({
@@ -212,7 +212,7 @@ describe("DesktopPanel integration", () => {
       connectHost,
       repositories,
       remoteHosts,
-      initialState: state({ assistantHost: "desktop", defaultCwd: localPath }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: localPath, isEditorFocused }),
     });
 
     const linkedProject = within(await screen.findByRole("group", { name: "repo" }));
@@ -380,6 +380,26 @@ describe("DesktopPanel integration", () => {
       expect.any(String),
     );
     expect(activePromptKey()).toHaveTextContent(/^\["build","conversation:/);
+  });
+
+  it("marks a visible remote conversation read when the window regains focus", async () => {
+    const { linkedProject, remote, repositories } = await renderLinkedProjects({
+      isEditorFocused: false,
+    });
+    remote.acpRepo.getConversationStatus.mockReturnValue({
+      working: false,
+      waitingForUser: false,
+      unread: true,
+    });
+    await fireEvent.click(linkedProject.getByRole("button", { name: "build/branch on Build Mac" }));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+    expect(remote.acpRepo.clearUnread).not.toHaveBeenCalled();
+
+    appState.update((current) => ({ ...current, isEditorFocused: true }));
+    await waitFor(() =>
+      expect(remote.acpRepo.clearUnread).toHaveBeenCalledWith("same-chat-id", "poolside"),
+    );
+    expect(repositories.acpRepo.clearUnread).not.toHaveBeenCalled();
   });
 
   it("opens the linked host's conversation and reuses its existing workspace draft", async () => {

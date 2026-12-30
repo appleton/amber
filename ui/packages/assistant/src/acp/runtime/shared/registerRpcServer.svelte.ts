@@ -61,7 +61,7 @@ export function registerRpcServer({
     );
 
     rpc.ready();
-    rpc.setWebviewFocus(document.hasFocus());
+    if (!props.host) rpc.setWebviewFocus(document.hasFocus());
   });
 
   onDestroy(() => {
