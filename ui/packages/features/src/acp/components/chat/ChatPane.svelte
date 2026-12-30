@@ -140,8 +140,6 @@
     promptFooterLeading?: Snippet;
     activeConversationId?: string | null;
     onActiveConversationIdChange?: (key: string | null) => void;
-    markReadWhenVisible?: boolean;
-    promptTarget?: boolean;
     /** Focus the composer when the pane opens (mobile new-conversation flow). */
     autofocusPrompt?: boolean;
     /** Transcript-only presentation for modal inspection of archived conversations. */
@@ -164,8 +162,6 @@
     promptFooterLeading,
     activeConversationId = null,
     onActiveConversationIdChange,
-    markReadWhenVisible = true,
-    promptTarget = true,
     autofocusPrompt = false,
     readOnlyPreview = false,
   }: Props = $props();
@@ -911,14 +907,14 @@
     const sessionId = chatSession.sessionId;
     const agentServer = chatSession.sessionAgentServer;
     if (!sessionId || !agentServer) return;
-    if (!markReadWhenVisible) return;
+    if (!pane.markReadWhenVisible) return;
     if (!$appState.isEditorFocused) return;
     if (acp.getConversationStatus(sessionId, agentServer).unread) {
       acp.clearUnread(sessionId, agentServer);
     }
   });
 
-  // While this pane is the visible chat surface (markReadWhenVisible mirrors
+  // While this pane is the visible chat surface (pane.markReadWhenVisible mirrors
   // the desktop chat tab's selection), keep the active conversation's session
   // on the responsive visible transcript flush cadence. Sessions no pane displays —
   // background conversations streaming from other surfaces, or everything
@@ -926,7 +922,7 @@
   // once on their way back on screen.
   $effect(() => {
     const conversationId = activeConversationId;
-    if (!conversationId || !markReadWhenVisible) return;
+    if (!conversationId || !pane.markReadWhenVisible) return;
     // untrack: claiming can synchronously flush a pending hidden-cadence
     // publish, whose deep reads of session.events/metadata would otherwise
     // become dependencies of this effect and re-run it on every later flush.
@@ -1025,14 +1021,14 @@
   $effect.pre(() => {
     const id = activeConversationId;
     hiddenTranscript =
-      !markReadWhenVisible && untrack(() => hasLiveDesktopTranscript(id))
+      !pane.markReadWhenVisible && untrack(() => hasLiveDesktopTranscript(id))
         ? untrack(readTranscript)
         : undefined;
   });
 
   $effect.pre(() => {
     const id = activeConversationId;
-    const visible = markReadWhenVisible;
+    const visible = pane.markReadWhenVisible;
     if (untrack(() => hasLiveDesktopTranscript(id))) return;
     const identity = isDesktop && visible && id && untrack(() => acp.previewIdentity?.(id));
     const host = scrollEl;
@@ -1090,7 +1086,7 @@
   $effect.pre(() => {
     const id = activeConversationId;
     const host = scrollEl;
-    if (!isDesktop || !markReadWhenVisible || !id || !host) return;
+    if (!isDesktop || !pane.markReadWhenVisible || !id || !host) return;
     const session = acp.getSessionByConversationId(id);
     const seq = session?.appliedSeq;
     if (!session || !seq) return;
@@ -1215,7 +1211,7 @@
   );
   $effect(() => {
     const host = scrollEl;
-    if (!preparingTranscript || !host || !buildLive || !markReadWhenVisible) return;
+    if (!preparingTranscript || !host || !buildLive || !pane.markReadWhenVisible) return;
     const id = activeConversationId;
     const filling = openingSession?.fillingInitialWindow;
     const manager = scrollManager;
@@ -1343,7 +1339,7 @@
   // ResizeObserver fires after layout. Reconcile the pinned edge in the
   // prepend flush so even the first frame with older rows keeps its place.
   $effect(() => {
-    if (!chatSession.timelinePrependCount || !markReadWhenVisible) return;
+    if (!chatSession.timelinePrependCount || !pane.markReadWhenVisible) return;
     const manager = scrollManager;
     const id = activeConversationId;
     void tick().then(() => {
@@ -1359,7 +1355,7 @@
   };
   let hiddenScroll: HiddenScroll | null = null;
   $effect.pre(() => {
-    if (markReadWhenVisible) return;
+    if (pane.markReadWhenVisible) return;
     if (untrack(() => hasLiveDesktopTranscript(activeConversationId))) return;
     const el = scrollEl;
     if (!el) return;
@@ -1371,7 +1367,7 @@
     };
   });
   $effect(() => {
-    if (!markReadWhenVisible) return;
+    if (!pane.markReadWhenVisible) return;
     const saved = hiddenScroll;
     if (!saved) return;
     hiddenScroll = null;
@@ -2233,7 +2229,7 @@
                          conversation switches, so this only defers the very first
                          mount by a frame. A hidden mobile transcript can still
                          unmount and restore its scroll position when shown. -->
-                  {#if scrollEl && (markReadWhenVisible || hiddenTranscript) && buildLive}
+                  {#if scrollEl && (pane.markReadWhenVisible || hiddenTranscript) && buildLive}
                     <SessionEventsRenderer
                       bind:this={renderer}
                       {...transcript}
@@ -2813,8 +2809,8 @@
                     {promptCommandItems}
                     {promptMenus}
                     footerLeading={promptFooterLeading}
-                    desktopFilePromptChipTarget={markReadWhenVisible &&
-                      promptTarget &&
+                    desktopFilePromptChipTarget={pane.markReadWhenVisible &&
+                      pane.promptTarget &&
                       !workspaceSetupPending}
                     autofocus={autofocusPrompt &&
                       !workspaceSetupPending &&
