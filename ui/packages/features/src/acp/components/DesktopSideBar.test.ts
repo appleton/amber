@@ -330,7 +330,12 @@ it("drags Main checkout below a worktree and restores its position on remount", 
   }
   await fireEvent.pointerDown(main, { button: 0, clientX: 10, clientY: 110 });
   await fireEvent.pointerMove(window, { clientX: 10, clientY: 198 });
+  const preview = document.querySelector<HTMLElement>(".reorder-drag-preview")!;
+  expect(preview).toHaveAttribute("inert");
+  expect(within(preview).getByText("Main checkout")).toBeInTheDocument();
+  expect(within(preview).getByText("1 conversation")).toBeInTheDocument();
   await fireEvent.pointerUp(window, { clientX: 10, clientY: 198 });
+  expect(preview).not.toBeInTheDocument();
   await waitFor(() => expect(below()).toBe(true));
   view.unmount();
   render(Harness, { props });

@@ -44,7 +44,7 @@ export class ReorderMotion<T> {
   constructor(
     private readonly items: () => readonly T[],
     private readonly key: (item: T) => string,
-    private readonly previewHeight: number,
+    private readonly previewHeight?: number,
     private readonly transitionDurationMs = DEFAULT_REORDER_MOTION_DURATION_MS,
     private readonly prepareBeforeFirstTarget = false,
   ) {}
@@ -116,10 +116,16 @@ export class ReorderMotion<T> {
       item,
       clientX: detail.clientX,
       clientY: detail.clientY,
-      pointerOffsetX: clamp(detail.pointerOffsetX, 12, detail.itemRect.width - 12),
-      pointerOffsetY: clamp(detail.pointerOffsetY, 8, this.previewHeight - 6),
+      pointerOffsetX:
+        this.previewHeight === undefined
+          ? detail.pointerOffsetX
+          : clamp(detail.pointerOffsetX, 12, detail.itemRect.width - 12),
+      pointerOffsetY:
+        this.previewHeight === undefined
+          ? detail.pointerOffsetY
+          : clamp(detail.pointerOffsetY, 8, this.previewHeight - 6),
       width: detail.itemRect.width,
-      height: this.previewHeight,
+      height: this.previewHeight ?? detail.itemRect.height,
     };
   }
 
