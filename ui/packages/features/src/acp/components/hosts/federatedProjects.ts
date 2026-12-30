@@ -76,7 +76,11 @@ export interface FederatedProject {
   workspaces: HostedWorkspace[];
 }
 
-const localHost: WorkspaceHost = { id: LOCAL_WORKSPACE_HOST, name: "This Mac", online: true };
+export const localHost: WorkspaceHost = {
+  id: LOCAL_WORKSPACE_HOST,
+  name: "This Mac",
+  online: true,
+};
 
 export function groupFederatedProjects(
   localProjects: readonly ACPNavProject[],
