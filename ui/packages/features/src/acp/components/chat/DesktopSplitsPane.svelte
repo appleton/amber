@@ -49,6 +49,7 @@
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import AssistantTerminalView from "../AssistantTerminalView.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
+  import PaneProvider from "./PaneProvider.svelte";
   import AcpChatPane from "./ChatPane.svelte";
   import SubagentChatPane from "./SubagentChatPane.svelte";
   import DesktopFilesTree from "./DesktopFilesTree.svelte";
@@ -4550,36 +4551,40 @@
     data-desktop-tab-content-tab-id={tabId}
   >
     {#if descriptor?.kind === "chat"}
-      <AcpChatPane
-        chrome={{
-          sidebar: {
-            collapsed: sidebarCollapsed,
-            width: desktopSidebarWidth,
-            onExpand: () => onExpandSidebar?.(),
-          },
-          header: "none",
-          terminal: { surface: "external", open: openExternalTerminal },
-          frame: "plain",
-        }}
-        {promptBanners}
-        {promptCommandItems}
-        {promptMenus}
-        {promptFooterLeading}
-        activeConversationId={descriptor?.conversationId ?? null}
-        shortcutsActive={(descriptor?.conversationId ?? null) === activeConversationId &&
-          isSelected &&
-          isFocusedDesktopPane(surface, paneId)}
-        markReadWhenVisible={isSelected &&
-          (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
-        onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}
-        {onNewConversation}
-        {workspaceComposer}
-        {pickerDraftTargets}
-        promptTarget={(descriptor?.conversationId ?? null) === activeConversationId && isSelected}
-        {workspaceCreation}
-        {onAddProject}
-        {onShowAgentSettings}
-      />
+      {@const isActiveConversation = (descriptor?.conversationId ?? null) === activeConversationId}
+      <PaneProvider
+        {isActiveConversation}
+        {isSelected}
+        isFocused={isFocusedDesktopPane(surface, paneId)}
+      >
+        <AcpChatPane
+          chrome={{
+            sidebar: {
+              collapsed: sidebarCollapsed,
+              width: desktopSidebarWidth,
+              onExpand: () => onExpandSidebar?.(),
+            },
+            header: "none",
+            terminal: { surface: "external", open: openExternalTerminal },
+            frame: "plain",
+          }}
+          {promptBanners}
+          {promptCommandItems}
+          {promptMenus}
+          {promptFooterLeading}
+          activeConversationId={descriptor?.conversationId ?? null}
+          markReadWhenVisible={isSelected &&
+            (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
+          onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}
+          {onNewConversation}
+          {workspaceComposer}
+          {pickerDraftTargets}
+          promptTarget={isActiveConversation && isSelected}
+          {workspaceCreation}
+          {onAddProject}
+          {onShowAgentSettings}
+        />
+      </PaneProvider>
     {:else if descriptor?.kind === "subagent-chat"}
       <SubagentChatPane
         conversationId={descriptor.conversationId}

@@ -209,6 +209,10 @@ describe("DesktopSplitsPane subagent tabs", () => {
       expect(chat.dataset.promptTarget).toBe("true");
       expect(chat.dataset.shortcutsActive).toBe("false");
     });
+    controller.focusPane(main);
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-mark-read").dataset.shortcutsActive).toBe("true");
+    });
   });
 
   it("lets the close button remove the original split when another split has a chat", async () => {

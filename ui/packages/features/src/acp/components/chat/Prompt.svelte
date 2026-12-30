@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { getPaneContext } from "./PaneProvider.svelte";
   import type { ContentBlock } from "@agentclientprotocol/sdk";
   import { InfoMessageType } from "@camber/rpc";
   import Icon from "@camber/components/icon";
@@ -81,6 +82,9 @@
   const voiceInputStore = getVoiceInputStore(host);
   const installedSkills = getInstalledSkills(api);
 
+  const pane = getPaneContext();
+  const shortcutsActive = $derived(pane.shortcutsActive);
+
   interface Props extends ComponentProps<typeof Prompt.Root> {
     previewingSubmission?: boolean;
     onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
@@ -99,7 +103,6 @@
     promptMenus?: Snippet;
     footerLeading?: Snippet;
     desktopFilePromptChipTarget?: boolean;
-    shortcutsActive?: boolean;
     showConfigControls?: boolean;
     /** Focus the editor once it mounts (e.g. a freshly opened conversation). */
     autofocus?: boolean;
@@ -123,7 +126,6 @@
     promptMenus,
     footerLeading,
     desktopFilePromptChipTarget = true,
-    shortcutsActive = true,
     showConfigControls = true,
     autofocus = false,
     ...rest
@@ -906,7 +908,7 @@
                 />
               {/key}
             {/if}
-            <SpeechButton disabled={resolvedDisabled} {shortcutsActive} />
+            <SpeechButton disabled={resolvedDisabled} />
             {#if isTurnActive}
               {#if chatSession.canEnqueuePrompt && hasPromptContent}
                 <ActivePromptSubmit

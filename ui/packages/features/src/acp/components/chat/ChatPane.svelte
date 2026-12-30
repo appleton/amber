@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getPaneContext } from "./PaneProvider.svelte";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
@@ -140,7 +141,6 @@
     activeConversationId?: string | null;
     onActiveConversationIdChange?: (key: string | null) => void;
     markReadWhenVisible?: boolean;
-    shortcutsActive?: boolean;
     promptTarget?: boolean;
     /** Focus the composer when the pane opens (mobile new-conversation flow). */
     autofocusPrompt?: boolean;
@@ -148,6 +148,7 @@
     readOnlyPreview?: boolean;
   }
 
+  const pane = getPaneContext();
   let {
     chrome,
     onNewConversation,
@@ -164,8 +165,7 @@
     activeConversationId = null,
     onActiveConversationIdChange,
     markReadWhenVisible = true,
-    shortcutsActive = true,
-    promptTarget = shortcutsActive,
+    promptTarget = true,
     autofocusPrompt = false,
     readOnlyPreview = false,
   }: Props = $props();
@@ -2299,7 +2299,7 @@
                     <PermissionRequest
                       {request}
                       {toolCallContext}
-                      shortcutsActive={shortcutsActive && index === 0}
+                      shortcutsActive={pane.shortcutsActive && index === 0}
                     />
                   </Boundary>
                 {/each}
@@ -2813,7 +2813,6 @@
                     {promptCommandItems}
                     {promptMenus}
                     footerLeading={promptFooterLeading}
-                    {shortcutsActive}
                     desktopFilePromptChipTarget={markReadWhenVisible &&
                       promptTarget &&
                       !workspaceSetupPending}

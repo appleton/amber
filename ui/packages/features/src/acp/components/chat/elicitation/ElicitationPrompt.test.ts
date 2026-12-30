@@ -206,23 +206,38 @@ describe("ElicitationPrompt standard-elicitation shapes", () => {
   // Standard (unstable) ACP elicitation defaults `properties` to {} and may
   // omit the schema entirely: a message-only confirmation. It must still
   // render an answerable card instead of nothing.
-  it("renders a message-only elicitation and accepts with empty content", async () => {
-    let repo: ElicitationRepository | undefined;
-    render(Harness, { onReady: (r: ElicitationRepository) => (repo = r) });
-    if (!repo) throw new Error("harness did not provide the repository");
-    const answered = repo.register({
-      elicitationId: "confirm-1",
-      message: "Proceed with the migration?",
-      mode: "form",
-    } as unknown as ACPElicitationParams);
-    await tick();
+  it.each(["click", "metaKey", "ctrlKey"])(
+    "accepts a message-only elicitation via %s",
+    async (input) => {
+      let repo: ElicitationRepository | undefined;
+      const view = render(Harness, {
+        shortcutsActive: false,
+        onReady: (r: ElicitationRepository) => (repo = r),
+      });
+      if (!repo) throw new Error("harness did not provide the repository");
+      const answered = repo.register({
+        elicitationId: "confirm-1",
+        message: "Proceed with the migration?",
+        mode: "form",
+      } as unknown as ACPElicitationParams);
+      await tick();
 
-    await screen.findByText("Proceed with the migration?");
-    const accept = await screen.findByRole("button", { name: /Accept/ });
-    await fireEvent.click(accept);
+      await screen.findByText("Proceed with the migration?");
+      const accept = await screen.findByRole("button", { name: /Accept/ });
+      if (input === "click") await fireEvent.click(accept);
+      else {
+        const shortcut = { key: "Enter", [input]: true, cancelable: true };
+        expect(await fireEvent.keyDown(document.body, shortcut)).toBe(true);
+        expect(await fireEvent.keyDown(document.body, { code: "Escape", cancelable: true })).toBe(
+          true,
+        );
+        await view.rerender({ shortcutsActive: true });
+        expect(await fireEvent.keyDown(document.body, shortcut)).toBe(false);
+      }
 
-    await expect(answered).resolves.toEqual({ action: "accept", content: {} });
-  });
+      await expect(answered).resolves.toEqual({ action: "accept", content: {} });
+    },
+  );
 
   // Url-mode elicitations have no open-URL affordance yet; rendering them as
   // an Accept/Reject card would let Accept falsely complete an out-of-band
