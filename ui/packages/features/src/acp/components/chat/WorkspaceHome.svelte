@@ -25,6 +25,8 @@
 
 <script lang="ts">
   import Icon from "@camber/components/icon";
+  import { getUnknownErrorMessage } from "@camber/lib/errors";
+  import { InfoMessageType } from "@camber/rpc";
   import { getHostScope } from "../../hostScope";
   import { shortenHomeDirectoryInText } from "../../shared/paths";
   import HostAppIcon from "../hosts/HostAppIcon.svelte";
@@ -33,9 +35,17 @@
   import ConversationRow from "../sidebar/ConversationRow.svelte";
   import RenamableLabel from "../sidebar/RenamableLabel.svelte";
   import { remoteRowState } from "../sidebar/remoteConversations";
+  import type { DesktopFilesTreeActionRPC } from "./desktopFilesTreeActions";
+  import {
+    showDesktopSystemContextMenu,
+    type DesktopSystemContextMenuItem,
+  } from "./desktopSystemContextMenu";
+
   let {
     name,
     path,
+    openFiles,
+    openTerminal,
     actions,
     sessions,
     open,
@@ -43,15 +53,65 @@
   }: {
     name: string;
     path: string;
+    openFiles: () => void;
+    openTerminal: () => void;
     actions?: WorkspaceActions;
     sessions: ACPConversationSummary[];
     open: (id: string) => void;
     create: () => void;
   } = $props();
-  const { appState } = getHostScope();
+  const { appState, rpc } = getHostScope();
   const host = $derived(actions?.host ?? localHost);
   let editing = $state<BranchRename>();
   const displayPath = $derived(shortenHomeDirectoryInText(path, $appState.homeDirectory));
+  const canOpenFinder = $derived(
+    !$appState.environment.isRemote && $appState.environment.operatingSystem === "darwin",
+  );
+
+  async function openFinder() {
+    if (!canOpenFinder) return;
+    try {
+      const desktop = rpc as typeof rpc & Pick<DesktopFilesTreeActionRPC, "openPathWithOpener">;
+      await desktop.openPathWithOpener(path, "default");
+    } catch (error) {
+      rpc.showInfoMessage(
+        `Unable to open in Finder: ${getUnknownErrorMessage(error)}`,
+        InfoMessageType.error,
+      );
+    }
+  }
+
+  async function directoryMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    const directory = path;
+    const items: DesktopSystemContextMenuItem[] = [
+      { kind: "action", id: "files", label: "Open in Sidebar" },
+    ];
+    if (canOpenFinder) {
+      items.push({ kind: "action", id: "finder", label: "Open in Finder" });
+    }
+    items.push(
+      { kind: "action", id: "terminal", label: "Open in Terminal" },
+      { kind: "separator" },
+      { kind: "action", id: "copy", label: "Copy Path" },
+    );
+    const action = await showDesktopSystemContextMenu(items, {
+      x: event.clientX,
+      y: event.clientY,
+    });
+    if (directory !== path) return;
+    switch (action) {
+      case "files":
+        return openFiles();
+      case "finder":
+        return openFinder();
+      case "terminal":
+        return openTerminal();
+      case "copy":
+        return rpc.writeToClipboard(directory);
+    }
+  }
 </script>
 
 <div class="**:cursor-default h-full w-full cursor-default overflow-y-auto">
@@ -99,9 +159,18 @@
           <span class="max-w-[50%] shrink-0 truncate">{host.name}</span>
           {#if path}
             <span aria-hidden="true">·</span>
-            <span class="truncate text-left font-mono text-[12px] [direction:rtl]" title={path}>
+            <button
+              type="button"
+              class="hover:text-psx-foreground-primary truncate text-left font-mono text-[12px] underline-offset-2 [direction:rtl] hover:underline"
+              aria-label={`Open ${path} in sidebar`}
+              title={canOpenFinder
+                ? `${path}\nClick to open in sidebar · Option-click to open in Finder`
+                : path}
+              onclick={(event) => (event.altKey && canOpenFinder ? openFinder() : openFiles())}
+              oncontextmenu={directoryMenu}
+            >
               {`\u200e${displayPath}\u200e`}
-            </span>
+            </button>
           {/if}
         </div>
       </div>

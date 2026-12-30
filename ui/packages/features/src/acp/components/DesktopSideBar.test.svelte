@@ -93,6 +93,8 @@
       <WorkspaceHome
         name={home.path}
         path={home.path}
+        openFiles={noop}
+        openTerminal={noop}
         {actions}
         sessions={repo.sessions.filter(
           (s) => (s.workspacePath || s.cwd) === home?.path && !actions?.isArchiving(s.id),

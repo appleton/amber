@@ -5,8 +5,12 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
 import type { SessionEvent } from "../../types";
+import { writeDesktopFilesTreePrefs } from "./desktopFilesTreePrefs";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
 import Harness from "./DesktopSplitsPane.test.svelte";
+
+const systemMenu = vi.hoisted(() => vi.fn());
+vi.mock("./desktopSystemContextMenu", () => ({ showDesktopSystemContextMenu: systemMenu }));
 
 const nativeMenu = vi.hoisted(() => vi.fn());
 vi.mock("../ui/menuSpec", async (original) => ({
@@ -428,6 +432,63 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(controller.selectedTab(split)?.id).toBe(draftTab);
   });
 
+  it("opens and reuses All files in the right sidebar from the Home directory", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    writeDesktopFilesTreePrefs("/workspace", { viewMode: "changes", expandedDirectoryPaths: [] });
+    render(Harness, { props: { events: [], splitsCache } });
+    const home = screen.getByRole("tab", { name: "Workspace home" });
+    await fireEvent.click(home);
+    const directory = screen.getByRole("button", { name: "Open /workspace in sidebar" });
+    await fireEvent.click(directory);
+    const sidebar = splitsCache.get("conversation-test")!.rightSidebarController;
+    expect(sidebar.allTabIds).toHaveLength(1);
+    const allFiles = await screen.findByRole("radio", { name: "All files" });
+    expect(allFiles).toBeChecked();
+    await fireEvent.click(screen.getByRole("radio", { name: "Changes" }));
+    expect(allFiles).not.toBeChecked();
+    await fireEvent.click(directory);
+    expect(allFiles).toBeChecked();
+    expect(sidebar.allTabIds).toHaveLength(1);
+    expect(home).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens the workspace directory in Finder on Option-click and offers native actions", async () => {
+    const previous = get(appState);
+    const send = vi.fn().mockResolvedValue(undefined);
+    initializeStatefulModule(send);
+    try {
+      appState.set({
+        ...previous,
+        environment: {
+          ...previous.environment,
+          assistantHost: "desktop",
+          operatingSystem: "darwin",
+        },
+      });
+      const splitsCache = new DesktopSplitsCache();
+      render(Harness, { props: { events: [], splitsCache } });
+      await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+      const directory = screen.getByRole("button", { name: "Open /workspace in sidebar" });
+      await fireEvent.click(directory, { altKey: true });
+      expect(send).toHaveBeenCalledWith("openPathWithOpener", ["/workspace", "default"]);
+      expect(splitsCache.get("conversation-test")!.rightSidebarController.allTabIds).toHaveLength(
+        0,
+      );
+      systemMenu.mockResolvedValueOnce("copy");
+      await fireEvent.contextMenu(directory);
+      expect(systemMenu.mock.lastCall?.[0]).toEqual([
+        { kind: "action", id: "files", label: "Open in Sidebar" },
+        { kind: "action", id: "finder", label: "Open in Finder" },
+        { kind: "action", id: "terminal", label: "Open in Terminal" },
+        { kind: "separator" },
+        { kind: "action", id: "copy", label: "Copy Path" },
+      ]);
+      expect(send).toHaveBeenCalledWith("writeToClipboard", ["/workspace"]);
+    } finally {
+      appState.set(previous);
+    }
+  });
+
   it("opens remote Files at the bound working directory when session info reports root", async () => {
     const local = get(appState);
     const localSend = vi.fn().mockResolvedValue(undefined);
@@ -441,7 +502,10 @@ describe("DesktopSplitsPane subagent tabs", () => {
       if (method === "jsonrpc") return { isRepo: false, staged: [], unstaged: [], untracked: [] };
       return {};
     });
-    const state = writable({ ...local, environment: { ...local.environment, isRemote: true } });
+    const state = writable({
+      ...local,
+      environment: { ...local.environment, isRemote: true, operatingSystem: "darwin" as const },
+    });
     const view = render(Harness, {
       props: {
         events: [],
@@ -474,6 +538,19 @@ describe("DesktopSplitsPane subagent tabs", () => {
       ]),
     );
     expect(localCall).not.toHaveBeenCalledWith("camber/git/status", expect.anything());
+
+    await view.rerender({ showFiles: false });
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    const directory = screen.getByRole("button", { name: "Open /workspace in sidebar" });
+    systemMenu.mockResolvedValueOnce(undefined);
+    await fireEvent.contextMenu(directory);
+    expect(systemMenu.mock.lastCall?.[0]).not.toContainEqual(
+      expect.objectContaining({ id: "finder" }),
+    );
+    await fireEvent.click(directory, { altKey: true });
+    expect(await screen.findByRole("radio", { name: "All files" })).toBeChecked();
+    expect(remoteSend).not.toHaveBeenCalledWith("openPathWithOpener", expect.anything());
+    expect(localSend).not.toHaveBeenCalledWith("openPathWithOpener", expect.anything());
   });
 
   it("updates a remote tab when its conversation is named", async () => {

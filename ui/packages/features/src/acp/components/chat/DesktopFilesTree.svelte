@@ -338,6 +338,12 @@
   let showGitIgnored = $state(false);
   let showChangedOnly = $state(false);
   let viewMode = $state<DesktopFilesTreeViewMode>("tree");
+
+  export function showAllFiles() {
+    viewMode = "tree";
+    showChangedOnly = false;
+  }
+
   let desktopFileOpenerId = $state(
     typeof $appState.environment.desktopFileOpenerId === "string"
       ? $appState.environment.desktopFileOpenerId

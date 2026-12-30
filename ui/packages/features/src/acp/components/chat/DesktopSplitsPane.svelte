@@ -2961,6 +2961,24 @@
     }
   }
 
+  const fileTrees: Record<TabID, { showAllFiles(): void } | undefined> = {};
+
+  async function openWorkspaceFiles() {
+    const target = entry;
+    if (!target || !filesRootPath) return;
+    const sidebar = target.rightSidebarController;
+    const existing = sidebar.allTabIds.find((id) => {
+      const descriptor = target.descriptors[id];
+      return descriptor?.kind === "files" && descriptor.rootPath === filesRootPath;
+    });
+    const tabId = existing ?? createFilesTab(target, sidebar, { rootPath: filesRootPath });
+    if (!tabId) return;
+    focusWorkspaceTab(target, tabId);
+    // The sidebar can restore a Files tab in Changes mode, even on first mount.
+    await tick();
+    if (entry === target) fileTrees[tabId]?.showAllFiles();
+  }
+
   function createDesktopFilesTab(
     surface: DesktopSplitSurface = activeSurface,
     paneId?: PaneID,
@@ -4686,6 +4704,8 @@
         <WorkspaceHome
           name={workspaceName}
           path={terminalWorktreePath}
+          openFiles={openWorkspaceFiles}
+          openTerminal={() => createDesktopTerminalTab(surface, paneId)}
           actions={homeActions}
           sessions={workspaceSessions}
           open={(id) => entry && selectWorkspaceChat(entry, id)}
@@ -4747,6 +4767,7 @@
       </div>
     {:else if descriptor?.kind === "files"}
       <DesktopFilesTree
+        bind:this={fileTrees[tabId]}
         cacheKey={`${entry?.cacheKey ?? "desktop"}:${tabId}`}
         rootPath={descriptor?.rootPath ?? ""}
         active={isSelected &&
