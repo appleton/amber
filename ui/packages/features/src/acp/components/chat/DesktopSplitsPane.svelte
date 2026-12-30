@@ -4555,6 +4555,7 @@
       <PaneProvider
         {isActiveConversation}
         {isSelected}
+        isSurfaceVisible={surface === "main" || isDesktopAuxiliarySurfaceVisible(surface)}
         isFocused={isFocusedDesktopPane(surface, paneId)}
       >
         <AcpChatPane
@@ -4573,13 +4574,10 @@
           {promptMenus}
           {promptFooterLeading}
           activeConversationId={descriptor?.conversationId ?? null}
-          markReadWhenVisible={isSelected &&
-            (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
           onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}
           {onNewConversation}
           {workspaceComposer}
           {pickerDraftTargets}
-          promptTarget={isActiveConversation && isSelected}
           {workspaceCreation}
           {onAddProject}
           {onShowAgentSettings}

@@ -30,7 +30,7 @@
 </script>
 
 {#if mounted}
-  <PaneProvider isActiveConversation isSelected isFocused={shortcutsActive}>
+  <PaneProvider isSurfaceVisible isActiveConversation isSelected isFocused={shortcutsActive}>
     <ElicitationPrompt />
   </PaneProvider>
 {/if}

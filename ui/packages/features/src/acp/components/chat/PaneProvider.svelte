@@ -5,13 +5,21 @@
   // Provide reactive getters so focus changes don't require remounting descendants.
   interface PaneContext {
     readonly shortcutsActive: boolean;
+    readonly promptTarget: boolean;
+    readonly markReadWhenVisible: boolean;
   }
 
   const key = Symbol("pane");
 
   export function getPaneContext(): PaneContext {
     // Standalone controls and stories own their shortcuts by default.
-    return getContext<PaneContext | undefined>(key) ?? { shortcutsActive: true };
+    return (
+      getContext<PaneContext | undefined>(key) ?? {
+        shortcutsActive: true,
+        promptTarget: true,
+        markReadWhenVisible: true,
+      }
+    );
   }
 </script>
 
@@ -22,14 +30,24 @@
     isActiveConversation: boolean;
     isSelected: boolean;
     isFocused: boolean;
+    isSurfaceVisible: boolean;
     children: Snippet;
   }
 
-  let { isActiveConversation, isSelected, isFocused, children }: Props = $props();
+  let { isActiveConversation, isSelected, isFocused, isSurfaceVisible, children }: Props = $props();
+
+  // File inserts still target the active chat when a file split owns focus.
+  const promptTarget = $derived(isActiveConversation && isSelected);
 
   setContext<PaneContext>(key, {
     get shortcutsActive() {
-      return isActiveConversation && isSelected && isFocused;
+      return promptTarget && isFocused;
+    },
+    get promptTarget() {
+      return promptTarget;
+    },
+    get markReadWhenVisible() {
+      return isSelected && isSurfaceVisible;
     },
   });
 </script>

@@ -101,6 +101,7 @@ export {
 } from "./components/chat/gitGutterDecorations";
 export { agentIconUrl, agentName, isClaudeAgent } from "./components/chat/menus/config/agentConfig";
 export { resolveNativeMenuTheme } from "./components/chat/nativeMenuTheme";
+export { default as PaneProvider } from "./components/chat/PaneProvider.svelte";
 export { default as AcpSidebarChrome } from "./components/chat/SidebarChrome.svelte";
 export { default as AcpConnectorsView } from "./components/ConnectorsView.svelte";
 export { default as DesktopSettingsView } from "./components/DesktopSettingsView.svelte";
