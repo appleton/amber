@@ -3,6 +3,24 @@ import { SplitsController } from "./controller.js";
 import type { SerializedSplitsState, SplitsDelegate } from "./types.js";
 
 describe("SplitsController", () => {
+  it("keeps a permanent tab first across reorders, transfers and splits", () => {
+    const controller = new SplitsController();
+    const main = controller.focusedPaneId!;
+    const original = controller.selectedTab(main)!;
+    const pinned = controller.pinLeadingTab("Home");
+    expect(controller.selectedTab(main)).toEqual(original);
+    expect(controller.closeTab(pinned)).toBe(false);
+    controller.moveTab(original.id, main, main, 0);
+    expect(controller.allTabIds).toEqual([pinned, original.id]);
+    const left = controller.splitPane({ orientation: "horizontal", insertFirst: true })!;
+    expect(controller.tabs(left)[0]?.id).toBe(pinned);
+    expect(controller.moveTab(pinned, left, main)).toBe(false);
+    expect(controller.moveTabToSplit(pinned, left, main, "vertical")).toBeUndefined();
+    const other = new SplitsController();
+    expect(other.moveTabFromController(controller, pinned, left, other.focusedPaneId!)).toBe(false);
+    expect(controller.closePane(left)).toBe(false);
+  });
+
   it("starts with one focused welcome pane", () => {
     const controller = new SplitsController();
 

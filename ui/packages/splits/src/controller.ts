@@ -274,6 +274,25 @@ export class SplitsController {
   configuration: SplitsConfigurationType;
 
   private state: SplitsState;
+  private pinnedId?: TabID;
+
+  get pinnedTabId() {
+    return this.pinnedId;
+  }
+
+  /** Keep a permanent, icon-only tab in the first (top left) pane. */
+  pinLeadingTab(title: string, existingId?: TabID): TabID {
+    if (this.pinnedId) return this.pinnedId;
+    const first = allPanes(this.state.rootNode)[0]!;
+    const existing = existingId && findTab(this.state.rootNode, existingId);
+    const tab = existing ? existing.tab : createTabItem({ title, isClosable: false });
+    tab.isClosable = false;
+    this.pinnedId = tab.id;
+    if (!existing) insertTab(first, tab, 0, !first.selectedTabId);
+    this.emit();
+    return tab.id;
+  }
+
   private subscribers = new Set<SplitsSubscriber>();
   private isExternalUpdateInProgress = false;
   private lastGeometryNotificationTime = 0;
@@ -340,6 +359,7 @@ export class SplitsController {
       return false;
     }
 
+    this.pinnedId = undefined;
     this.state = {
       rootNode: restored.rootNode,
       focusedPaneId: restored.focusedPaneId,
@@ -596,6 +616,7 @@ export class SplitsController {
   }
 
   closePane(paneId: PaneID): boolean {
+    if (this.pinnedId && this.findTabInPane(this.pinnedId, paneId)) return false;
     if (!this.configuration.allowCloseLastPane && allPaneIds(this.state.rootNode).length <= 1) {
       return false;
     }
@@ -772,7 +793,10 @@ export class SplitsController {
   }
 
   moveTab(tabId: TabID, sourcePaneId: PaneID, targetPaneId: PaneID, index?: number): boolean {
-    if (sourcePaneId !== targetPaneId && !this.configuration.allowCrossPaneTabMove) {
+    if (
+      tabId === this.pinnedId ||
+      (sourcePaneId !== targetPaneId && !this.configuration.allowCrossPaneTabMove)
+    ) {
       return false;
     }
 
@@ -825,7 +849,7 @@ export class SplitsController {
       return this.moveTab(tabId, sourcePaneId, targetPaneId, index);
     }
 
-    if (!this.canTransferTabFrom(sourceController)) {
+    if (tabId === sourceController.pinnedTabId || !this.canTransferTabFrom(sourceController)) {
       return false;
     }
 
@@ -865,7 +889,10 @@ export class SplitsController {
       return undefined;
     }
 
-    if (sourcePaneId !== targetPaneId && !this.configuration.allowCrossPaneTabMove) {
+    if (
+      tabId === this.pinnedId ||
+      (sourcePaneId !== targetPaneId && !this.configuration.allowCrossPaneTabMove)
+    ) {
       return undefined;
     }
 
@@ -941,7 +968,11 @@ export class SplitsController {
       return this.moveTabToSplit(tabId, sourcePaneId, targetPaneId, orientation, options);
     }
 
-    if (!this.configuration.allowSplits || !this.canTransferTabFrom(sourceController)) {
+    if (
+      tabId === sourceController.pinnedTabId ||
+      !this.configuration.allowSplits ||
+      !this.canTransferTabFrom(sourceController)
+    ) {
       return undefined;
     }
 
@@ -1001,6 +1032,19 @@ export class SplitsController {
   }
 
   private emit(): void {
+    // A split inserted above or to the left changes which pane owns the pin.
+    if (this.pinnedId) {
+      const first = allPanes(this.state.rootNode)[0]!;
+      if (first.tabs[0]?.id !== this.pinnedId) {
+        const match = findTab(this.state.rootNode, this.pinnedId);
+        if (match) {
+          const selected = first.selectedTabId === this.pinnedId;
+          removeTab(match.pane, this.pinnedId);
+          insertTab(first, match.tab, 0, selected || !first.selectedTabId);
+        }
+      }
+    }
+
     this.state = {
       ...this.state,
       version: this.state.version + 1,

@@ -199,10 +199,12 @@
         : 0,
     easing: cubicOut,
   });
+  const pinned = $derived(tabs.find((tab) => tab.id === controller.pinnedTabId));
   const tabRenderItems = $derived.by(() => {
     const items: TabRenderItem[] = [];
 
     for (const [index, tab] of tabs.entries()) {
+      if (tab === pinned) continue;
       if (dropGapIndex === index) {
         items.push({
           type: "drop-space",
@@ -938,13 +940,34 @@
     class:splits-tabs-overflow-start={hasOverflowStart}
     class:splits-tabs-overflow-end={hasOverflowEnd}
     class="splits-tabs-frame"
+    role="tablist"
+    data-splits-pane-id={pane.id}
   >
+    {#if pinned}
+      {@const tab = pinned}
+      <div
+        role="tab"
+        data-splits-tab-id={tab.id}
+        data-splits-tab-index="0"
+        class="splits-tab splits-tab-pinned"
+        class:splits-tab-selected={selectedTabId === tab.id}
+        aria-label={tab.title}
+        aria-selected={selectedTabId === tab.id}
+        title={tab.title}
+        tabindex={selectedTabId === tab.id ? 0 : -1}
+        onclick={() => select(tab)}
+        onkeydown={(event) => tabKeydown(event, tab)}
+      >
+        <span class="splits-tab-shoulder-edge splits-tab-shoulder-edge-right" aria-hidden="true"
+        ></span>
+        <span class="splits-tab-icon-slot" aria-hidden="true">{@render tabIcon?.(tab)}</span>
+      </div>
+    {/if}
     <div
       bind:this={tabListElement}
       class="splits-tabs"
       data-splits-tab-list
       data-splits-pane-id={pane.id}
-      role="tablist"
       tabindex="-1"
       onscroll={updateOverflowState}
     >
@@ -1248,6 +1271,15 @@
     box-sizing: border-box;
     cursor: default;
     user-select: none;
+  }
+
+  .splits-tab.splits-tab-pinned {
+    flex: none;
+    min-width: 0;
+    width: 40px;
+    padding-inline: 12px;
+    justify-content: center;
+    margin-right: var(--splits-tab-spacing);
   }
 
   .splits-tab:not(.splits-tab-selected) {

@@ -140,7 +140,10 @@
       const paneRect = element!.getBoundingClientRect();
       const contentRect = contentElement?.getBoundingClientRect();
       const tabRect = selectedTabElement.getBoundingClientRect();
-      const tabViewportRect = tabListElement?.getBoundingClientRect();
+      // The pinned tab sits outside the scrollable viewport.
+      const tabViewportRect = tabListElement?.contains(selectedTabElement)
+        ? tabListElement.getBoundingClientRect()
+        : undefined;
       const visibleTabLeft = tabViewportRect
         ? Math.max(tabRect.left, tabViewportRect.left)
         : tabRect.left;
