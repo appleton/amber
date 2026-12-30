@@ -155,6 +155,8 @@ export interface DesktopContextMenuRequest {
   align?: "start" | "end";
   /** Row highlight appearance; defaults to the standard macOS selection. */
   highlightStyle?: "system" | "themed";
+  standardItems?: boolean;
+  selectFirst?: boolean;
   /**
    * Correlates star-row clicks with this menu: while it is open, each click
    * emits a set-default event carrying the token back, so a listener can
@@ -215,6 +217,8 @@ export async function showDesktopContextMenu(
   options?: {
     align?: "start" | "end";
     highlightStyle?: DesktopContextMenuRequest["highlightStyle"];
+    standardItems?: boolean;
+    selectFirst?: boolean;
     token?: string;
     theme?: DesktopContextMenuTheme;
     starIcons?: DesktopContextMenuStarIcons;
@@ -231,6 +235,8 @@ export async function showDesktopContextMenu(
       position,
       align: options?.align,
       highlightStyle: options?.highlightStyle,
+      standardItems: options?.standardItems,
+      selectFirst: options?.selectFirst,
       token: options?.token,
       // Every request carries the webview menu styling; callers that already
       // resolved a theme (presentNativeMenu) pass it through.

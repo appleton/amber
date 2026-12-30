@@ -320,13 +320,22 @@ describe("presentNativeMenu", () => {
       {
         minWidth: 300,
         highlightStyle: "themed",
+        standardItems: true,
+        selectFirst: true,
       },
     );
 
     expect(mockShowDesktopContextMenu).toHaveBeenCalledWith(
       [{ kind: "action", id: "a", label: "A" }],
       { x: 0, y: 0 },
-      { align: undefined, theme: TEST_THEME, minWidth: 300, highlightStyle: "themed" },
+      {
+        align: undefined,
+        theme: TEST_THEME,
+        minWidth: 300,
+        highlightStyle: "themed",
+        standardItems: true,
+        selectFirst: true,
+      },
     );
   });
 

@@ -4,8 +4,8 @@
 //! tauri::menu/muda — at a webview position and resolves with the selected
 //! action id, or `None` when the menu is dismissed without a selection.
 //!
-//! The NSMenu is only an escape hatch from the window bounds: every item is a
-//! custom view row with the app's dropdown layout (theme colors from the wire
+//! Simple keyboard-driven menus can use standard AppKit items. Other menus
+//! use custom views with the app's dropdown layout (theme colors from the wire
 //! request, a "SELECTED" pill instead of a checkmark, hand-drawn separators
 //! and accelerator strings). Highlighted rows use the macOS selection fill
 //! and text colors by default. Pickers can opt into the app's outlined
@@ -93,6 +93,10 @@ pub struct NativeMenuRequest {
     align: Option<MenuAlign>,
     #[serde(default)]
     highlight_style: MenuHighlightStyle,
+    #[serde(default)]
+    select_first: bool,
+    #[serde(default)]
+    standard_items: bool,
     items: Vec<WireItem>,
     /// Opaque caller correlation token, echoed verbatim in
     /// [`NATIVE_MENU_SET_DEFAULT_EVENT`] payloads.
@@ -493,6 +497,7 @@ fn present_menu_on_main_thread(
         &theme,
         star_images.as_ref(),
         request.min_width,
+        request.standard_items,
         mtm,
     );
 
@@ -505,8 +510,16 @@ fn present_menu_on_main_thread(
         x -= menu.size().width;
     }
 
-    let selected_something =
-        menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(x, y), Some(view));
+    let initial = if request.select_first && menu.numberOfItems() > 0 {
+        menu.itemAtIndex(0)
+    } else {
+        None
+    };
+    let selected_something = menu.popUpMenuPositioningItem_atLocation_inView(
+        initial.as_deref(),
+        NSPoint::new(x, y),
+        Some(view),
+    );
     // The tracking loop has ended; the handler (kept retained above, since
     // NSMenuItem targets are weak) observed any selection.
     let _ = selected_something;
@@ -680,10 +693,10 @@ fn parse_visible_hex_color(hex: &str) -> Option<(f64, f64, f64, f64)> {
     parse_hex_color(hex).filter(|&(_, _, _, alpha)| alpha > 0.0)
 }
 
-/// An item prepared for a menu: the NSMenuItem plus its custom view, held
-/// unlaid-out until the whole menu's content width is known.
+/// AppKit sizes standard items. Custom views share a measured content width.
 #[cfg(target_os = "macos")]
 enum PreparedItem {
+    Standard(Retained<NSMenuItem>),
     Row {
         item: Retained<NSMenuItem>,
         view: Retained<MenuRowView>,
@@ -698,6 +711,7 @@ enum PreparedItem {
 impl PreparedItem {
     fn natural_width(&self) -> f64 {
         match self {
+            PreparedItem::Standard(_) => 0.0,
             PreparedItem::Row { view, .. } => view.natural_width(),
             PreparedItem::Separator { view, .. } => view.natural_width(),
         }
@@ -722,6 +736,7 @@ fn build_menu(
     theme: &MenuTheme,
     star_images: Option<&StarImages>,
     min_width: Option<f64>,
+    standard_items: bool,
     mtm: MainThreadMarker,
 ) -> Retained<NSMenu> {
     let menu = NSMenu::new(mtm);
@@ -737,7 +752,17 @@ fn build_menu(
     let wrap_sublabels = min_width.is_some();
     let prepared: Vec<PreparedItem> = items
         .iter()
-        .map(|item| prepare_wire_item(item, handler, theme, star_images, wrap_sublabels, mtm))
+        .map(|item| {
+            prepare_wire_item(
+                item,
+                handler,
+                theme,
+                star_images,
+                wrap_sublabels,
+                standard_items,
+                mtm,
+            )
+        })
         .collect();
     let width = prepared
         .iter()
@@ -746,6 +771,7 @@ fn build_menu(
 
     for prepared in prepared {
         match prepared {
+            PreparedItem::Standard(item) => menu.addItem(&item),
             PreparedItem::Row { item, view } => {
                 view.finalize_layout(width);
                 item.setView(Some(&view));
@@ -768,6 +794,7 @@ fn prepare_wire_item(
     theme: &MenuTheme,
     star_images: Option<&StarImages>,
     wrap_sublabels: bool,
+    standard_items: bool,
     mtm: MainThreadMarker,
 ) -> PreparedItem {
     match item {
@@ -787,8 +814,7 @@ fn prepare_wire_item(
             reserve_icon_slot,
         } => {
             let menu_item = NSMenuItem::new(mtm);
-            // The view draws the row; the title stays for type-select and
-            // accessibility.
+            // Custom views also need a title for type-select and accessibility.
             menu_item.setTitle(&NSString::from_str(label));
             // SAFETY: the handler outlives the popup (the caller keeps it
             // retained until the tracking loop returns), itemSelected: matches
@@ -811,6 +837,33 @@ fn prepare_wire_item(
             if let Some(parsed) = &parsed_accelerator {
                 menu_item.setKeyEquivalent(&NSString::from_str(&parsed.key_equivalent));
                 menu_item.setKeyEquivalentModifierMask(key_equivalent_modifier_mask(parsed));
+            }
+
+            // AppKit highlights custom views on arrow navigation but does not
+            // invoke their target on Return. Leave the view unset here so
+            // mouse, Return, and keypad Enter all use the same target/action.
+            if standard_items {
+                if let Some(image) = icon.as_ref().and_then(row_icon_image) {
+                    if icon.as_ref().is_some_and(|icon| icon.png_base64.is_some()) {
+                        image.setTemplate(true);
+                    }
+                    menu_item.setImage(Some(&image));
+                    // macOS 27 hides standard menu images by default. The current
+                    // objc2 bindings predate NSMenuItem.preferredImageVisibility.
+                    if menu_item.respondsToSelector(sel!(setPreferredImageVisibility:)) {
+                        const NS_MENU_ITEM_IMAGE_VISIBILITY_VISIBLE: isize = 1;
+                        // SAFETY: The selector is available and takes an NSInteger.
+                        unsafe {
+                            let _: () = msg_send![
+                                &*menu_item,
+                                setPreferredImageVisibility: NS_MENU_ITEM_IMAGE_VISIBILITY_VISIBLE
+                            ];
+                        }
+                    }
+                }
+                menu_item.setIndentationLevel(indent.unwrap_or(0).min(15) as isize);
+                menu_item.setState(checked.unwrap_or(false) as isize);
+                return PreparedItem::Standard(menu_item);
             }
 
             // The star button needs the request's pre-rasterized artwork; a
@@ -847,6 +900,9 @@ fn prepare_wire_item(
             }
         }
         WireItem::Separator { label, icon, line } => {
+            if standard_items && label.is_none() {
+                return PreparedItem::Standard(NSMenuItem::separatorItem(mtm));
+            }
             let menu_item = NSMenuItem::new(mtm);
             menu_item.setEnabled(false);
             let view = MenuSeparatorView::new(
@@ -870,7 +926,15 @@ fn prepare_wire_item(
             min_width,
             items,
         } => {
-            let submenu = build_menu(items, handler, theme, star_images, *min_width, mtm);
+            let submenu = build_menu(
+                items,
+                handler,
+                theme,
+                star_images,
+                *min_width,
+                standard_items,
+                mtm,
+            );
             submenu.setTitle(&NSString::from_str(label));
             let menu_item = NSMenuItem::new(mtm);
             menu_item.setTitle(&NSString::from_str(label));
@@ -1157,9 +1221,7 @@ define_class!(
             self.set_star_hovered(false);
         }
 
-        // Row-body click: dismiss the whole menu tree, then resolve the
-        // command through the item's regular target/action (the same path as
-        // pressing Return on the highlighted row).
+        // Row-body click: dismiss the menu tree and invoke the item action.
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _event: &NSEvent) {
             if !self.ivars().enabled {
@@ -2745,6 +2807,8 @@ mod tests {
 
         assert_eq!(request.align, None);
         assert_eq!(request.highlight_style, MenuHighlightStyle::System);
+        assert!(!request.select_first);
+        assert!(!request.standard_items);
         assert_eq!(request.token, None);
         assert!(request.star_icons.is_none());
         assert!(request.theme.is_none());
@@ -2988,6 +3052,16 @@ mod tests {
         )
         .expect("request should deserialize");
         assert_eq!(request.highlight_style, MenuHighlightStyle::Themed);
+    }
+
+    #[test]
+    fn deserializes_keyboard_menu() {
+        let request: NativeMenuRequest = serde_json::from_str(
+            r#"{"position":{"x":0,"y":0},"standardItems":true,"selectFirst":true,"items":[]}"#,
+        )
+        .unwrap();
+        assert!(request.standard_items);
+        assert!(request.select_first);
     }
 
     #[test]
