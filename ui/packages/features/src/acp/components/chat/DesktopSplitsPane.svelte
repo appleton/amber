@@ -20,7 +20,13 @@
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
   import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
-  import { remoteConversationWorkspace } from "../../navTypes";
+  import WorkspaceHome, { type WorkspaceActions } from "./WorkspaceHome.svelte";
+  import WorkspaceBranchIcon from "../ui/WorkspaceBranchIcon.svelte";
+  import {
+    isListedWorkspaceConversation,
+    remoteConversationWorkspace,
+    sortConversationSummaries,
+  } from "../../navTypes";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
   import { desktopPanelCorners } from "../../desktopPanelCorners";
@@ -153,6 +159,7 @@
   interface Props {
     layoutKey: string;
     splitsCache: DesktopSplitsCache;
+    workspaceActions?: (hostId: string, path?: string) => WorkspaceActions | undefined;
     terminalWorktreePath: string;
     sidebarCollapsed?: boolean;
     desktopSidebarWidth?: number;
@@ -263,6 +270,7 @@
   let {
     layoutKey,
     splitsCache,
+    workspaceActions,
     terminalWorktreePath,
     sidebarCollapsed = false,
     desktopSidebarWidth = 260,
@@ -305,7 +313,7 @@
   }: Props = $props();
 
   const acp = getACPContext();
-  const workspaceActions = getWorkspaceActions();
+  const workspaceActionsContext = getWorkspaceActions();
   const registry = getACPAgentRegistryRepo();
   const projects = getACPProjectRepo();
   const conversations = getACPConversationRepo();
@@ -348,11 +356,11 @@
       const tab = (target === entry ? descriptors : target?.descriptors)?.[tabId];
       if (tab?.kind !== "chat") return true;
       // The startup placeholder has no session to replace yet.
-      if (!tab.conversationId) return false;
+      if (!tab.conversationId) return !!controller.pinnedTabId;
       // A draft can own a checkout or push in progress before its workspace exists.
       return (
         !workspaceComposer?.federation.workspacePushes.has(tab.conversationId) &&
-        !workspaceActions?.creations.has(tab.conversationId)
+        !workspaceActionsContext?.creations.has(tab.conversationId)
       );
     },
     shouldCloseTab(controller, tab, paneId) {
@@ -441,7 +449,8 @@
             (id) => targetEntry.descriptors[id]?.kind === "chat",
           );
           if (!remaining.length) {
-            return onNewWorkspaceDraft();
+            targetEntry.lastChatTab = undefined;
+            schedulePersistDesktopLayout();
           } else {
             // Prefer the next chat in the pane the user just closed a tab in.
             // Other splits may also have a selected chat.
@@ -771,6 +780,10 @@
       if ((d.kind !== "chat" && d.kind !== "subagent-chat") || !d.conversationId) continue;
       const controller = controllerForTab(current, tabId);
       const row = chatSummary(d.conversationId);
+      if (homeActions?.isArchiving(d.conversationId)) {
+        untrack(() => controller?.closeTab(tabId, undefined, "cleanup"));
+        continue;
+      }
       // A draft can move via the global project picker while its old layout is cached.
       if (
         d.conversationId !== activeConversationId &&
@@ -805,8 +818,35 @@
     }
   });
 
-  function belongsToWorkspace(key: string, id: string) {
-    const row = chatSummary(id);
+  const homeActions = $derived(
+    workspaceActions?.(
+      hostId,
+      isDesktopChatLayoutKey(layoutKey) ? undefined : terminalWorktreePath,
+    ),
+  );
+  const workspaceSessions = $derived(
+    conversations.sessions
+      .filter(
+        (row) =>
+          isListedWorkspaceConversation(row) &&
+          !homeActions?.isArchiving(row.id) &&
+          belongsToWorkspace(layoutKey, row.id, row),
+      )
+      .sort(sortConversationSummaries),
+  );
+  const workspaceName = $derived.by(() => {
+    if (isDesktopChatLayoutKey(layoutKey)) return "Chats";
+    const project = projects.projects.find((p) => p.path === terminalWorktreePath);
+    return (
+      homeActions?.branch ||
+      gitViewAvailability.branchLabel ||
+      project?.branch ||
+      project?.name ||
+      basename(terminalWorktreePath)
+    );
+  });
+
+  function belongsToWorkspace(key: string, id: string, row = chatSummary(id)) {
     const session = acp.getSessionByConversationId(id);
     const path =
       row && $appState.environment.isRemote
@@ -815,7 +855,9 @@
             projects.projects,
             $appState.homeDirectory || $appState.defaultCwd,
           )
-        : (row?.workspacePath ?? (session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.pendingCwd));
+        : row?.workspacePath ||
+          row?.cwd ||
+          (session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.pendingCwd);
     if (path) return desktopWorkspaceLayoutKey(hostId, path, id) === key;
     return !!row || !!session || conversations.refreshState?.status === "loading";
   }
@@ -1717,7 +1759,7 @@
           ? '[role="tab"]'
           : '[role="tab"][aria-selected="true"]',
       )
-      ?.closest<HTMLElement>("[data-splits-tab-list]");
+      ?.closest<HTMLElement>('[role="tablist"][data-splits-pane-id]');
     const surface =
       contentElement?.dataset.desktopTabContentSurface ??
       header?.closest<HTMLElement>("[data-desktop-surface]")?.dataset.desktopSurface;
@@ -1851,6 +1893,13 @@
 
   function entryForLayout(key: string): DesktopSplitsEntry {
     const nextEntry = splitsCache.getOrCreate(key, createDesktopSplitsEntry);
+    if (!workspaceCreation && !nextEntry.mainController.pinnedTabId) {
+      const existing = Object.keys(nextEntry.descriptors).find(
+        (id) => nextEntry.descriptors[id]?.kind === "home",
+      );
+      const home = nextEntry.mainController.pinLeadingTab("Workspace home", existing);
+      nextEntry.descriptors[home] = { kind: "home" };
+    }
     nextEntry.mainController.delegate = delegate;
     nextEntry.rightSidebarController.delegate = delegate;
     nextEntry.bottomPanelController.delegate = delegate;
@@ -1984,7 +2033,7 @@
     if (!restorePersistedDesktopDescriptors(targetEntry, layout, terminalWorktreeAnchor)) {
       return false;
     }
-    ensureRestoredChatTab(targetEntry);
+
     applyPersistedDesktopPanelState(targetEntry, layout);
     syncDescriptors(targetEntry);
     return true;
@@ -2050,6 +2099,9 @@
     terminalWorktreeAnchor?: string,
   ) {
     switch (descriptor.kind) {
+      case "home":
+        setDescriptor(targetEntry, tab.id, descriptor);
+        return;
       case "chat":
         setDescriptor(targetEntry, tab.id, {
           kind: "chat",
@@ -2157,31 +2209,6 @@
         });
         controller.updateTab(tab.id, diffTabOptions());
         return;
-    }
-  }
-
-  function ensureRestoredChatTab(targetEntry: DesktopSplitsEntry) {
-    if (Object.values(targetEntry.descriptors).some((descriptor) => descriptor.kind === "chat")) {
-      return;
-    }
-
-    const previousDelegate = targetEntry.mainController.delegate;
-    let tabId: TabID | undefined;
-    targetEntry.mainController.delegate = undefined;
-    try {
-      tabId = targetEntry.mainController.createTab({
-        title: chatTitle(activeConversationId ?? undefined),
-        icon: "agent",
-        isClosable: true,
-      });
-    } finally {
-      targetEntry.mainController.delegate = previousDelegate;
-    }
-    if (tabId) {
-      setDescriptor(targetEntry, tabId, {
-        kind: "chat",
-        conversationId: activeConversationId ?? undefined,
-      });
     }
   }
 
@@ -3274,7 +3301,7 @@
 
     const selectedTab = controller.selectedTab(paneId);
     if (!selectedTab) return false;
-    // Consume the shortcut even if a workspace is still being created.
+    // Consume the shortcut on Home so the window stays open.
     controller.closeTab(selectedTab.id, paneId);
     return true;
   }
@@ -3759,7 +3786,27 @@
       applyDesktopNavigationRequest(target, { layoutKey, surface, paneId: pane.paneId, tabId });
   }
 
-  function openWorkspaceChat(target: DesktopSplitsEntry, id: string) {
+  function selectWorkspaceChat(
+    target: DesktopSplitsEntry,
+    id: string,
+    surface?: DesktopSplitSurface,
+    paneId?: PaneID,
+  ) {
+    openWorkspaceChat(target, id, surface, paneId);
+    if (!activeConversationId) onActiveConversationIdChange?.(id);
+    const row = chatSummary(id);
+    if (windowFocused && row?.sessionId) {
+      acp.clearUnread(row.sessionId, row.agentServer);
+      acp.clearDescendantUnread(id, conversations.sessions);
+    }
+  }
+
+  function openWorkspaceChat(
+    target: DesktopSplitsEntry,
+    id: string,
+    surface: DesktopSplitSurface = "main",
+    paneId?: PaneID,
+  ) {
     let tabId = chatTabFor(target, id);
     if (!tabId) {
       // Selecting a different saved draft reuses the draft slot in its split.
@@ -3773,11 +3820,11 @@
       else {
         pendingChatId = id;
         try {
-          tabId = target.mainController.createTab({
+          tabId = controllerForSurface(target, surface).createTab({
             title: chatTitle(id),
             icon: "agent",
             isClosable: true,
-            inPane: target.mainController.allPaneIds[0],
+            inPane: paneId ?? target.mainController.allPaneIds[0],
           });
         } finally {
           pendingChatId = undefined;
@@ -3809,6 +3856,14 @@
       previousConversationId = id;
       splitsCache.lastConversationFocusToken = token;
       const tab = chatTabFor(target, id);
+      // Returning to a workspace with no open chats must leave it that way.
+      if (
+        !tab &&
+        switched &&
+        (restoreWorkspace || (!requested && target.lastFocusedTab)) &&
+        !Object.values(target.descriptors).some((d) => d.kind === "chat")
+      )
+        return;
       if (
         tab &&
         !requested &&
@@ -4361,7 +4416,12 @@
 
 {#snippet desktopTabIcon(tab: Tab)}
   {@const descriptor = descriptors[tab.id]}
-  {#if descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat"}
+  {#if descriptor?.kind === "home"}
+    <WorkspaceBranchIcon
+      status={homeActions?.githubStatus}
+      colorMode={homeActions?.githubColorMode}
+    />
+  {:else if descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat"}
     {@const agent = chatAgent(descriptor.conversationId)}
     {@const iconProps = agentPickerIconProps(registry, agent)}
     <span class="desktop-chat-tab-icon" aria-hidden="true">
@@ -4550,7 +4610,18 @@
     data-desktop-tab-content-pane-id={paneId}
     data-desktop-tab-content-tab-id={tabId}
   >
-    {#if descriptor?.kind === "chat"}
+    {#if descriptor?.kind === "home"}
+      {#if isSelected}
+        <WorkspaceHome
+          name={workspaceName}
+          path={terminalWorktreePath}
+          actions={homeActions}
+          sessions={workspaceSessions}
+          open={(id) => entry && selectWorkspaceChat(entry, id)}
+          create={newWorkspaceChat}
+        />
+      {/if}
+    {:else if descriptor?.kind === "chat"}
       {@const isActiveConversation = (descriptor?.conversationId ?? null) === activeConversationId}
       <PaneProvider
         {isActiveConversation}

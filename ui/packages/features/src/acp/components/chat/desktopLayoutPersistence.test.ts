@@ -26,7 +26,7 @@ describe("desktop layout persistence", () => {
     window.localStorage.clear();
   });
 
-  it("restores standalone layouts only for the same host and chat", () => {
+  it("shares standalone chat layouts within one host", () => {
     const key = desktopWorkspaceLayoutKey("build", "CHAT", "one");
     const entry = createEntry(key);
     entry.descriptors[entry.mainController.allTabIds[0]!] = { kind: "chat", conversationId: "one" };
@@ -40,9 +40,9 @@ describe("desktop layout persistence", () => {
     expect(
       readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "CHAT", "one")),
     ).toBeUndefined();
-    expect(
-      readStoredDesktopLayout(desktopWorkspaceLayoutKey("build", "CHAT", "two")),
-    ).toBeUndefined();
+    expect(readStoredDesktopLayout(desktopWorkspaceLayoutKey("build", "CHAT", "two"))).toEqual(
+      layout,
+    );
   });
 
   it("keeps chat identities and focus per host and workspace, with a single anonymous chat in templates", () => {

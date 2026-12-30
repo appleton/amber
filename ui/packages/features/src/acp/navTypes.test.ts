@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   conversationToNav,
   countAttentionConversations,
+  isListedWorkspaceConversation,
   navToConversationSummary,
   pendingConversationSummary,
   type ACPConversationSummary,
@@ -9,6 +10,23 @@ import {
 } from "./navTypes";
 
 describe("navTypes", () => {
+  it("omits blank tabs while keeping drafts, submitted prompts and existing sessions", () => {
+    const blank = pendingConversationSummary({ id: "new", cwd: "/repo" });
+    expect(isListedWorkspaceConversation(blank)).toBe(false);
+    expect(
+      isListedWorkspaceConversation({ ...blank, title: null, draftPromptPresent: undefined }),
+    ).toBe(false);
+    expect(isListedWorkspaceConversation({ ...blank, draftPromptPresent: true })).toBe(true);
+    expect(isListedWorkspaceConversation({ ...blank, title: "Submitted first prompt" })).toBe(true);
+    expect(isListedWorkspaceConversation({ ...blank, sessionId: "existing" })).toBe(true);
+    expect(
+      isListedWorkspaceConversation({
+        ...blank,
+        liveStatus: { working: true, waitingForUser: false, unread: false },
+      }),
+    ).toBe(true);
+  });
+
   it("clones working directories when converting a conversation to nav state", () => {
     const workingDirectories = new Proxy(["/repo"], {}) as string[];
     const nav = conversationToNav("/workspace", conversationSummary({ workingDirectories }));

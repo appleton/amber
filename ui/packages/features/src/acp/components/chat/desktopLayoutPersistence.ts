@@ -50,6 +50,7 @@ function normalizeWorktreeSetupSurface(value: unknown): DesktopWorktreeSetupSurf
 }
 
 export type PersistedDesktopTabDescriptor =
+  | { kind: "home" }
   | {
       kind: "chat";
       conversationId?: string;
@@ -353,6 +354,8 @@ function persistedDescriptorForDesktopTab(
   if (!descriptor) return undefined;
 
   switch (descriptor.kind) {
+    case "home":
+      return { kind: "home" };
     case "chat":
       return options.excludeConversationSpecificTabs ? { kind: "chat" } : { ...descriptor };
     case "subagent-chat":
@@ -536,6 +539,8 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
   }
 
   switch (value.kind) {
+    case "home":
+      return { kind: "home" };
     case "chat":
       return typeof value.conversationId === "string"
         ? { kind: "chat", conversationId: value.conversationId }

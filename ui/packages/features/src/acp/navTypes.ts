@@ -56,6 +56,16 @@ export function isACPChatConversation(
   return conversation.workspacePath === ACP_CHAT_WORKSPACE_PATH;
 }
 
+// An empty tab can have a saved navigation row. A first prompt can also
+// have a title and live activity before the provider assigns its session ID.
+export function isListedWorkspaceConversation(row: ACPConversationSummary): boolean {
+  if (row.sessionId || row.draftPromptPresent || row.nickname) return true;
+  const status = row.liveStatus;
+  if (status?.working || status?.waitingForUser || status?.unread) return true;
+  const title = row.title?.trim();
+  return !!title && title !== "New conversation" && title !== "Untitled Conversation";
+}
+
 export interface ACPConversationLiveStatus {
   working: boolean;
   waitingForUser: boolean;

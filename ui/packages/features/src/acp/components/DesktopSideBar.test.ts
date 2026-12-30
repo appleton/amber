@@ -17,6 +17,10 @@ import * as menuSpec from "./ui/menuSpec";
 
 vi.mock("./chat/desktopSystemContextMenu", () => ({ showDesktopSystemContextMenu: vi.fn() }));
 
+function workspaceCard(name: string) {
+  return screen.getByRole("button", { name }).closest<HTMLElement>(".desktop-sidebar-workspace")!;
+}
+
 function selectMenuAction(label: string) {
   vi.mocked(showDesktopSystemContextMenu).mockImplementationOnce(async (items) => {
     const action = items.find((item) => item.kind === "action" && item.label === label);
@@ -334,7 +338,8 @@ it("drags Main checkout below a worktree and restores its position on remount", 
 });
 
 it("reopens remote chats on their own host from Chats without a registered project", async () => {
-  const { open, model } = remoteModel();
+  const { model } = remoteModel();
+  const onSelectWorkspace = vi.fn();
   model.catalogs = [
     {
       host: { id: "server", name: "Server", transport: "ssh", url: "" },
@@ -353,6 +358,7 @@ it("reopens remote chats on their own host from Chats without a registered proje
     props: {
       projects: [],
       conversations: [],
+      onSelectWorkspace,
       federation: {
         model,
         projects: [],
@@ -364,13 +370,14 @@ it("reopens remote chats on their own host from Chats without a registered proje
   expect(screen.queryByText("No chats")).toBeNull();
   expect(screen.queryByText("Title hidden")).toBeNull();
   expect(screen.queryByText("Title inactive")).toBeNull();
-  await fireEvent.click(screen.getByText("Title remote"));
-  expect(open).toHaveBeenCalledWith("server", { workspacePath: "CHAT", conversationId: "remote" });
+  await fireEvent.click(screen.getByRole("button", { name: /Server.*1 conversation/ }));
+  expect(onSelectWorkspace).toHaveBeenCalledWith("server", "CHAT", ["remote"]);
 });
 
 describe("Chats across hosts", () => {
   function setup() {
-    const { open, model } = remoteModel();
+    const { model } = remoteModel();
+    const onSelectWorkspace = vi.fn();
     const server = { id: "server", name: "Server", transport: "ssh" as const, url: "" };
     model.catalogs = [
       {
@@ -382,6 +389,7 @@ describe("Chats across hosts", () => {
             conv("same", "CHAT", { title: "Remote", age: 2 }),
             child("child", "CHAT", "same", { age: 5.5 }),
             conv("old", "CHAT", { age: 6 }),
+            conv("empty", "CHAT", { sessionId: undefined, title: "New conversation" }),
           ],
         },
       },
@@ -400,7 +408,9 @@ describe("Chats across hosts", () => {
           conv("same", "CHAT", { title: "Local", age: 1 }),
           conv("recent", "CHAT", { age: 4 }),
           conv("older", "CHAT", { age: 5 }),
+          conv("empty", "CHAT", { sessionId: undefined, title: "New conversation" }),
         ],
+        onSelectWorkspace,
         federation: {
           model,
           projects: [],
@@ -410,30 +420,21 @@ describe("Chats across hosts", () => {
         },
       },
     });
-    return { open, onNewChat, chats: within(screen.getByRole("group", { name: "Chats" })) };
+    return {
+      onSelectWorkspace,
+      onNewChat,
+      chats: within(screen.getByRole("group", { name: "Chats" })),
+    };
   }
 
-  it("interleaves chats by recency with a single limit and keeps spawned chats on their host", async () => {
-    const { open, chats } = setup();
-    expect(chats.getAllByTestId("acp-conversation-row").map((b) => b.textContent?.trim())).toEqual([
-      "Local",
-      "Remote",
-      "Away",
-      "Title recent",
-      "Title older",
-    ]);
-    expect(chats.queryByText("This Mac")).toBeNull();
-    expect(chats.queryByText("Server")).toBeNull();
-    expect(chats.queryByTitle("This Mac")).toBeNull();
-    expect(chats.getByTitle("Server").querySelector('[data-icon="cloud"]')).toBeInTheDocument();
-    expect(chats.getByRole("button", { name: "Remote on Server" })).toBeEnabled();
-    expect(chats.getByRole("button", { name: "Away on Laptop" })).toBeDisabled();
+  it("groups standalone chats by host and counts spawned conversations", async () => {
+    const { onSelectWorkspace, chats } = setup();
+    expect(chats.queryByTestId("acp-conversation-row")).toBeNull();
+    expect(chats.getByRole("button", { name: /This Mac.*3 conversations/ })).toBeEnabled();
+    expect(chats.getByRole("button", { name: /Server.*3 conversations/ })).toBeEnabled();
+    expect(chats.getByRole("button", { name: /Laptop.*1 conversation/ })).toBeDisabled();
     await fireEvent.keyDown(window, { metaKey: true, key: "2" });
-    expect(open).toHaveBeenCalledWith("server", { workspacePath: "CHAT", conversationId: "same" });
-    await fireEvent.click(chats.getByRole("button", { name: "Show 2 more" }));
-    await fireEvent.click(chats.getByRole("button", { name: "Title child on Server" }));
-    expect(open).toHaveBeenCalledWith("server", { workspacePath: "CHAT", conversationId: "child" });
-    expect(chats.getByText("Title old")).toBeInTheDocument();
+    expect(onSelectWorkspace).toHaveBeenCalledWith("server", "CHAT", ["same", "child", "old"]);
   });
 
   it("opens the shared host picker for New chat", async () => {
@@ -500,18 +501,20 @@ describe("New workspace host picker", () => {
     );
   });
 
-  it("shows the host icon and name inline only on remote workspaces", () => {
+  it("shows the conversation count followed by on, a monochrome symbol and the host name", () => {
     setup([root], [clone, worktree("/remote/feature", clone.path)]);
-    expect(screen.queryByRole("button", { name: "Server" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Main checkout" })).toHaveTextContent(
-      /^Main checkout$/,
-    );
-    for (const name of ["Main checkout on Server", "feature on Server"]) {
+    for (const name of ["Main checkout", "Main checkout on Server", "feature on Server"]) {
       const row = screen.getByRole("button", { name });
-      expect(row).toHaveTextContent("on Server");
-      const label = within(row).getByText("Server").parentElement!;
-      expect(label.querySelector('svg, [data-symbol="cloud"]')).toBeInTheDocument();
-      expect(label.querySelector('[data-icon="cloud"]')).toBeNull();
+      expect(row).not.toHaveTextContent("on Server");
+      const card = workspaceCard(name);
+      const local = name === "Main checkout";
+      const on = within(card).getByText("on");
+      expect(on.previousElementSibling).toHaveTextContent("0 conversations");
+      const icon = on.nextElementSibling!;
+      expect(icon.firstElementChild).toHaveAttribute("aria-hidden", "true");
+      expect(icon.querySelector(".host-app-icon")).toBeNull();
+      expect(icon.querySelector('[aria-label="Online"]')).toBeNull();
+      expect(icon?.nextElementSibling).toHaveTextContent(local ? "This Mac" : "Server");
     }
   });
 
@@ -609,6 +612,7 @@ describe("federated sidebar", () => {
   function setup(
     activeRemote?: { hostId: string; conversationId: string },
     draft?: ACPNavConversation,
+    homePath?: string,
   ) {
     const { open, model } = remoteModel();
     model.catalogs = [
@@ -642,11 +646,11 @@ describe("federated sidebar", () => {
           ? [
               {
                 ...navToConversationSummary(draft),
-                title: "On the server",
+                title: draft.sessionId ? draft.title : "On the server",
                 draftPromptPresent: true,
               },
             ]
-          : [],
+          : model.catalogs[0]!.state!.conversations!.map(navToConversationSummary),
         archiveSession,
         renameConversation,
         restoreConversation,
@@ -656,6 +660,7 @@ describe("federated sidebar", () => {
     } as unknown as Parameters<typeof model.runtimes.set>[1]);
     const editWorkspace = vi.spyOn(model, "editWorkspace").mockResolvedValue(undefined);
     const props = {
+      home: homePath ? { hostId: "server", path: homePath } : undefined,
       projects: [project("/repo")],
       conversations: [conv("same", "/repo")],
       onSelectWorkspace: vi.fn(),
@@ -687,7 +692,7 @@ describe("federated sidebar", () => {
     };
   }
 
-  it("collapses only the selected host’s list and shows its own activity", async () => {
+  it("summarizes activity on the matching host only", async () => {
     const { props, openConversation } = setup(
       undefined,
       conv("same", "/repo", {
@@ -695,28 +700,29 @@ describe("federated sidebar", () => {
       }),
     );
     const remote = within(screen.getByRole("group", { name: "Server · /repo" }));
-    await fireEvent.click(remote.getByRole("button", { name: "Collapse Main checkout on Server" }));
-    expect(remote.queryByRole("listitem")).toBeNull();
+    expect(remote.queryByRole("button", { name: /Collapse Main checkout/ })).toBeNull();
     expect(remote.getByLabelText("Workspace responding")).toBeVisible();
-    // Label queries include hidden rows. Their animation timers must be gone.
-    expect(remote.queryByLabelText("Conversation responding")).toBeNull();
-    await fireEvent.click(remote.getByRole("button", { name: "Expand Main checkout on Server" }));
-    expect(remote.getByLabelText("Conversation responding")).toBeVisible();
-    expect(remote.queryByLabelText("Workspace responding")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
+    expect(screen.getAllByLabelText("Workspace responding")).toHaveLength(1);
+    expect(screen.queryByTestId("acp-conversation-row")).toBeNull();
+
     expect(props.onSelectWorkspace).not.toHaveBeenCalled();
     expect(openConversation).not.toHaveBeenCalled();
   });
 
   it("uses the draft preview from the workspace's own host", () => {
-    setup(undefined, conv("same", "/repo", { sessionId: undefined, title: "New conversation" }));
+    setup(
+      undefined,
+      conv("same", "/repo", { sessionId: undefined, title: "New conversation" }),
+      "/repo",
+    );
     const remote = screen.getByRole("button", { name: "On the server" });
     expect(within(remote).getByLabelText("Unsent draft")).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
+    expect(workspaceCard("Main checkout on Server")).toHaveTextContent("2 conversations");
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
   it("marks an unsent remote reply without changing the saved title or the matching local row", () => {
-    setup(undefined, conv("same", "/repo", { title: "Saved title" }));
+    setup(undefined, conv("same", "/repo", { title: "Saved title" }), "/repo");
     const remote = screen.getByRole("button", { name: "Saved title" });
     expect(within(remote).getByLabelText("Unsent draft")).toBeVisible();
     expect(screen.getAllByLabelText("Unsent draft")).toHaveLength(1);
@@ -783,11 +789,11 @@ describe("federated sidebar", () => {
       await fireEvent.click(remove());
       expect(props.onSelectWorkspace).not.toHaveBeenCalled();
       expect(screen.queryByText("Delete workspace?")).toBeNull();
-      expect(screen.queryByText("Title branch")).toBeNull();
-      expect(screen.getByText("Remote parent")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "wt on Server" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Main checkout on Server" })).toBeVisible();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting workspace..." }));
       expect(remove()).toBeVisible();
-      expect(screen.getByText("Title branch")).toBeVisible();
+      expect(screen.getByRole("button", { name: "wt on Server" })).toBeVisible();
       await vi.advanceTimersByTimeAsync(4000);
       expect(editWorkspace).not.toHaveBeenCalled();
     });
@@ -842,7 +848,6 @@ describe("federated sidebar", () => {
 
   it("numbers chats and workspace headings once each, including identical paths on different hosts", async () => {
     const {
-      open,
       openConversation,
       props: { onSelectWorkspace },
     } = setup();
@@ -863,8 +868,9 @@ describe("federated sidebar", () => {
 
     for (const key of ["1", "2", "3", "4", "5"])
       await fireEvent.keyDown(window, { metaKey: true, key });
-    expect(open).toHaveBeenCalledWith("server", { workspacePath: "CHAT", conversationId: "chat" });
+
     expect(onSelectWorkspace.mock.calls).toEqual([
+      ["server", "CHAT", ["chat"]],
       ["local", "/repo", ["same"]],
       ["server", "/repo", ["same", "kid"]],
       ["server", "/wt", ["branch"]],
@@ -872,7 +878,7 @@ describe("federated sidebar", () => {
     expect(openConversation).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Collapse Remote repo" }));
     await fireEvent.keyDown(window, { metaKey: true, key: "3" });
-    expect(onSelectWorkspace).toHaveBeenCalledTimes(3);
+    expect(onSelectWorkspace).toHaveBeenCalledTimes(4);
   });
 
   it("opens spawned remote conversations through search on the matching host", async () => {
@@ -907,11 +913,11 @@ describe("federated sidebar", () => {
   });
 
   it("renames and archives only on the owning host despite identical local IDs", async () => {
-    const { renameConversation, archiveSession, refresh } = setup();
+    const { renameConversation, archiveSession, refresh } = setup(undefined, undefined, "/repo");
     selectMenuAction("Rename Conversation");
     await fireEvent.contextMenu(screen.getByText("Remote parent"));
     const input = await screen.findByLabelText("Rename Remote parent");
-    expect(present("Title same")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     await fireEvent.input(input, { target: { value: "New title" } });
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(renameConversation).toHaveBeenCalledWith("same", "New title");
@@ -925,7 +931,7 @@ describe("federated sidebar", () => {
   });
 
   it("requires confirmation before deleting a remote standalone conversation", async () => {
-    const { deleteConversation, refresh } = setup();
+    const { deleteConversation, refresh } = setup(undefined, undefined, "CHAT");
     selectMenuAction("Delete Conversation...");
     await fireEvent.contextMenu(screen.getByText("Title chat"));
     const confirm = await screen.findByRole("button", { name: "Delete Conversation" });
@@ -935,11 +941,47 @@ describe("federated sidebar", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledWith("server", { force: true }));
   });
 
+  it("shows only offline dots in the sidebar and every connection state on Home", async () => {
+    const { view, props } = setup({ hostId: "server", conversationId: "same" }, undefined, "/repo");
+    const { model } = props.federation;
+    for (const [status, label] of [
+      ["checking", "Checking…"],
+      ["accessFailed", "Offline"],
+      ["authorizing", "Connecting…"],
+      [undefined, "Online"],
+    ] as const) {
+      model.catalogs = [{ ...model.catalogs[0]!, online: !status, status }];
+      await view.rerender({ federation: { ...props.federation, projects: model.projects } });
+      const home = within(screen.getByRole("region", { name: "Workspace home" }));
+      const remote = within(workspaceCard("Main checkout on Server"));
+      expect(home.getByRole("img", { name: label })).toBeVisible();
+      const dot = remote.queryByRole("img", { name: /^(Online|Offline|Checking…|Connecting…)$/ });
+      if (label === "Offline") expect(dot).toHaveAccessibleName("Offline");
+      else expect(dot).toBeNull();
+    }
+  });
+
+  it("targets the remote checkout from Home when the same path exists locally", async () => {
+    const { props } = setup({ hostId: "server", conversationId: "same" }, undefined, "/repo");
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    selectMenuAction("New Conversation");
+    await fireEvent.contextMenu(home.getByRole("heading", { level: 1 }));
+    await waitFor(() =>
+      expect(props.federation.chooseWorkspace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: expect.objectContaining({ id: "server" }),
+          project: expect.objectContaining({ path: "/repo" }),
+        }),
+      ),
+    );
+  });
+
   it("keeps the local row when the composer archives a matching remote ID", async () => {
-    setup({ hostId: "server", conversationId: "same" });
+    setup({ hostId: "server", conversationId: "same" }, undefined, "/repo");
+    expect(screen.getByText("Remote parent")).toBeVisible();
     expect(getConversationActions()?.archiveConversation("same")).toBe(true);
     await waitFor(() => expect(screen.queryByText("Remote parent")).toBeNull());
-    expect(present("Title same")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     expect(screen.queryByText("Title kid")).toBeNull();
   });
 
@@ -974,19 +1016,15 @@ describe("DesktopSideBar workspace conversations", () => {
           ],
         },
       });
-      expect(present("Title old")).toBe(true);
-      expect(present("Title project")).toBe(true);
-      expect(present("Title chat")).toBe(true);
-      await fireEvent.click(screen.getByRole("button", { name: /Collapse Chats/ }));
-      await waitFor(() => expect(present("Title old")).toBe(false));
-      expect(present("Title chat")).toBe(false);
-      expect(present("Title project")).toBe(true);
+      expect(screen.getByRole("button", { name: /This Mac.*2 conversations/ })).toBeVisible();
+      expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
+      expect(screen.queryByTestId("acp-conversation-row")).toBeNull();
     } finally {
       appState.set(previous);
     }
   });
 
-  it("lists spawned conversations at the same level as their parent", () => {
+  it("counts all generations of spawned conversations", () => {
     render(Harness, {
       props: {
         projects: [project("/repo")],
@@ -998,9 +1036,9 @@ describe("DesktopSideBar workspace conversations", () => {
         activeConversationId: "g",
       },
     });
-    const list = screen.getByText("Title p").closest("ul")!;
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    for (const id of ["c", "g"]) expect(screen.getByText("Title " + id).closest("ul")).toBe(list);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("3 conversations");
+    expect(screen.queryByTestId("acp-conversation-row")).toBeNull();
+
     expect(screen.queryByRole("button", { name: /sub-agent/ })).toBeNull();
   });
 
@@ -1011,8 +1049,9 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", "/repo/wt"), child("c", "/repo", "p")],
       },
     });
-    expect(present("Title p")).toBe(true);
-    expect(present("Title c")).toBe(true);
+    for (const name of ["Main checkout", "wt"])
+      expect(workspaceCard(name)).toHaveTextContent("1 conversation");
+
     expect(screen.queryByRole("button", { name: /sub-agent/ })).toBeNull();
   });
 
@@ -1023,8 +1062,7 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", "/a"), child("c", "/b", "p")],
       },
     });
-    expect(present("Title p")).toBe(false);
-    expect(present("Title c")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
   it("keeps a child top-level in its own group when the parent lives in another", async () => {
@@ -1034,11 +1072,9 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", ACP_CHAT_WORKSPACE_PATH), child("c", "/repo", "p")],
       },
     });
-    expect(present("Title c")).toBe(true);
-    expect(screen.queryByRole("button", { name: /1 sub-agent/ })).toBeNull();
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     await fireEvent.click(screen.getByRole("button", { name: /Collapse Chats/ }));
-    await waitFor(() => expect(present("Title p")).toBe(false));
-    expect(present("Title c")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
   it("renders a sub-agent in another worktree under that worktree, not its parent", () => {
@@ -1048,11 +1084,11 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", "/repo"), child("c", "/wt", "p")],
       },
     });
-    expect(present("Title c")).toBe(true);
-    expect(screen.queryByRole("button", { name: /1 sub-agent/ })).toBeNull();
+    expect(workspaceCard("wt")).toHaveTextContent("1 conversation");
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
-  it("rolls up activity and lists every conversation inline", () => {
+  it("includes older spawned conversations in workspace activity", () => {
     const others = [0, 1, 2, 3, 4].map((i) => conv(`o${i}`, "/repo", { age: i }));
     const hiddenPlain = conv("plain", "/repo", { age: 10 });
     const hiddenPlainKid = child("plain-kid", "/repo", "plain", { age: 10 });
@@ -1067,12 +1103,9 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [...others, hiddenPlain, hiddenPlainKid, busyParent, busyKid],
       },
     });
-    expect(screen.getAllByRole("listitem")).toHaveLength(9);
-    expect(screen.getByLabelText("Conversation responding")).toBeVisible();
-    expect(present("Title busy")).toBe(true);
-    expect(present("Title plain")).toBe(true);
-    expect(present("Title busy-kid")).toBe(true);
-    expect(present("Title plain-kid")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("9 conversations");
+    expect(screen.getByLabelText("Workspace responding")).toBeVisible();
+    expect(screen.queryByTestId("acp-conversation-row")).toBeNull();
   });
 
   describe("archive cascade", () => {
@@ -1083,6 +1116,7 @@ describe("DesktopSideBar workspace conversations", () => {
       );
     const archivedIds = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.map((call) => call[3]);
     const props = (archiveSession: ReturnType<typeof vi.fn>) => ({
+      home: { hostId: "local", path: "/repo" },
       projects: [project("/repo")],
       conversations: [conv("p", "/repo"), child("c", "/repo", "p")],
       archiveSession,
@@ -1127,6 +1161,7 @@ describe("DesktopSideBar workspace conversations", () => {
       const archiveSession = vi.fn(async () => {});
       render(Harness, {
         props: {
+          home: { hostId: "local", path: "/repo" },
           projects: [project("/repo")],
           conversations: [
             conv("p", "/repo"),
@@ -1145,6 +1180,7 @@ describe("DesktopSideBar workspace conversations", () => {
       const archiveSession = vi.fn(async () => {});
       render(Harness, {
         props: {
+          home: { hostId: "local", path: "/repo" },
           projects: [project("/repo"), worktree("/wt", "/repo")],
           conversations: [
             conv("p", "/repo"),
@@ -1157,7 +1193,7 @@ describe("DesktopSideBar workspace conversations", () => {
       });
       await middleClick("Title p");
       await waitFor(() => expect(archivedIds(archiveSession).sort()).toEqual(["c", "p", "wg"]));
-      expect(present("Title w")).toBe(true);
+      expect(workspaceCard("wt")).toHaveTextContent("1 conversation");
     });
 
     it("leaves sub-agents alone when the parent archive fails", async () => {
@@ -1180,6 +1216,7 @@ describe("Workspace conversation rows", () => {
     let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
     render(Harness, {
       props: {
+        home: { hostId: "local", path: "/repo" },
         projects: [project("/repo")],
         conversations: [conv("a", "/repo")],
         onConversationRepo: (value) => (repo = value),
@@ -1194,6 +1231,7 @@ describe("Workspace conversation rows", () => {
   it("shows each conversation’s activity on its own row", () => {
     render(Harness, {
       props: {
+        home: { hostId: "local", path: "/repo" },
         projects: [project("/repo")],
         conversations: [
           conv("a", "/repo", {
@@ -1205,17 +1243,13 @@ describe("Workspace conversation rows", () => {
         ],
       },
     });
-    const rows = screen.getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByRole("button", { name: /^Title a/ })).toBeVisible();
-    expect(within(rows[1]).getByRole("button", { name: /^Title b/ })).toBeVisible();
-    expect(screen.queryByText("2 conversations")).toBeNull();
-    expect(within(rows[0]).getByLabelText("Conversation responding")).toBeVisible();
-    expect(within(rows[1]).getByLabelText("Waiting for your input")).toBeVisible();
-    expect(screen.queryByLabelText("Workspace responding")).toBeNull();
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    expect(home.getByLabelText("Conversation responding")).toBeVisible();
+    expect(home.getByLabelText("Waiting for your input")).toBeVisible();
+    expect(workspaceCard("Main checkout")).toHaveTextContent("2 conversations");
   });
 
-  it("updates the collapsed status as conversations wait, respond, and become unread", async () => {
+  it("updates the workspace status as conversations wait, respond, and become unread", async () => {
     const unread = conv("a", "/repo", {
       liveStatus: { working: false, waitingForUser: false, unread: true },
     });
@@ -1234,7 +1268,7 @@ describe("Workspace conversation rows", () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Collapse Main checkout" }));
+    expect(screen.queryByRole("button", { name: "Collapse Main checkout" })).toBeNull();
     expect(screen.queryByRole("listitem")).toBeNull();
     expect(screen.getByRole("img", { name: "Waiting for your input" })).toBeVisible();
     expect(screen.queryByRole("img", { name: "Workspace responding" })).toBeNull();
@@ -1248,11 +1282,11 @@ describe("Workspace conversation rows", () => {
     await waitFor(() =>
       expect(screen.queryByRole("img", { name: "Unread conversation" })).toBeNull(),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Expand Main checkout" }));
-    expect(screen.getByText("Title a")).toBeVisible();
+
+    expect(screen.queryByText("Title a")).toBeNull();
   });
 
-  it("shows activity once on the only conversation row", () => {
+  it("shows activity once on the workspace row", () => {
     render(Harness, {
       props: {
         projects: [project("/repo")],
@@ -1263,12 +1297,12 @@ describe("Workspace conversation rows", () => {
         ],
       },
     });
-    expect(screen.getByLabelText("Conversation responding")).toBeVisible();
-    expect(screen.queryByLabelText("Workspace responding")).toBeNull();
-    expect(present("Title a")).toBe(true);
+    expect(screen.getByLabelText("Workspace responding")).toBeVisible();
+    expect(screen.queryByLabelText("Conversation responding")).toBeNull();
+    expect(present("Title a")).toBe(false);
   });
 
-  it("keeps the unread dot on the nested conversation when its sibling disappears", async () => {
+  it("keeps the unread dot on the workspace when its sibling disappears", async () => {
     const projects = [project("/repo")];
     const session = conv("a", "/repo", {
       liveStatus: { working: false, waitingForUser: false, unread: true },
@@ -1281,17 +1315,11 @@ describe("Workspace conversation rows", () => {
         onConversationRepo: (value) => (repo = value),
       },
     });
-    expect(
-      within(screen.getAllByRole("listitem")[0]).getByLabelText("Unread conversation"),
-    ).toBeVisible();
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByLabelText("Unread conversation")).toBeVisible();
+    expect(workspaceCard("Main checkout")).toHaveTextContent("2 conversations");
     repo!.replaceConversations([session]);
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
-    expect(present("Title b")).toBe(false);
-    expect(present("Title a")).toBe(true);
-    expect(
-      within(screen.getAllByRole("listitem")[0]).getByLabelText("Unread conversation"),
-    ).toBeVisible();
+    await waitFor(() => expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation"));
+    expect(screen.getByLabelText("Unread conversation")).toBeVisible();
   });
 });
 
@@ -1305,32 +1333,25 @@ describe("DesktopSideBar empty states", () => {
         onActiveConversationIdChange,
       },
     });
-    expect(await screen.findByText("No conversations")).toBeVisible();
-    const checkout = screen.getByRole("button", { name: "Main checkout" });
-    const card = checkout.closest(".desktop-sidebar-workspace")!;
-    expect(card).toContainElement(screen.getByText("No conversations"));
+    const card = workspaceCard("Main checkout");
+    expect(card).toHaveTextContent("0 conversations");
     expect(card).not.toHaveTextContent("This Mac");
-    const toggle = screen.getByRole("button", { name: "Collapse Main checkout" });
-    const list = document.getElementById(toggle.getAttribute("aria-controls")!);
-    expect(list).toContainElement(screen.getByText("No conversations"));
-    await fireEvent.click(toggle);
-    expect(list).toHaveAttribute("aria-hidden", "true");
-    expect(list).toHaveProperty("inert", true);
-    await fireEvent.click(screen.getByRole("button", { name: "Expand Main checkout" }));
-    expect(list).toHaveProperty("inert", false);
-    expect(list).toHaveAttribute("aria-hidden", "false");
+    expect(within(card).queryByText("on")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collapse Main checkout" })).toBeNull();
+
     expect(onActiveConversationIdChange).not.toHaveBeenCalled();
   });
 
   it("keeps empty sections visible while a project conversation exits", async () => {
     render(Harness, {
       props: {
+        home: { hostId: "local", path: "/repo" },
         projects: [project("/empty"), project("/repo")],
         conversations: [conv("a", "/repo"), conv("b", "/repo")],
       },
     });
     const noChats = await screen.findByText("No chats");
-    const emptyProject = screen.getByText("No conversations");
+    const emptyProject = screen.getByText("0 conversations");
 
     await fireEvent.click(screen.getByRole("button", { name: "Archive Title a" }));
 

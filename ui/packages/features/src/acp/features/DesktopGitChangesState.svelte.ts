@@ -1,4 +1,5 @@
 import type { GitStatusOutput } from "@camber/helperapi";
+import { SvelteMap } from "svelte/reactivity";
 import { getHostScope, type HostScope } from "../hostScope";
 
 /**
@@ -43,6 +44,36 @@ export function retainWorkspaceWatch(root?: string | null) {
     }),
   );
   return () => controller.abort();
+}
+
+// Share the most recent line counts with sidebar rows without retaining a
+// filesystem watcher or a full file list for every inactive workspace.
+type LineCounts = Pick<GitStatusOutput, "additions" | "deletions">;
+const changesByHost = new WeakMap<HostScope["api"], SvelteMap<string, LineCounts>>();
+
+function changesFor(api: HostScope["api"]) {
+  let changes = changesByHost.get(api);
+  if (!changes) {
+    changes = new SvelteMap();
+    changesByHost.set(api, changes);
+  }
+  return changes;
+}
+
+export function workspaceChanges(api: HostScope["api"], path: string) {
+  return changesFor(api).get(path);
+}
+
+// Seed inactive rows once. A newer read from a live pane always wins.
+export async function loadWorkspaceChanges(api: HostScope["api"], path: string) {
+  const changes = changesFor(api);
+  if (changes.has(path)) return;
+  try {
+    const { additions, deletions } = await api.camberGitStatus({ path });
+    if (!changes.has(path)) changes.set(path, { additions, deletions });
+  } catch {
+    // A workspace may be offline or still being created.
+  }
 }
 
 // Pane instances share the last completed read within the same ACP host.
@@ -172,6 +203,8 @@ export class DesktopGitChangesState {
       .then((git) => {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         this.current = git;
+        const changes = changesFor(this.api);
+        changes.set(path, { additions: git.additions, deletions: git.deletions });
         if (this.recent) {
           this.recent.delete(path);
           this.recent.set(path, git);
@@ -182,6 +215,7 @@ export class DesktopGitChangesState {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         // Treat failures as "unknown" so the affordance hides rather than
         // showing stale counts (e.g. helper restarting, path deleted).
+        changesFor(this.api).delete(path);
         this.recent?.delete(path);
         this.current = undefined;
       });

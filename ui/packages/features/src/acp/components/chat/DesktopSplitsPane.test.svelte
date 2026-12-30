@@ -39,6 +39,7 @@
 
   interface Props {
     draftIds?: string[];
+    rows?: { id: string; workspacePath: string; title: string }[];
     workspace?: { layoutKey: string };
     activeConversationId?: string;
     conversationFocusToken?: number;
@@ -54,6 +55,7 @@
   let {
     events,
     draftIds = [],
+    rows = [],
     splitsCache,
     title,
     showFiles = false,
@@ -112,6 +114,8 @@
     distribution: {},
   } satisfies ACPRegistryAgent;
   const sessionRepo = {
+    clearUnread: vi.fn(),
+    clearDescendantUnread: vi.fn(),
     getSessionByConversationId: (id: string) =>
       draftIds.includes(id)
         ? { ...session, conversationId: id, sessionId: null, pendingConversationId: id }
@@ -125,7 +129,11 @@
   } as unknown as ACPSessionRepository;
 
   _setACPContextForTests(sessionRepo);
-  _setACPConversationContextForTests({ sessions: [] } as unknown as ACPConversationRepository);
+  _setACPConversationContextForTests({
+    get sessions() {
+      return rows;
+    },
+  } as unknown as ACPConversationRepository);
   _setACPProjectContextForTests({ projects: [] } as unknown as ACPProjectRepository);
   _setACPAgentRegistryContextForTests({
     getAgent: (id: string) => (id === "claude-acp" ? claudeAgent : undefined),
@@ -146,6 +154,7 @@
             desktopFileViewerPanel={FileViewer}
             {splitsCache}
             rightSidebarVisible={showFiles}
+            onRightSidebarVisibleChange={(visible) => (showFiles = visible)}
             terminalWorktreePath="/workspace"
             {activeConversationId}
             {conversationFocusToken}

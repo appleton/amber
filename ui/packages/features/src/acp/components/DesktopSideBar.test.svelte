@@ -3,10 +3,12 @@
   import ACPContextDecorator from "../../../.storybook/ACPContextDecorator.svelte";
   import type { ACPNavConversation, ACPNavProject } from "../navTypes";
   import type { getACPConversationRepo } from "../features/ConversationRepository.svelte";
+  import WorkspaceHome from "./chat/WorkspaceHome.svelte";
   import DesktopSideBar from "./DesktopSideBar.svelte";
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
 
   interface Props {
+    home?: { hostId: string; path: string };
     onSelectWorkspace?: ComponentProps<typeof DesktopSideBar>["onSelectWorkspace"];
     onWorkspaceCreation?: ComponentProps<typeof DesktopSideBar>["onWorkspaceCreation"];
     onNewChat?: ComponentProps<typeof DesktopSideBar>["onNewChat"];
@@ -27,6 +29,7 @@
   }
 
   let {
+    home,
     onSelectWorkspace,
     onWorkspaceCreation,
     onNewChat,
@@ -44,6 +47,14 @@
     onProjectRepo,
   }: Props = $props();
 
+  let sidebar = $state<ReturnType<typeof DesktopSideBar>>();
+  let localRepo = $state<ReturnType<typeof getACPConversationRepo>>();
+  const actions = $derived(home && sidebar?.workspaceActions(home.hostId, home.path));
+  const repo = $derived(
+    home && home.hostId !== "local"
+      ? federation?.model.runtimes.get(home.hostId)?.acpConversationRepo
+      : localRepo,
+  );
   function noop() {}
 </script>
 
@@ -53,10 +64,14 @@
     {conversations}
     {expandedSubAgents}
     {archiveSession}
-    {onConversationRepo}
+    onConversationRepo={(value) => {
+      localRepo = value;
+      onConversationRepo?.(value);
+    }}
     {onProjectRepo}
   >
     <DesktopSideBar
+      bind:this={sidebar}
       {onSelectWorkspace}
       {onWorkspaceCreation}
       {onNewChat}
@@ -74,5 +89,17 @@
       onResizeStart={noop}
       onWidthChange={noop}
     />
+    {#if home && actions && repo}
+      <WorkspaceHome
+        name={home.path}
+        path={home.path}
+        {actions}
+        sessions={repo.sessions.filter(
+          (s) => (s.workspacePath || s.cwd) === home?.path && !actions?.isArchiving(s.id),
+        )}
+        open={noop}
+        create={noop}
+      />
+    {/if}
   </SidebarStoryHarness>
 </ACPContextDecorator>

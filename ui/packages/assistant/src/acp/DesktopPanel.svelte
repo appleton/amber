@@ -112,6 +112,7 @@
   let projectHostId = $state<string>();
   const dropRemoteFiles = new Map<string, () => void>();
   const caches = new Map<string, DesktopSplitsCache>();
+  let desktopSidebar = $state<ReturnType<typeof DesktopSideBar>>();
   const views = new Map<string, DesktopRuntime>();
   const preparedDrafts = new SvelteMap<string, string>();
   const connectionErrors = new SvelteMap<string, string>();
@@ -406,7 +407,7 @@
         }
         return;
       }
-      restoreWorkspace = saved && remembered === id ? key : undefined;
+      restoreWorkspace = saved ? key : undefined;
       if (local) await desktop.openWorkspaceTarget({ workspacePath: path, conversationId: id });
       else await openWorkspace(hostId, { workspacePath: path, conversationId: id }, true);
     } catch (error) {
@@ -614,7 +615,8 @@
     if (remoteSelection && !remoteReady) return remoteSelection;
     const view = desktop.visibleWorkspace;
     const workspacePath = view.workspacePath;
-    if (workspacePath === ACP_CHAT_WORKSPACE_PATH) return;
+    if (workspacePath === ACP_CHAT_WORKSPACE_PATH)
+      return { hostId: visibleHost ?? "local", workspacePath };
     if (
       !visibleHost &&
       !core.acpProjectRepo.projects.some((project) => project.path === workspacePath)
@@ -1028,6 +1030,7 @@
       <!-- VS borrows this panel: desktop sidebar chrome vs the IDE sidebar (temporary; see note above) -->
       {#if desktop.isDesktop}
         <DesktopSideBar
+          bind:this={desktopSidebar}
           collapsed={desktop.sidebarCollapsed}
           currentView={desktop.view}
           width={desktop.desktopSidebarWidth}
@@ -1139,6 +1142,7 @@
         <AcpDesktopSplitsPane
           bind:this={workspacePane}
           layoutKey={view.workspaceLayoutKey}
+          workspaceActions={(id, path) => desktopSidebar?.workspaceActions(id, path)}
           splitsCache={cache}
           terminalWorktreePath={view.terminalWorktreePath}
           sidebarCollapsed={desktop.sidebarCollapsed}

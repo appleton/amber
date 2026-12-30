@@ -11,6 +11,7 @@
   import { getAcpSidebarController } from "./SidebarController.svelte";
 
   interface Props {
+    controller?: ReturnType<typeof getAcpSidebarController>;
     session: ACPConversationSummary;
     agentName: string;
     iconUrl?: string;
@@ -36,6 +37,7 @@
   }
 
   let {
+    controller = getAcpSidebarController(),
     session,
     agentName,
     iconUrl,
@@ -59,7 +61,7 @@
     onContextMenu,
   }: Props = $props();
 
-  const sidebar = getAcpSidebarController();
+  const sidebar = $derived(controller);
   const renaming = $derived(sidebar.isRenamingConversation(session.id, host?.id));
   const title = $derived(session.title || "Untitled Conversation");
   // A draft (not-yet-started) conversation has no session id yet.
@@ -73,7 +75,7 @@
     shortcutHint || waitingForUser || working || unread || (!desktop && updatedAtLabel),
   );
   const actionButtonClass =
-    "text-psx-foreground-secondary hover:text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus flex size-6 shrink-0 items-center justify-center rounded-[5px] focus-visible:outline-2 transition-colors duration-200 ease-out";
+    "text-psx-foreground-secondary hover:text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus flex size-6 cursor-default shrink-0 items-center justify-center rounded-[5px] focus-visible:outline-2 transition-colors duration-200 ease-out";
 
   let viewport = $state<DOMRectReadOnly>();
   let text = $state<DOMRectReadOnly>();
@@ -82,7 +84,7 @@
 
 <div
   class={[
-    "conversation-row relative flex min-w-0 flex-1 select-none items-center rounded-[6px]",
+    "conversation-row relative flex min-w-0 flex-1 cursor-default select-none items-center rounded-[6px]",
     !compact && "pr-2",
     leadingPaddingClass,
   ]}
@@ -120,7 +122,7 @@
       type="button"
       data-testid="acp-conversation-row"
       class={[
-        "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
+        "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 cursor-default select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
         compact ? "h-5 cursor-default" : "py-1.5",
       ]}
       aria-label={host

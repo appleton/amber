@@ -108,25 +108,16 @@ describe("DesktopProjectSection", () => {
     render(DesktopProjectSection, {
       props: {
         project,
-        projectSessions: [],
         workspaces: orderedWorkspaces([project, worktree], [], new Map()),
-        searchQuery: "",
-        sessionVisibleLimit: 5,
         projectContentVisible: true,
         projectCollapsed: false,
-        projectSessionsExpanded: true,
         sessionsFor: (path) => (path === worktree.path ? [activeWorktreeSession] : []),
-        isSessionGroupExpanded: () => true,
         onToggleProjectCollapsed,
-        onToggleSessionsExpanded: vi.fn(),
         onAddWorktree: vi.fn(),
         onOpenWorkspace,
         onRemoveWorktree,
-        onArchiveSession: vi.fn(),
-        onArchiveSessionNow: vi.fn(),
         onProjectContextMenu: vi.fn(),
         onWorktreeContextMenu: vi.fn(),
-        onSessionContextMenu: vi.fn(),
         onReorderWorktrees: vi.fn(),
         onWorktreeDragActiveChange: vi.fn(),
       },
@@ -138,18 +129,11 @@ describe("DesktopProjectSection", () => {
     expect(onOpenWorkspace.mock.calls).toEqual([[project.path], [worktree.path]]);
     expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
 
-    const toggle = screen.getByRole("button", { name: "Collapse team/feature", expanded: true });
-    await fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("listitem")).toBeNull();
-    expect(onOpenWorkspace).toHaveBeenCalledTimes(2);
-    expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
-
-    await fireEvent.click(screen.getByRole("button", { name: "team/feature" }));
-    expect(onOpenWorkspace).toHaveBeenLastCalledWith(worktree.path);
-    expect(screen.queryByRole("listitem")).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Expand team/feature" }));
-    expect(screen.getByRole("listitem")).toHaveTextContent("Active conversation");
+    expect(screen.queryByRole("button", { name: "Collapse team/feature" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /New conversation in/ })).toBeNull();
+    expect(screen.queryByText("Active conversation")).toBeNull();
+    expect(screen.getByText("1 conversation")).toBeInTheDocument();
+    expect(screen.getByText("0 conversations")).toBeInTheDocument();
 
     const newConversationButton = screen.getByRole("button", {
       name: "New conversation in team/feature",
@@ -162,7 +146,7 @@ describe("DesktopProjectSection", () => {
     await fireEvent.click(deleteButton);
 
     expect(onRemoveWorktree).toHaveBeenCalledWith("/repo/worktrees/feature");
-    expect(onOpenWorkspace).toHaveBeenCalledTimes(3);
+    expect(onOpenWorkspace).toHaveBeenCalledTimes(2);
   });
 
   it("opens a hover card only for the project and dismisses it on workspace press", async () => {
@@ -172,25 +156,16 @@ describe("DesktopProjectSection", () => {
     render(DesktopProjectSection, {
       props: {
         project,
-        projectSessions: [],
         workspaces: orderedWorkspaces([project, worktree], [], new Map()),
-        searchQuery: "",
-        sessionVisibleLimit: 5,
         projectContentVisible: true,
         projectCollapsed: false,
-        projectSessionsExpanded: true,
         sessionsFor: () => [],
-        isSessionGroupExpanded: () => true,
         onToggleProjectCollapsed: vi.fn(),
-        onToggleSessionsExpanded: vi.fn(),
         onAddWorktree: vi.fn(),
         onOpenWorkspace: vi.fn(),
         onRemoveWorktree: vi.fn(),
-        onArchiveSession: vi.fn(),
-        onArchiveSessionNow: vi.fn(),
         onProjectContextMenu: vi.fn(),
         onWorktreeContextMenu: vi.fn(),
-        onSessionContextMenu: vi.fn(),
         onReorderWorktrees: vi.fn(),
         onWorktreeDragActiveChange: vi.fn(),
       },
@@ -216,89 +191,6 @@ describe("DesktopProjectSection", () => {
     expect(sidebar.closeConversationPreview).toHaveBeenCalled();
   });
 
-  // The removed row is still on screen while it flies out, so the empty state
-  // must not appear underneath it.
-  it("holds back the empty state until the exit animation finishes", async () => {
-    const emptyProjectProps = {
-      project,
-      projectSessions: [],
-      workspaces: orderedWorkspaces([project], [], new Map()),
-      searchQuery: "",
-      sessionVisibleLimit: 5,
-      projectContentVisible: true,
-      projectCollapsed: false,
-      projectSessionsExpanded: true,
-      sessionsFor: () => [],
-      isSessionGroupExpanded: () => true,
-      onToggleProjectCollapsed: vi.fn(),
-      onToggleSessionsExpanded: vi.fn(),
-      onAddWorktree: vi.fn(),
-      onOpenWorkspace: vi.fn(),
-      onRemoveWorktree: vi.fn(),
-      onArchiveSession: vi.fn(),
-      onArchiveSessionNow: vi.fn(),
-      onProjectContextMenu: vi.fn(),
-      onWorktreeContextMenu: vi.fn(),
-      onSessionContextMenu: vi.fn(),
-      onReorderWorktrees: vi.fn(),
-      onWorktreeDragActiveChange: vi.fn(),
-    };
-
-    const { rerender } = render(DesktopProjectSection, {
-      props: { ...emptyProjectProps, rowExitAnimating: true },
-    });
-
-    expect(screen.queryByText("No conversations")).not.toBeInTheDocument();
-
-    await rerender({ ...emptyProjectProps, rowExitAnimating: false });
-
-    expect(screen.getByText("No conversations")).toBeInTheDocument();
-  });
-
-  // The worktree subtree has its own "No conversations" copy; archiving a
-  // worktree's only conversation must not reveal it under the flying row.
-  it("holds back the worktree empty state until the exit animation finishes", async () => {
-    const emptyWorktreeProps = {
-      project,
-      projectSessions: [],
-      workspaces: orderedWorkspaces([project, worktree], [], new Map()),
-      searchQuery: "",
-      sessionVisibleLimit: 5,
-      projectContentVisible: true,
-      projectCollapsed: false,
-      projectSessionsExpanded: true,
-      sessionsFor: () => [],
-      isSessionGroupExpanded: () => true,
-      onToggleProjectCollapsed: vi.fn(),
-      onToggleSessionsExpanded: vi.fn(),
-      onAddWorktree: vi.fn(),
-      onOpenWorkspace: vi.fn(),
-      onRemoveWorktree: vi.fn(),
-      onArchiveSession: vi.fn(),
-      onArchiveSessionNow: vi.fn(),
-      onProjectContextMenu: vi.fn(),
-      onWorktreeContextMenu: vi.fn(),
-      onSessionContextMenu: vi.fn(),
-      onReorderWorktrees: vi.fn(),
-      onWorktreeDragActiveChange: vi.fn(),
-    };
-
-    const { rerender } = render(DesktopProjectSection, {
-      props: { ...emptyWorktreeProps, rowExitAnimating: true },
-    });
-
-    expect(screen.queryByText("No conversations")).not.toBeInTheDocument();
-
-    await rerender({ ...emptyWorktreeProps, rowExitAnimating: false });
-
-    const emptyStates = screen.getAllByText("No conversations");
-    expect(emptyStates).toHaveLength(2);
-
-    // A later exit in another section must leave this worktree alone.
-    await rerender({ ...emptyWorktreeProps, rowExitAnimating: true });
-    for (const emptyState of emptyStates) expect(emptyState).toBeInTheDocument();
-  });
-
   it("keeps the collapsed project header free of Open chips", () => {
     sidebar.rowState.mockImplementation((session: { id: string }) => ({
       selected: session.id === activeWorktreeSession.id,
@@ -308,25 +200,16 @@ describe("DesktopProjectSection", () => {
       props: {
         project,
         activeWorkspaceKey: JSON.stringify(["local", worktree.path]),
-        projectSessions: [],
         workspaces: orderedWorkspaces([project, worktree], [], new Map()),
-        searchQuery: "",
-        sessionVisibleLimit: 5,
         projectContentVisible: false,
         projectCollapsed: true,
-        projectSessionsExpanded: true,
         sessionsFor: (path) => (path === worktree.path ? [activeWorktreeSession] : []),
-        isSessionGroupExpanded: () => true,
         onToggleProjectCollapsed: vi.fn(),
-        onToggleSessionsExpanded: vi.fn(),
         onAddWorktree: vi.fn(),
         onOpenWorkspace: vi.fn(),
         onRemoveWorktree: vi.fn(),
-        onArchiveSession: vi.fn(),
-        onArchiveSessionNow: vi.fn(),
         onProjectContextMenu: vi.fn(),
         onWorktreeContextMenu: vi.fn(),
-        onSessionContextMenu: vi.fn(),
         onReorderWorktrees: vi.fn(),
         onWorktreeDragActiveChange: vi.fn(),
       },
@@ -351,32 +234,26 @@ describe("DesktopProjectSection", () => {
       };
       sidebar.rowState.mockImplementation((session: { id: string }) => ({
         selected: session.id === selectedId,
+        waitingForUser: session.id === "nested",
+        working: session.id !== "nested",
+        unread: true,
       }));
 
       render(DesktopProjectSection, {
         props: {
           project,
           activeWorkspaceKey: JSON.stringify(["local", worktree.path]),
-          projectSessions: [],
           workspaces: orderedWorkspaces([project, { ...worktree, collapsed }], [], new Map()),
-          searchQuery: "",
-          sessionVisibleLimit: 5,
           projectContentVisible: true,
           projectCollapsed: false,
-          projectSessionsExpanded: true,
           sessionsFor: (path: string) =>
             path === worktree.path ? [activeWorktreeSession, nested] : [],
-          isSessionGroupExpanded: () => true,
           onToggleProjectCollapsed: vi.fn(),
-          onToggleSessionsExpanded: vi.fn(),
           onAddWorktree: vi.fn(),
           onOpenWorkspace: vi.fn(),
           onRemoveWorktree: vi.fn(),
-          onArchiveSession: vi.fn(),
-          onArchiveSessionNow: vi.fn(),
           onProjectContextMenu: vi.fn(),
           onWorktreeContextMenu: vi.fn(),
-          onSessionContextMenu: vi.fn(),
           onReorderWorktrees: vi.fn(),
           onWorktreeDragActiveChange: vi.fn(),
         },
@@ -387,7 +264,11 @@ describe("DesktopProjectSection", () => {
       expect(screen.getByRole("button", { name: "main" })).not.toHaveAttribute("aria-current");
       const card = workspace.closest(".desktop-sidebar-workspace");
       expect(card).toHaveClass("desktop-sidebar-row-selected");
-      expect(card).toContainElement(screen.getByText("Active conversation"));
+      expect(card).toContainElement(screen.getByText("2 conversations"));
+      expect(screen.queryByText("Active conversation")).toBeNull();
+      expect(card).toContainElement(screen.getByRole("img", { name: "Waiting for your input" }));
+      expect(screen.queryByLabelText("Workspace responding")).toBeNull();
+      expect(screen.queryByLabelText("Unread conversation")).toBeNull();
       expect(card?.querySelector(".desktop-sidebar-row-selected")).toBeNull();
     },
   );
