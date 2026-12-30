@@ -8,6 +8,12 @@ import type { SessionEvent } from "../../types";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
 import Harness from "./DesktopSplitsPane.test.svelte";
 
+const nativeMenu = vi.hoisted(() => vi.fn());
+vi.mock("../ui/menuSpec", async (original) => ({
+  ...(await original<typeof import("../ui/menuSpec")>()),
+  presentNativeMenu: nativeMenu,
+}));
+
 const menu = vi.hoisted(() => vi.fn());
 vi.mock("./desktopContextMenu", async (original) => ({
   ...(await original<typeof import("./desktopContextMenu")>()),
@@ -67,6 +73,96 @@ describe("DesktopSplitsPane subagent tabs", () => {
       }),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
+  });
+
+  it("offers only closed workspace conversations in the native tab menu and opens the selection", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({
+        ...previous,
+        environment: {
+          ...previous.environment,
+          assistantHost: "desktop",
+          operatingSystem: "darwin",
+        },
+      });
+      const splitsCache = new DesktopSplitsCache();
+      const workspace = { layoutKey: 'workspace:["local","/workspace"]' };
+      const rows = [
+        {
+          id: "conversation-test",
+          agentServer: "poolside",
+          workspacePath: "/workspace",
+          title: "Open",
+        },
+        { id: "other", agentServer: "poolside", workspacePath: "/other", title: "Elsewhere" },
+        {
+          id: "closed",
+          sessionId: "closed",
+          agentServer: "poolside",
+          workspacePath: "/workspace",
+          title: "Closed",
+        },
+        {
+          id: "blank",
+          sessionId: null,
+          agentServer: "poolside",
+          workspacePath: "/workspace",
+          title: "New conversation",
+          draftPromptPresent: false,
+        },
+        {
+          id: "draft",
+          sessionId: null,
+          agentServer: "poolside",
+          workspacePath: "/workspace",
+          title: "Unsent",
+          draftPromptPresent: true,
+        },
+      ];
+      const onNewWorkspaceDraft = vi.fn();
+      render(Harness, { props: { workspace, events: [], splitsCache, rows, onNewWorkspaceDraft } });
+      const entry = splitsCache.get(workspace.layoutKey)!;
+      const main = entry.mainController;
+      const bottom = entry.bottomPanelController;
+      bottom.moveTabFromController(
+        main,
+        main.allTabIds[1]!,
+        main.allPaneIds[0]!,
+        bottom.allPaneIds[0]!,
+      );
+      nativeMenu.mockResolvedValueOnce("chat:closed");
+      await fireEvent.click(screen.getAllByRole("button", { name: "New tab" })[0]!);
+      expect(nativeMenu.mock.calls[0]?.[0]).toMatchObject([
+        { label: "New conversation" },
+        { label: "Closed", indent: 1 },
+        { label: "Unsent", indent: 1 },
+        { kind: "separator" },
+        { label: "Terminal" },
+        { label: "Files" },
+        { label: "Review Diff" },
+        { label: "GitHub" },
+      ]);
+      expect(nativeMenu.mock.calls[0]?.[2]).toMatchObject({
+        standardItems: true,
+        selectFirst: false,
+      });
+      await waitFor(() => expect(main.selectedTab(main.allPaneIds[0]!)?.title).toBe("Closed"));
+
+      nativeMenu.mockResolvedValueOnce(nativeMenu.mock.calls[0]?.[0][0].id);
+      const shortcut = new CustomEvent("camber:desktop-new-tab", { cancelable: true });
+      window.dispatchEvent(shortcut);
+      expect(shortcut.defaultPrevented).toBe(true);
+      expect(nativeMenu.mock.calls[1]?.[1]).toEqual(nativeMenu.mock.calls[0]?.[1]);
+      expect(nativeMenu.mock.calls[1]?.[2]).toMatchObject({
+        standardItems: true,
+        selectFirst: true,
+      });
+      expect(nativeMenu.mock.calls[1]?.[0][0]).toMatchObject({ label: "New conversation" });
+      await waitFor(() => expect(onNewWorkspaceDraft).toHaveBeenCalledOnce());
+    } finally {
+      appState.set(previous);
+    }
   });
 
   it("closes the final chat without creating a draft and keeps Home open", async () => {

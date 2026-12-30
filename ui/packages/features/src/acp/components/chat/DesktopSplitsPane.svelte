@@ -22,6 +22,7 @@
   import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
   import WorkspaceHome, { type WorkspaceActions } from "./WorkspaceHome.svelte";
   import WorkspaceBranchIcon from "../ui/WorkspaceBranchIcon.svelte";
+  import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
   import {
     isListedWorkspaceConversation,
     remoteConversationWorkspace,
@@ -123,7 +124,7 @@
     requestDesktopChangesView,
     type DesktopOpenChangesViewEventDetail,
   } from "./desktopChangesViewRequest";
-  import { showDesktopContextMenu } from "./desktopContextMenu";
+  import { showDesktopContextMenu, supportsNativeMenus } from "./desktopContextMenu";
   import { buildTabContextMenuItems } from "./desktopTabContextMenu";
   import {
     DesktopSurfaceFocusHistory,
@@ -2311,7 +2312,22 @@
 
   function handleDesktopNewTabEvent(event: Event) {
     const detail = (event as CustomEvent<DesktopNewTabEventDetail>).detail;
-    if (createDesktopNewTab(detail?.kind ?? "terminal")) {
+    if (!detail?.kind) {
+      const target = entry && activeDesktopPaneTarget(entry);
+      if (!target) return;
+      const buttons =
+        desktopSplitsFrameElement?.querySelectorAll<HTMLButtonElement>("[data-new-tab-pane]") ?? [];
+      const anchor = [...buttons].find(
+        (button) =>
+          button.dataset.newTabPane === target.paneId &&
+          button.dataset.newTabSurface === target.surface,
+      );
+      if (!anchor) return;
+      event.preventDefault();
+      void openDesktopNewTabPicker(target.surface, target.paneId, anchor, true);
+      return;
+    }
+    if (createDesktopNewTab(detail.kind)) {
       event.preventDefault();
     }
   }
@@ -2365,7 +2381,12 @@
     }
   }
 
-  function openDesktopNewTabPicker(surface: DesktopSplitSurface, paneId: PaneID) {
+  async function openDesktopNewTabPicker(
+    surface: DesktopSplitSurface,
+    paneId: PaneID,
+    anchor: HTMLElement,
+    selectFirst = false,
+  ) {
     const currentEntry = entry;
     desktopTabFocusRequest = undefined;
     if (currentEntry) {
@@ -2379,6 +2400,53 @@
           suppressNextDesktopTabFocusRequest = false;
         }
       }
+    }
+
+    if (currentEntry && supportsNativeMenus($appState.environment)) {
+      const rect = anchor.getBoundingClientRect();
+      const actions = desktopNewTabActions(surface, paneId);
+      const items: MenuSpecItem[] = [];
+      for (const [index, action] of actions.entries()) {
+        items.push({
+          kind: "action",
+          id: String(index),
+          label: action.label,
+          icon: action.icon,
+          enabled: !action.disabled,
+          toolTip: action.disabledReason,
+        });
+        if (index === 0) {
+          for (const row of workspaceSessions) {
+            if (chatTabFor(currentEntry, row.id)) continue;
+            const title = row.nickname || row.title || "New conversation";
+            const characters = Array.from(title);
+            items.push({
+              kind: "action",
+              id: "chat:" + row.id,
+              label: characters.length > 52 ? characters.slice(0, 51).join("") + "…" : title,
+              toolTip: title,
+              indent: 1,
+              icon: "chats",
+            });
+          }
+          items.push({ kind: "separator" });
+        }
+      }
+      const selection = await presentNativeMenu(
+        items,
+        { x: rect.left, y: rect.bottom + 4 },
+        { standardItems: true, selectFirst },
+      );
+      if (!selection || entry !== currentEntry) return;
+      if (selection.startsWith("chat:")) {
+        const id = selection.slice(5);
+        if (workspaceSessions.some((row) => row.id === id))
+          selectWorkspaceChat(currentEntry, id, surface, paneId);
+      } else {
+        const action = actions[Number(selection)];
+        if (action && !action.disabled) action.onSelect();
+      }
+      return;
     }
 
     window.dispatchEvent(
@@ -4494,10 +4562,13 @@
       <button
         type="button"
         class="desktop-new-tab-button"
+        data-new-tab-pane={paneId}
+        data-new-tab-surface={surface}
         aria-label="New tab"
         title="New Tab"
         data-tauri-drag-region="false"
-        onclick={() => openDesktopNewTabPicker(surface, paneId)}
+        aria-haspopup="menu"
+        onclick={(event) => openDesktopNewTabPicker(surface, paneId, event.currentTarget)}
       >
         <Icon name="plus" aria-hidden="true" size={18} weight={0.85} />
       </button>
@@ -5167,7 +5238,7 @@
     border-radius: 4px;
     background: transparent;
     color: var(--splits-muted-foreground);
-    cursor: pointer;
+    cursor: default;
     transform: translate(-1.5px, 1.5px);
   }
 
