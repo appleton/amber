@@ -1591,7 +1591,6 @@ describe("DesktopPanel integration", () => {
       initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
     });
 
-    await openHome(/^This Mac/);
     await selectFromNativeContextMenu(
       await screen.findByRole("button", { name: /^Standalone chat - / }),
       "Delete Conversation...",
@@ -1673,7 +1672,7 @@ describe("DesktopPanel integration", () => {
     expect(screen.getAllByRole("button", { name: "Main checkout" })).toHaveLength(1);
   });
 
-  it("summarizes standalone chats separately from project workspaces", async () => {
+  it("lists standalone chats separately from project workspaces", async () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
@@ -1692,8 +1691,7 @@ describe("DesktopPanel integration", () => {
     });
 
     const chats = within(await screen.findByLabelText("Chats"));
-    expect(chats.getByText("1 conversation")).toBeInTheDocument();
-    expect(chats.queryByText("Standalone chat")).toBeNull();
+    expect(chats.getByText("Standalone chat")).toBeInTheDocument();
     expect(chats.queryByText("Project conversation")).toBeNull();
 
     const projects = within(screen.getByLabelText("Projects"));
@@ -1985,7 +1983,7 @@ describe("DesktopPanel integration", () => {
     );
   });
 
-  it("shares tabs and panel visibility between standalone chats on one host", async () => {
+  it("keeps tabs and panel visibility separate for each standalone chat", async () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
@@ -1998,9 +1996,9 @@ describe("DesktopPanel integration", () => {
       initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
       desktopFileViewerPanel: FileEditorMock,
     });
-    await openHome(/^This Mac/);
+    const chats = within(await screen.findByLabelText("Chats"));
     const selectChat = async (name: string) => {
-      await selectHomeConversation(name);
+      await fireEvent.click(chats.getByText(name));
       await waitFor(() =>
         expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true"),
       );
@@ -2012,24 +2010,23 @@ describe("DesktopPanel integration", () => {
     };
 
     await selectChat("First chat");
+    expect(screen.queryByRole("tab", { name: "Workspace home" })).toBeNull();
     await openFile("first.ts");
     await fireEvent.click(screen.getByRole("button", { name: "Show secondary sidebar" }));
     await selectChat("Second chat");
-    expect(screen.getByRole("button", { name: "Hide secondary sidebar" })).toBeInTheDocument();
-    await waitFor(() =>
-      expect(
-        readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "CHAT", "one"))
-          ?.rightSidebarVisible,
-      ).toBe(true),
-    );
-    expect(screen.queryByRole("tab", { name: "First chat" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "first.ts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show secondary sidebar" })).toBeInTheDocument();
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "CHAT", "one"))
+        ?.rightSidebarVisible,
+    ).toBe(true);
+    expect(screen.queryByRole("tab", { name: "First chat" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "first.ts" })).toBeNull();
     await openFile("second.ts");
     await selectChat("First chat");
     expect(screen.getByRole("button", { name: "Hide secondary sidebar" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "first.ts" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Second chat" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "second.ts" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Second chat" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "second.ts" })).toBeNull();
   });
 
   it("restores the last panel from the workspace heading and focuses a clicked chat", async () => {
@@ -4183,8 +4180,7 @@ Workspace: \`/tmp/project-a\`
       initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
     });
 
-    await openHome(/^This Mac/);
-    await selectHomeConversation("Current chat");
+    await fireEvent.click(await screen.findByRole("button", { name: /^Current chat - / }));
     repositories.acpRepo.loadSessionRecord.mockClear();
     repositories.acpRepo.createSession.mockClear();
 
@@ -5358,7 +5354,7 @@ async function selectHomeConversation(title: string) {
 }
 
 async function beginArchiveConversationViaContextMenu(title: string) {
-  await openHome();
+  if (screen.queryByRole("tab", { name: "Workspace home" })) await openHome();
   const button = screen.getByRole("button", {
     name: new RegExp(`^${escapeRegExp(title)} - `),
   });

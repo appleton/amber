@@ -356,6 +356,7 @@
       const target = splitsCache.entryForController(controller);
       const tab = (target === entry ? descriptors : target?.descriptors)?.[tabId];
       if (tab?.kind !== "chat") return true;
+      if (target && isDesktopChatLayoutKey(target.cacheKey)) return false;
       // The startup placeholder has no session to replace yet.
       if (!tab.conversationId) return !!controller.pinnedTabId;
       // A draft can own a checkout or push in progress before its workspace exists.
@@ -820,10 +821,9 @@
   });
 
   const homeActions = $derived(
-    workspaceActions?.(
-      hostId,
-      isDesktopChatLayoutKey(layoutKey) ? undefined : terminalWorktreePath,
-    ),
+    isDesktopChatLayoutKey(layoutKey)
+      ? undefined
+      : workspaceActions?.(hostId, terminalWorktreePath),
   );
   const workspaceSessions = $derived(
     conversations.sessions
@@ -836,7 +836,6 @@
       .sort(sortConversationSummaries),
   );
   const workspaceName = $derived.by(() => {
-    if (isDesktopChatLayoutKey(layoutKey)) return "Chats";
     const project = projects.projects.find((p) => p.path === terminalWorktreePath);
     return (
       homeActions?.branch ||
@@ -1896,6 +1895,7 @@
     const nextEntry = splitsCache.getOrCreate(key, createDesktopSplitsEntry);
     if (
       !workspaceCreation &&
+      !isDesktopChatLayoutKey(key) &&
       !Object.values(nextEntry.descriptors).some((descriptor) => descriptor?.kind === "home")
     ) {
       const home = nextEntry.mainController.prependPermanentTab("Workspace home");
@@ -1972,10 +1972,11 @@
 
   function createDesktopSplitsEntryFromStoredLayout(key: string): DesktopSplitsEntry | undefined {
     const saved = readStoredDesktopLayout(key);
+    const standalone = isDesktopChatLayoutKey(key);
     const layout =
       saved ??
-      (shouldApplyStoredDefaultDesktopLayout(isDesktopChatLayoutKey(key))
-        ? readStoredDefaultDesktopLayout()
+      (shouldApplyStoredDefaultDesktopLayout(standalone)
+        ? readStoredDefaultDesktopLayout(standalone)
         : undefined);
     if (!layout) return undefined;
 
@@ -3946,6 +3947,7 @@
       if (
         !tab &&
         switched &&
+        !isDesktopChatLayoutKey(key) &&
         (restoreWorkspace || (!requested && target.lastFocusedTab)) &&
         !Object.values(target.descriptors).some((d) => d.kind === "chat")
       )

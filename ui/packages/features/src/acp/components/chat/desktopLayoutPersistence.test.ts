@@ -26,7 +26,7 @@ describe("desktop layout persistence", () => {
     window.localStorage.clear();
   });
 
-  it("shares standalone chat layouts within one host", () => {
+  it("restores standalone layouts only for the same host and chat", () => {
     const key = desktopWorkspaceLayoutKey("build", "CHAT", "one");
     const entry = createEntry(key);
     entry.descriptors[entry.mainController.allTabIds[0]!] = { kind: "chat", conversationId: "one" };
@@ -40,10 +40,35 @@ describe("desktop layout persistence", () => {
     expect(
       readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "CHAT", "one")),
     ).toBeUndefined();
-    expect(readStoredDesktopLayout(desktopWorkspaceLayoutKey("build", "CHAT", "two"))).toEqual(
-      layout,
-    );
+    expect(
+      readStoredDesktopLayout(desktopWorkspaceLayoutKey("build", "CHAT", "two")),
+    ).toBeUndefined();
   });
+
+  it.each(["mainController", "rightSidebarController", "bottomPanelController"] as const)(
+    "omits Home from %s when applying a default layout to a standalone chat",
+    (surface) => {
+      const entry = createEntry("project");
+      const chat = entry.mainController.allTabIds[0]!;
+      const home = entry[surface].prependPermanentTab("Workspace home");
+      entry.descriptors[chat] = { kind: "chat" };
+      entry.descriptors[home] = { kind: "home" };
+      writeStoredDefaultDesktopLayout(
+        captureDesktopSplitsLayout(entry, {
+          rightSidebarVisible: false,
+          bottomPanelVisible: false,
+          excludeConversationSpecificTabs: true,
+        })!,
+      );
+
+      const standalone = readStoredDefaultDesktopLayout(true)!;
+      expect(tabIdsForSplitNode(standalone.surfaces.main.rootNode)).toEqual([chat]);
+      expect(tabIdsForSplitNode(standalone.surfaces.rightSidebar.rootNode)).toEqual([]);
+      expect(tabIdsForSplitNode(standalone.surfaces.bottomPanel.rootNode)).toEqual([]);
+      expect(standalone.descriptors[home]).toBeUndefined();
+      expect(readStoredDefaultDesktopLayout()?.descriptors[home]).toEqual({ kind: "home" });
+    },
+  );
 
   it("keeps chat identities and focus per host and workspace, with a single anonymous chat in templates", () => {
     const key = desktopWorkspaceLayoutKey("local", "/repo", "one");

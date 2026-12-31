@@ -4,7 +4,8 @@
   import { formatRelativeTimeWithoutAgo } from "../../shared/time";
   import type { ACPConversationSummary } from "../../navTypes";
   import type { WorkspaceHost } from "../hosts/federatedProjects";
-  import HostAppIcon from "../hosts/HostAppIcon.svelte";
+  import { HOST_DEFAULT_ICON, hostIconSymbol } from "../hosts/remoteHosts";
+  import SystemSymbol from "../ui/SystemSymbol.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import ConversationStatus from "./ConversationStatus.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
@@ -99,8 +100,9 @@
     </span>
   {/snippet}
   {#if showHostIcon && host}
-    <span class="mr-1.5 inline-flex shrink-0" title={host.name}>
-      <HostAppIcon icon={host?.icon} color={host?.color} size={13} />
+    {@const icon = host.icon ?? HOST_DEFAULT_ICON}
+    <span class="text-psx-foreground-secondary mr-1.5 inline-flex shrink-0" title={host.name}>
+      <SystemSymbol name={hostIconSymbol(icon)} fallback={icon} size={13} />
     </span>
   {/if}
   {#if renaming}

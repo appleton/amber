@@ -13,10 +13,11 @@ const CHAT_LAYOUT_PREFIX = "chat:";
 export function desktopWorkspaceLayoutKey(
   hostId: string,
   path: string,
-  _conversationId: string | null,
+  conversationId: string | null,
 ): string {
-  // Standalone chats share a single workspace on each host.
-  if (path === ACP_CHAT_WORKSPACE_PATH) return CHAT_LAYOUT_PREFIX + JSON.stringify([hostId]);
+  // CHAT groups standalone conversations in the sidebar. Each owns its own layout.
+  if (path === ACP_CHAT_WORKSPACE_PATH)
+    return CHAT_LAYOUT_PREFIX + JSON.stringify([hostId, conversationId]);
   return "workspace:" + JSON.stringify([hostId, path]);
 }
 

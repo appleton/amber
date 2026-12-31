@@ -3,6 +3,7 @@
   import { conversationProjectLabel } from "./sidebar/conversationProjectLabel";
   import {
     remoteConversationKey,
+    remoteNeedsAttention,
     type RemoteConversationTarget,
     type RemoteSearchItem,
   } from "./sidebar/remoteConversations";
@@ -88,9 +89,10 @@
     type WorkspaceHost,
   } from "./hosts/federatedProjects";
   import { suppressContextMenu } from "./sidebar/contextMenuHelpers";
-  import WorkspaceStatus from "./sidebar/WorkspaceStatus.svelte";
+  import ConversationGroup from "./sidebar/ConversationGroup.svelte";
+  import SidebarEmptyState from "./sidebar/SidebarEmptyState.svelte";
+  import { needsAttention, sliceVisibleSessions } from "./sidebar/conversationTree";
   import type { BranchRename, WorkspaceActions } from "./chat/WorkspaceHome.svelte";
-  import Kbd from "@camber/components/kbd";
   import ConversationPreview from "./sidebar/ConversationPreview.svelte";
   import ReorderDragPreview from "./sidebar/ReorderDragPreview.svelte";
   import { ReorderMotion } from "./sidebar/ReorderMotion.svelte";
@@ -439,15 +441,17 @@
   let isLoading = $derived(sidebar.isLoading);
   let hasAgentUpdate = $derived(agentUpdates.updates.some((update) => update.kind !== "install"));
   const CHATS_GROUP_KEY = ACP_CHAT_WORKSPACE_PATH;
+  const SESSION_VISIBLE_LIMIT = 5;
+  let showAllChats = $state(false);
   let chatsSectionContentVisible = $derived(!chatsSectionCollapsed);
   let projectsSectionContentVisible = $derived(!projectsSectionCollapsed);
   let searching = $derived(searchQuery.trim() !== "");
+  const chatsExpanded = $derived(searching || showAllChats);
   let localChatSessions = $derived(
     navSessions.filter(
       (session) =>
         !exitingConversationIds.has(session.id) &&
         isACPChatConversation(session) &&
-        isListedWorkspaceConversation(session) &&
         sessionMatchesSearch(session),
     ),
   );
@@ -511,7 +515,7 @@
       .filter(
         (session) =>
           !exitingRemote.has(idFor(session)) &&
-          isListedWorkspaceConversation(session) &&
+          (!workspace || isListedWorkspaceConversation(session)) &&
           sessionMatchesSearch(session),
       )
       .sort(sortConversationSummaries);
@@ -594,26 +598,33 @@
       );
     }),
   );
-  const chatWorkspaces = $derived(
-    [
-      {
-        host: { id: LOCAL_WORKSPACE_HOST, name: "This Mac", online: true },
-        sessions: localChatSessions,
-      },
-      ...remoteChatGroups.map((group) => ({ host: group.remote.host, sessions: group.sessions })),
-    ]
-      .filter((group) => group.sessions.length)
-      .map((group) => ({
-        ...group,
-        key: JSON.stringify([group.host.id, CHATS_GROUP_KEY]),
-        open: () =>
-          onSelectWorkspace?.(
-            group.host.id,
-            CHATS_GROUP_KEY,
-            group.sessions.map((s) => s.id),
-          ),
-      })),
-  );
+  // Helpers may use the same IDs. Keep actions bound to each row during its exit.
+  const remoteChatRows = new WeakMap<ACPConversationSummary, ReturnType<typeof remoteChatProps>>();
+  const chatSessions = $derived.by(() => {
+    const sessions = [...localChatSessions];
+    for (const group of remoteChatGroups) {
+      const props = remoteChatProps(group);
+      for (const session of group.sessions) remoteChatRows.set(session, props);
+      sessions.push(...group.sessions);
+    }
+    return sessions.sort(sortConversationSummaries);
+  });
+
+  function remoteChatProps({ remote }: ReturnType<typeof remoteGroup>) {
+    const { host } = remote;
+    return {
+      remote,
+      sessionShortcutHint: sidebarShortcutHint,
+      onSessionContextMenu: (session: ACPConversationSummary, event: MouseEvent) =>
+        openSessionContextMenu(session, event, host),
+      onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event),
+      onArchiveSessionNow: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event, true),
+      isSessionExiting: (session: ACPConversationSummary) =>
+        exitingRemote.has(remoteConversationKey(host.id, session.id)),
+    };
+  }
 
   // Keep the group available to the outgoing row until its animation finishes.
   // Only visible rows, shortcuts and search exclude pending deletions.
@@ -851,12 +862,28 @@
     conversationShortcutHintsVisible = visible;
   });
 
+  // A standalone chat and a workspace each take one slot in sidebar order.
+  // Chat objects distinguish identical conversation IDs on different hosts.
   const sidebarShortcuts = $derived.by(() => {
-    const ordered: { key: string; open: () => void }[] = [];
+    const ordered: { key: ACPConversationSummary | string; open: () => void }[] = [];
 
     function appendChats() {
-      for (const { key, host, open } of chatWorkspaces) {
-        if (host.online) ordered.push({ key, open });
+      const visible = chatsExpanded
+        ? chatSessions
+        : sliceVisibleSessions(chatSessions, SESSION_VISIBLE_LIMIT, (session) => {
+            const remote = remoteChatRows.get(session)?.remote;
+            return remote
+              ? remoteNeedsAttention(session, remote.activeId)
+              : needsAttention(sidebar.rowState(session));
+          });
+      for (const session of visible) {
+        if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
+        const remote = remoteChatRows.get(session)?.remote;
+        if (remote && !remote.host.online) continue;
+        ordered.push({
+          key: session,
+          open: () => (remote ? remote.onOpen(session.id) : sidebar.openSession(session)),
+        });
       }
     }
 
@@ -882,7 +909,7 @@
     return ordered;
   });
 
-  function sidebarShortcutHint(key: string): string | undefined {
+  function sidebarShortcutHint(key: ACPConversationSummary | string): string | undefined {
     // The ⌘K search owns the numbering while open.
     if (!conversationShortcutHintsVisible || conversationSearchOpen) return undefined;
     const index = sidebarShortcuts.findIndex((target) => target.key === key);
@@ -1152,7 +1179,7 @@
 
   function hasSearchResults(): boolean {
     return (
-      chatWorkspaces.some((group) => group.sessions.length > 0) ||
+      chatSessions.length > 0 ||
       remoteItems.length > 0 ||
       rootProjects.some((project) => {
         if (sessionsFor(project.path).length > 0) return true;
@@ -3040,41 +3067,37 @@
                       aria-hidden={!chatsSectionContentVisible}
                     >
                       <div class="min-h-0 overflow-hidden">
-                        {#each chatWorkspaces as group (group.key)}
-                          {@const active = activeWorkspaceKey === group.key}
-                          {@const hint = sidebarShortcutHint(group.key)}
-                          <button
-                            type="button"
-                            class={[
-                              "desktop-sidebar-workspace hover:bg-psx-menu-hover-background my-0.5 flex w-full cursor-default flex-col rounded-[7px] px-2 py-1 text-left",
-                              active && "desktop-sidebar-row-selected",
-                            ]}
-                            disabled={!group.host.online}
-                            aria-current={active ? "true" : undefined}
-                            onclick={group.open}
-                          >
-                            <span
-                              class="flex h-5 w-full items-center gap-2 text-[13px] font-medium"
-                            >
-                              <Icon name="chats" size={14} />
-                              <span class="min-w-0 flex-1 truncate">{group.host.name}</span>
-                              {#if hint}<Kbd label={hint} />{:else}
-                                <WorkspaceStatus
-                                  sessions={group.sessions}
-                                  remote={group.host.id !== LOCAL_WORKSPACE_HOST}
-                                />
-                              {/if}
-                            </span>
-                            <span class="text-psx-foreground-secondary text-[12px]/[18px]">
-                              {group.sessions.length}
-                              {group.sessions.length === 1 ? "conversation" : "conversations"}
-                            </span>
-                          </button>
-                        {:else}
-                          <p class="text-psx-foreground-secondary px-2 py-1 text-[13px]">
-                            No chats
-                          </p>
-                        {/each}
+                        {#if chatSessions.length === 0 && !searching && conversations.refreshState.status === "success"}
+                          <SidebarEmptyState {rowExitAnimating}>
+                            <div class="pb-1 pl-1 pt-0.5">
+                              <div
+                                class="text-psx-foreground-tertiary flex min-w-0 select-none items-center py-1.5 pl-7 pr-2 text-[13px]/[16px]"
+                              >
+                                No chats
+                              </div>
+                            </div>
+                          </SidebarEmptyState>
+                        {:else if chatSessions.length > 0}
+                          <div class="pb-1 pl-1 pt-0.5">
+                            <ConversationGroup
+                              remoteRows={remoteChatRows}
+                              sessions={chatSessions}
+                              workspacePath={CHATS_GROUP_KEY}
+                              {searchQuery}
+                              expanded={chatsExpanded}
+                              visibleLimit={SESSION_VISIBLE_LIMIT}
+                              rowIconSlotSize={16}
+                              rowLeadingPaddingClass="pl-1"
+                              desktop
+                              onToggleExpanded={() => (showAllChats = !showAllChats)}
+                              onArchiveSession={handleArchiveSession}
+                              onArchiveSessionNow={handleArchiveSessionNow}
+                              onSessionContextMenu={openSessionContextMenu}
+                              isSessionExiting={(session) => exitingConversationIds.has(session.id)}
+                              sessionShortcutHint={sidebarShortcutHint}
+                            />
+                          </div>
+                        {/if}
                       </div>
                     </div>
                   {:else}

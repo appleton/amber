@@ -615,8 +615,7 @@
     if (remoteSelection && !remoteReady) return remoteSelection;
     const view = desktop.visibleWorkspace;
     const workspacePath = view.workspacePath;
-    if (workspacePath === ACP_CHAT_WORKSPACE_PATH)
-      return { hostId: visibleHost ?? "local", workspacePath };
+    if (workspacePath === ACP_CHAT_WORKSPACE_PATH) return;
     if (
       !visibleHost &&
       !core.acpProjectRepo.projects.some((project) => project.path === workspacePath)

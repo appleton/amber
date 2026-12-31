@@ -284,8 +284,30 @@ export function renameStoredDesktopLayout(fromKey: string, toKey: string): void 
   writeDesktopLayoutStore(store);
 }
 
-export function readStoredDefaultDesktopLayout(): PersistedDesktopLayout | undefined {
-  return readDesktopLayoutStore().defaultLayout;
+export function readStoredDefaultDesktopLayout(
+  forStandaloneChat = false,
+): PersistedDesktopLayout | undefined {
+  const layout = readDesktopLayoutStore().defaultLayout;
+  if (!layout || !forStandaloneChat) return layout;
+
+  // A project template can also be applied to standalone chats. Only projects
+  // have Home, which may have moved to any surface.
+  const home = Object.keys(layout.descriptors).find(
+    (id) => layout.descriptors[id]?.kind === "home",
+  );
+  if (!home) return layout;
+  const descriptors = { ...layout.descriptors };
+  delete descriptors[home];
+  const excluded = new Set([home]);
+  return {
+    ...layout,
+    descriptors,
+    surfaces: {
+      main: sanitizeSerializedSplitsState(layout.surfaces.main, excluded),
+      rightSidebar: sanitizeSerializedSplitsState(layout.surfaces.rightSidebar, excluded),
+      bottomPanel: sanitizeSerializedSplitsState(layout.surfaces.bottomPanel, excluded),
+    },
+  };
 }
 
 export function readStoredApplyDefaultDesktopLayoutToChats(): boolean {
