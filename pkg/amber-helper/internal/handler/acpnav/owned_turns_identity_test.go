@@ -15,10 +15,7 @@ func TestTurnPagingIdentityUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "nav.db")
 	s := projectionFile(t, path)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	_, err := s.store.db.Exec(`DROP TRIGGER owned_turn_import_cuts; DROP TRIGGER owned_turn_externalize_links;
- DROP INDEX IF EXISTS owned_turn_messages_v2; DROP INDEX IF EXISTS owned_turn_boundary_state_v3; DROP INDEX IF EXISTS owned_turn_suffix_links_v2;
- DROP INDEX IF EXISTS owned_turn_messages; DROP INDEX IF EXISTS owned_turn_boundary_state_v2; DROP INDEX IF EXISTS owned_turn_suffix_links;` + legacyIdentityPagingSchema)
-	require.NoError(t, err)
+	installLegacyIdentityPaging(t, s)
 	oldIndexes := map[string]string{}
 	for _, name := range []string{"owned_turn_messages", "owned_turn_boundary_state_v2", "owned_turn_suffix_links"} {
 		var sql string
@@ -78,6 +75,54 @@ func TestTurnPagingIdentityUpgrade(t *testing.T) {
 			return nil
 		}))
 	}
+}
+
+func TestTurnPagingPeerOfLegacyWriter(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state", "nav.db")
+	writer := projectionFile(t, path)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	installLegacyIdentityPaging(t, writer)
+	seedOwnedRow(t, writer, "old")
+	require.NoError(t, writer.EnrollOwned(ctx, "old", nil))
+	require.NoError(t, writer.OwnedWrite(ctx, "old", func(tx *OwnedTx) error {
+		for _, id := range []string{"first", "last"} {
+			_, err := tx.Append("acp", map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{
+				"sessionUpdate": "user_message_chunk", "_meta": map[string]string{"camber/step_id": id},
+			}}})
+			if err != nil {
+				return err
+			}
+		}
+		_, err := tx.Append("importCompleted", map[string]any{"replayCount": 2})
+		return err
+	}))
+	store, err := OpenOwnedPeer(ctx, path)
+	require.NoError(t, err)
+	peer := NewServer()
+	peer.SetStore(store)
+	peer.EnableOwnedProjectionReads()
+	t.Cleanup(func() { require.NoError(t, peer.Close()) })
+	p := methods.ConversationReadTurns{ConversationID: "old", StoreID: "fixture", Turns: 1}
+	page, err := peer.ReadOwnedTurns(ctx, p)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, page.FirstSeq)
+	require.NotEmpty(t, page.PreviousCursor)
+	p.Cursor = page.PreviousCursor
+	previous, err := peer.ReadOwnedTurns(ctx, p)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, previous.FirstSeq)
+	var installed bool
+	require.NoError(t, store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=?)", turnPagingVersionIndex).Scan(&installed))
+	assert.False(t, installed, "a follower must not migrate the active writer's paging schema")
+}
+
+func installLegacyIdentityPaging(t *testing.T, s *Server) {
+	t.Helper()
+	_, err := s.store.db.Exec(`DROP TRIGGER owned_turn_import_cuts; DROP TRIGGER owned_turn_externalize_links;
+ DROP INDEX IF EXISTS owned_turn_messages_v2; DROP INDEX IF EXISTS owned_turn_boundary_state_v3; DROP INDEX IF EXISTS owned_turn_suffix_links_v2;
+ DROP INDEX IF EXISTS owned_turn_messages; DROP INDEX IF EXISTS owned_turn_boundary_state_v2; DROP INDEX IF EXISTS owned_turn_suffix_links;` + legacyIdentityPagingSchema)
+	require.NoError(t, err)
 }
 
 // Frozen index and trigger definitions from bb556e05, before identity aliases.

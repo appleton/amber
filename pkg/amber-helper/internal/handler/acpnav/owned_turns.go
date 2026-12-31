@@ -264,6 +264,11 @@ func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationRea
 	if err := t.requireMember(true); err != nil {
 		return out, err
 	}
+	var installed bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?)", turnPagingVersionIndex).Scan(&installed); err != nil {
+		return out, err
+	}
+	t.legacyTurnPaging = !installed
 	head, err := t.ownedHead()
 	if err != nil {
 		return out, err
@@ -527,12 +532,12 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools, pa
  SELECT `+objectID+` id,min(seq) begin FROM conversation_events INDEXED BY owned_turn_objects_v1
  WHERE conversation_id=?1 AND seq<?3 AND `+objectPredicate+` AND `+objectID+` IN (SELECT id FROM suffix_objects) GROUP BY `+objectID+`),
  suffix(message,parent) AS MATERIALIZED (
- SELECT `+messageKey+`,`+parentTool+` FROM conversation_events INDEXED BY owned_turn_suffix_links_v2
+ SELECT `+messageKey+`,`+parentTool+` FROM conversation_events`+t.turnPagingIndex("owned_turn_suffix_links_v2")+`
  WHERE conversation_id=?1 AND seq BETWEEN ?3 AND ?2 AND kind='acp' AND (`+messageKey+` IS NOT NULL OR `+parentTool+` IS NOT NULL)
  UNION ALL SELECT message_key,parent_tool FROM owned_turn_external_links WHERE conversation_id=?1 AND seq BETWEEN ?3 AND ?2
  )
  SELECT min(begin) FROM (
- SELECT min(seq) begin FROM conversation_events INDEXED BY owned_turn_messages_v2
+ SELECT min(seq) begin FROM conversation_events`+t.turnPagingIndex("owned_turn_messages_v2")+`
  WHERE conversation_id=?1 AND kind='acp' AND `+messageKey+` IS NOT NULL AND `+messageKey+` IN (SELECT message FROM suffix) AND seq<?3
  UNION ALL SELECT min(seq) FROM conversation_events INDEXED BY owned_turn_objects_v1 WHERE conversation_id=?1
  AND `+objectPredicate+` AND `+objectID+` IN (SELECT parent FROM suffix) AND seq<?3
@@ -735,7 +740,7 @@ func (t *OwnedTx) turnBoundaryState(first, rebind int64) (int64, []methods.Conve
 		return 0, nil, err
 	}
 	rows, err := t.tx.QueryContext(t.ctx, `WITH sources AS (
- SELECT conversation_id,seq,kind,at,data_json FROM conversation_events INDEXED BY `+turnPagingVersionIndex+`
+ SELECT conversation_id,seq,kind,at,data_json FROM conversation_events`+t.turnPagingIndex(turnPagingVersionIndex)+`
  WHERE conversation_id=?1 AND seq<?2 AND seq>=?3 AND `+statePredicate+`
  UNION ALL SELECT conversation_id,seq,kind,at,data_json FROM conversation_events INDEXED BY owned_turn_plans
  WHERE conversation_id=?1 AND seq<?2 AND seq>=?5 AND `+planPredicate+`
@@ -1043,4 +1048,13 @@ func reconcileBoundaryPlan(e *methods.ConversationEvent, previous map[string]int
 	frame["params"], _ = json.Marshal(params)
 	e.Data, _ = json.Marshal(frame)
 	return order, nil
+}
+
+// A peer can read while an older binary owns the store. Only the writer may
+// upgrade its schema; omit newer index hints in that read snapshot until then.
+func (t *OwnedTx) turnPagingIndex(name string) string {
+	if t.legacyTurnPaging {
+		return ""
+	}
+	return " INDEXED BY " + name
 }

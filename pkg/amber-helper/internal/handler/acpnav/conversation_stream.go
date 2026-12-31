@@ -25,15 +25,16 @@ var (
 // OwnedTx is valid only during its callback. Return an error to roll back all
 // events, receipts and control records. Use only tx methods inside a callback.
 type OwnedTx struct {
-	ctx          context.Context
-	tx           *sql.Tx
-	id           string
-	hydrate      bool
-	hooks        *OwnedProjectionHooks
-	changedAgent string
-	appended     bool
-	keepRecency  bool
-	foldFrom     int64
+	ctx              context.Context
+	tx               *sql.Tx
+	id               string
+	hydrate          bool
+	hooks            *OwnedProjectionHooks
+	changedAgent     string
+	appended         bool
+	keepRecency      bool
+	foldFrom         int64
+	legacyTurnPaging bool
 }
 
 // KeepRecency leaves the conversation's sidebar position unchanged for the

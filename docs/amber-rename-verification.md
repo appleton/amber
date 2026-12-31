@@ -83,13 +83,17 @@ with the fixes:
   both metadata identities. The test opens a database with frozen definitions
   from `bb556e05`, verifies history paging and subsequent imports, and confirms
   that stored transcript bytes and previous index definitions stay unchanged.
+  A separate peer test covers a newer helper reading an older live writer's
+  database: it omits unavailable index hints within that read snapshot and
+  verifies that the follower does not migrate the active writer's schema.
 - Followers invalidate cached readiness when the elected owner's credential
   changes, and negotiate its namespace before forwarding operations. Tests
   cover all four old/new owner transitions, cached readiness for an unchanged
   owner, cancellation while waiting for readiness, and exactly one operation
   when the dispatched operation itself returns method-not-found.
 
-Re-ran the full Go suite (66 tested packages), the writer package with the race
+Re-ran the full Go suite (66 tested packages), the writer package and paging
+upgrade/peer regressions with the race
 detector, `golangci-lint run ./...` (zero issues, isolated cache), the helper build,
 release protocol smoke, Go formatting, the identity audit, and `git diff --check`.
 No UI or Rust source changed, so those
