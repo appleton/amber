@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   makeTauriDragDropCallbacks,
   type TauriDragDropCallbacks,
@@ -6,59 +6,150 @@ import {
 } from "./TauriDragDrop.svelte";
 
 describe("makeTauriDragDropCallbacks", () => {
-  it("calls setIsDragging(true) on drag enter", () => {
-    const runtime = { setIsDragging: vi.fn() };
-    const callbacks = makeTauriDragDropCallbacks(runtime);
+  const point = { x: 12, y: 32 };
+  let pane: HTMLElement;
+  let prompt: HTMLElement;
+  const hit = vi.fn();
+  const original = document.elementFromPoint;
 
-    callbacks.onDragEnter();
-
-    expect(runtime.setIsDragging).toHaveBeenCalledWith(true);
+  beforeEach(() => {
+    document.elementFromPoint = hit;
+    pane = document.createElement("div");
+    pane.dataset.chatDropZone = "local";
+    prompt = document.createElement("div");
+    prompt.dataset.attachmentPrompt = "local";
+    pane.append(prompt);
+    document.body.append(pane);
+    hit.mockReturnValue(pane);
+  });
+  afterEach(() => {
+    pane.remove();
+    document.elementFromPoint = original;
+    hit.mockReset();
   });
 
-  it("calls setIsDragging(false) on drag leave", () => {
-    const runtime = { setIsDragging: vi.fn() };
-    const callbacks = makeTauriDragDropCallbacks(runtime);
-
+  it("updates the drop zone as the pointer moves and clears it when leaving", () => {
+    const callbacks = makeTauriDragDropCallbacks();
+    const other = pane.cloneNode(true) as HTMLElement;
+    callbacks.onDragEnter(point);
+    expect(hit).toHaveBeenCalledWith(12, 32);
+    expect(prompt).toHaveAttribute("data-attachment-hover");
+    expect(pane).not.toHaveAttribute("data-attachment-hover");
+    hit.mockReturnValue(other);
+    callbacks.onDragEnter({ x: 90, y: 15 });
+    expect(prompt).not.toHaveAttribute("data-attachment-hover");
+    expect(other.firstElementChild).toHaveAttribute("data-attachment-hover");
     callbacks.onDragLeave();
+    expect(other.firstElementChild).not.toHaveAttribute("data-attachment-hover");
+  });
 
-    expect(runtime.setIsDragging).toHaveBeenCalledWith(false);
+  it("reveals a hovered chat tab only after a sustained native drag", () => {
+    const callbacks = makeTauriDragDropCallbacks();
+    pane.className = "desktop-splits-panel";
+    const tab = document.createElement("button");
+    tab.dataset.splitsTabId = "other";
+    const other = document.createElement("div");
+    other.dataset.desktopTabContentTabId = "other";
+    other.append(prompt);
+    pane.append(tab, other);
+    const clicked = vi.fn();
+    tab.addEventListener("click", clicked);
+    hit.mockReturnValue(tab);
+    vi.useFakeTimers();
+    try {
+      callbacks.onDragEnter(point);
+      vi.advanceTimersByTime(200);
+      callbacks.onDragLeave();
+      vi.advanceTimersByTime(600);
+      expect(clicked).not.toHaveBeenCalled();
+      callbacks.onDragEnter(point);
+      vi.advanceTimersByTime(300);
+      callbacks.onDragEnter(point);
+      vi.advanceTimersByTime(200);
+      expect(clicked).toHaveBeenCalledOnce();
+      expect(prompt).toHaveAttribute("data-attachment-hover");
+      callbacks.onDragLeave();
+      expect(prompt).not.toHaveAttribute("data-attachment-hover");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores drops outside a chat even after hovering over one", () => {
+    const rpc = { getImageFileData: vi.fn() };
+    const callbacks = makeTauriDragDropCallbacks({ rpc });
+    callbacks.onDragEnter(point);
+    hit.mockReturnValue(document.body);
+    callbacks.onDrop(["/tmp/image.png"], point);
+    expect(rpc.getImageFileData).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveAttribute("data-attachment-hover");
+  });
+
+  it("pins a slow image read to the dropped tab, not the newly focused pane", async () => {
+    const rpc = { getImageFileData: vi.fn(async () => ({ data: "abc", mimeType: "image/png" })) };
+    const callbacks = makeTauriDragDropCallbacks({ rpc });
+    const panel = document.createElement("div");
+    panel.className = "desktop-splits-panel";
+    const tab = document.createElement("button");
+    tab.dataset.splitsTabId = "second";
+    const other = pane.cloneNode(true) as HTMLElement;
+    other.dataset.desktopTabContentTabId = "second";
+    panel.append(tab, other);
+    pane.append(panel);
+    const clicked = vi.fn();
+    const attached = vi.fn();
+    const wrong = vi.fn();
+    tab.addEventListener("click", clicked);
+    other.firstElementChild!.addEventListener("camber:desktop-image-attachment", attached);
+    prompt.addEventListener("camber:desktop-image-attachment", wrong);
+    hit.mockReturnValue(tab);
+    callbacks.onDrop(["/tmp/image.png"], point);
+    hit.mockReturnValue(pane);
+    expect(clicked).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(attached).toHaveBeenCalledOnce());
+    expect(wrong).not.toHaveBeenCalled();
+  });
+
+  it("routes remote imports to the exact composer without exposing local paths", () => {
+    prompt.dataset.attachmentPrompt = "remote";
+    const dropRemoteFiles = vi.fn();
+    const rpc = { getImageFileData: vi.fn() };
+    const callbacks = makeTauriDragDropCallbacks({ rpc, dropRemoteFiles });
+    callbacks.onDrop(["/private/image.png"], point);
+    expect(dropRemoteFiles).toHaveBeenCalledWith("remote", prompt);
+    expect(rpc.getImageFileData).not.toHaveBeenCalled();
   });
 
   it("clears drag state and dispatches a chip event for each non-image path (no rpc)", async () => {
-    const runtime = { setIsDragging: vi.fn() };
-    const callbacks = makeTauriDragDropCallbacks(runtime);
+    const callbacks = makeTauriDragDropCallbacks();
 
     const dispatched: string[] = [];
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    prompt.addEventListener("camber:desktop-file-prompt-chip", (event) => {
       dispatched.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
-    callbacks.onDrop(["/workspace/foo.ts", "/workspace/bar.ts"]);
+    callbacks.onDrop(["/workspace/foo.ts", "/workspace/bar.ts"], point);
     // onDrop processes async; flush microtasks
     await Promise.resolve();
 
-    expect(runtime.setIsDragging).toHaveBeenCalledWith(false);
     expect(dispatched).toEqual(["/workspace/foo.ts", "/workspace/bar.ts"]);
   });
 
   it("dispatches no chip events for an empty drop", async () => {
-    const runtime = { setIsDragging: vi.fn() };
-    const callbacks = makeTauriDragDropCallbacks(runtime);
+    const callbacks = makeTauriDragDropCallbacks();
 
     const dispatched: string[] = [];
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    prompt.addEventListener("camber:desktop-file-prompt-chip", (event) => {
       dispatched.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
-    callbacks.onDrop([]);
+    callbacks.onDrop([], point);
     await Promise.resolve();
 
     expect(dispatched).toHaveLength(0);
-    expect(runtime.setIsDragging).toHaveBeenCalledWith(false);
   });
 
   it("dispatches image attachment events for image paths when rpc returns image data", async () => {
-    const runtime = { setIsDragging: vi.fn() };
     const rpc: TauriDragDropRPC = {
       getImageFileData: vi.fn().mockImplementation(async (path: string) => {
         if (path.endsWith(".png")) {
@@ -67,38 +158,39 @@ describe("makeTauriDragDropCallbacks", () => {
         return undefined;
       }),
     };
-    const callbacks = makeTauriDragDropCallbacks(runtime, { rpc });
+    const callbacks = makeTauriDragDropCallbacks({ rpc });
 
     const imageEvents: Array<{ name: string; data: string; mimeType: string }> = [];
     const chipEvents: string[] = [];
-    window.addEventListener("camber:desktop-image-attachment", (event) => {
+    prompt.addEventListener("camber:desktop-image-attachment", (event) => {
       imageEvents.push(
         (event as CustomEvent<{ name: string; data: string; mimeType: string }>).detail,
       );
     });
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    prompt.addEventListener("camber:desktop-file-prompt-chip", (event) => {
       chipEvents.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
-    callbacks.onDrop(["/workspace/photo.png", "/workspace/main.ts"]);
+    callbacks.onDrop(["/workspace/photo.png", "/workspace/main.ts"], point);
     // The async loop requires multiple microtask ticks to fully resolve
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(runtime.setIsDragging).toHaveBeenCalledWith(false);
-    expect(imageEvents).toEqual([{ name: "photo.png", data: "base64data", mimeType: "image/png" }]);
+    expect(imageEvents).toEqual([
+      { name: "photo.png", data: "base64data", mimeType: "image/png", hostId: "local" },
+    ]);
     expect(chipEvents).toEqual(["/workspace/main.ts"]);
   });
 
   it("offers native videos as lazy previews without inserting a file chip", async () => {
-    const callbacks = makeTauriDragDropCallbacks({ setIsDragging: vi.fn() });
+    const callbacks = makeTauriDragDropCallbacks();
     const path = "/workspace/clip.MOV";
     const reader = vi.fn(async () => new ArrayBuffer(4));
     const chip = vi.fn();
     const video = vi.fn((event: Event) => event.preventDefault());
-    window.addEventListener("camber:desktop-video-attachment", video, { once: true });
-    window.addEventListener("camber:desktop-file-prompt-chip", chip);
+    prompt.addEventListener("camber:desktop-video-attachment", video, { once: true });
+    prompt.addEventListener("camber:desktop-file-prompt-chip", chip);
     try {
-      callbacks.onDrop([path], reader);
+      callbacks.onDrop([path], point, reader);
       expect(chip).not.toHaveBeenCalled();
       expect(reader).not.toHaveBeenCalled();
       expect(video).toHaveBeenCalledOnce();
@@ -110,24 +202,23 @@ describe("makeTauriDragDropCallbacks", () => {
       expect((await detail.load()).type).toBe("video/quicktime");
       expect(reader).toHaveBeenCalledWith(path);
     } finally {
-      window.removeEventListener("camber:desktop-file-prompt-chip", chip);
-      window.removeEventListener("camber:desktop-video-attachment", video);
+      prompt.removeEventListener("camber:desktop-file-prompt-chip", chip);
+      prompt.removeEventListener("camber:desktop-video-attachment", video);
     }
   });
 
   it("falls back to chip event when rpc returns undefined for a path", async () => {
-    const runtime = { setIsDragging: vi.fn() };
     const rpc: TauriDragDropRPC = {
       getImageFileData: vi.fn().mockResolvedValue(undefined),
     };
-    const callbacks = makeTauriDragDropCallbacks(runtime, { rpc });
+    const callbacks = makeTauriDragDropCallbacks({ rpc });
 
     const chipEvents: string[] = [];
-    window.addEventListener("camber:desktop-file-prompt-chip", (event) => {
+    prompt.addEventListener("camber:desktop-file-prompt-chip", (event) => {
       chipEvents.push((event as CustomEvent<{ path: string }>).detail.path);
     });
 
-    callbacks.onDrop(["/workspace/data.csv"]);
+    callbacks.onDrop(["/workspace/data.csv"], point);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(chipEvents).toEqual(["/workspace/data.csv"]);

@@ -8,7 +8,7 @@ export interface HostConnection
     "conversationCapability" | "rpcHostRequestHandler" | "rpcWebViewResponseHandler"
   > {
   webviewRpcListener: EventTarget;
-  dropFiles?: () => void;
+  dropFiles?: (target: EventTarget) => void;
   storeChanged?: AbortSignal;
   homeDirectory: string;
   composite: { retain(root: string): () => void };

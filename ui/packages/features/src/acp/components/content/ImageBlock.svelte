@@ -34,7 +34,13 @@
 </script>
 
 {#if thumbnail}
-  <MediaThumbnail image={src} name={title} {alt} {path} />
+  <MediaThumbnail
+    image={src}
+    name={title}
+    {alt}
+    {path}
+    media={{ kind: "image", name: title, data, mimeType }}
+  />
 {:else}
   <figure
     class="border-psx-border bg-psx-panel shadow-low dark:shadow-low-dark w-fit overflow-hidden rounded border text-left"

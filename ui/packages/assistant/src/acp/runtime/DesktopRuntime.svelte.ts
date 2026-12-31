@@ -217,21 +217,25 @@ export class DesktopRuntime {
   newConversationShortcut?: () => void;
   nextUnreadShortcut?: () => void;
   #tauriDragDropSubscriber?: TauriDragDropSubscriber;
+  #dropRemoteFiles?: (hostId: string, target: EventTarget) => void;
 
   constructor(
     core: Runtime,
     {
       tauriDragDropSubscriber,
+      dropRemoteFiles,
       onNavigationChange,
       takeInitialWorkspaceTarget,
     }: {
       tauriDragDropSubscriber?: TauriDragDropSubscriber;
+      dropRemoteFiles?: (hostId: string, target: EventTarget) => void;
       onNavigationChange?: () => void;
       takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
     } = {},
   ) {
     this.#core = core;
     this.#tauriDragDropSubscriber = tauriDragDropSubscriber;
+    this.#dropRemoteFiles = dropRemoteFiles;
     this.#onNavigationChange = onNavigationChange;
     if (this.#appStateSnapshot.environment.isRemote && takeInitialWorkspaceTarget) {
       this.#takeInitialWorkspaceTarget = takeInitialWorkspaceTarget;
@@ -324,7 +328,7 @@ export class DesktopRuntime {
     // a no-op. HTML5 drag events are suppressed by Tauri's native handler, so we drive both the
     // drag-over visual affordance and chip insertion through Tauri events instead.
     initTauriDragDrop(
-      makeTauriDragDropCallbacks(this.#core, { rpc: this.#host.rpc }),
+      makeTauriDragDropCallbacks({ rpc: this.#host.rpc, dropRemoteFiles: this.#dropRemoteFiles }),
       this.#tauriDragDropSubscriber,
     );
 

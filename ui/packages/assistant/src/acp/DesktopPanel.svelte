@@ -110,7 +110,7 @@
   }>();
   let archiveHostId = $state("local");
   let projectHostId = $state<string>();
-  const dropRemoteFiles = new Map<string, () => void>();
+  const dropRemoteFiles = new Map<string, (target: EventTarget) => void>();
   const caches = new Map<string, DesktopSplitsCache>();
   let desktopSidebar = $state<ReturnType<typeof DesktopSideBar>>();
   const views = new Map<string, DesktopRuntime>();
@@ -148,16 +148,8 @@
     ),
   );
   const desktop = new DesktopRuntime(core, {
-    tauriDragDropSubscriber:
-      tauriDragDropSubscriber &&
-      ((callbacks) =>
-        tauriDragDropSubscriber!({
-          ...callbacks,
-          onDrop(paths, readVideoFile) {
-            if (visibleHost) dropRemoteFiles.get(visibleHost)?.();
-            else callbacks.onDrop(paths, readVideoFile);
-          },
-        })),
+    tauriDragDropSubscriber,
+    dropRemoteFiles: (hostId, target) => dropRemoteFiles.get(hostId)?.(target),
     onNavigationChange: () => {
       closeWorkspace();
       if (desktop.view !== "project-settings") projectHostId = undefined;

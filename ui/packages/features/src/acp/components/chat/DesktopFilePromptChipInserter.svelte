@@ -1,6 +1,5 @@
 <script lang="ts">
   import { getChips, getPrompt } from "@camber/components/prompt";
-  import { onMount } from "svelte";
   import { get } from "svelte/store";
   import { getContextRepoContext } from "../../../context";
   import { attachFilePathToContext } from "../../prompt/menus/files/fileContextAttachment";
@@ -15,20 +14,23 @@
 
   interface Props {
     enabled?: boolean;
+    dropTarget?: HTMLElement;
   }
 
-  let { enabled = true }: Props = $props();
+  let { enabled = true, dropTarget }: Props = $props();
 
   const { editor } = getPrompt();
   const chips = getChips();
   const contextRepo = getContextRepoContext();
 
-  onMount(() => {
+  $effect(() => {
+    const target = dropTarget;
     const onInsertFileChip = (event: Event) => {
       const detail = (event as CustomEvent<DesktopFilePromptChipEventDetail>).detail;
       if ((detail?.hostId ?? "local") !== hostId) return;
       handleDesktopFilePromptChipEvent(event, {
-        enabled,
+        enabled:
+          event.currentTarget === target ? target?.hasAttribute("data-attachment-prompt") : enabled,
         editor: get(editor),
         chips,
         onInsertFile: (path) =>
@@ -44,6 +46,10 @@
     };
 
     window.addEventListener(DESKTOP_FILE_PROMPT_CHIP_EVENT, onInsertFileChip);
-    return () => window.removeEventListener(DESKTOP_FILE_PROMPT_CHIP_EVENT, onInsertFileChip);
+    target?.addEventListener(DESKTOP_FILE_PROMPT_CHIP_EVENT, onInsertFileChip);
+    return () => {
+      window.removeEventListener(DESKTOP_FILE_PROMPT_CHIP_EVENT, onInsertFileChip);
+      target?.removeEventListener(DESKTOP_FILE_PROMPT_CHIP_EVENT, onInsertFileChip);
+    };
   });
 </script>

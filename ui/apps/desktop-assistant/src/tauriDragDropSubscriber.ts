@@ -15,16 +15,16 @@ export async function tauriDragDropSubscriber(
   return getCurrentWebview().onDragDropEvent((event) => {
     switch (event.payload.type) {
       case "enter":
-        callbacks.onDragEnter();
+      case "over":
+        // Wry forwards macOS draggingLocation in window points, including on Retina.
+        callbacks.onDragEnter(event.payload.position);
         break;
       case "leave":
         callbacks.onDragLeave();
         break;
       case "drop":
-        callbacks.onDragLeave();
-        callbacks.onDrop(event.payload.paths, readVideoFile);
+        callbacks.onDrop(event.payload.paths, event.payload.position, readVideoFile);
         break;
-      // "over" events carry no useful information to act on.
     }
   });
 }

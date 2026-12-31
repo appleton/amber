@@ -6,12 +6,6 @@ export class DragDrop {
     return this.#isDraggingFile;
   }
 
-  // Drive drag state directly, e.g. from Tauri drag-drop events on desktop where
-  // HTML5 drag events are suppressed by the native drag-drop handler.
-  setIsDragging(value: boolean) {
-    this.#isDraggingFile = value;
-  }
-
   handleDragOver(event: DragEvent) {
     event.preventDefault();
     this.#isDraggingFile = true;

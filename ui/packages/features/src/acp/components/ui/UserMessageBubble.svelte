@@ -2,6 +2,7 @@
   import { UserMessageBubble as SharedUserMessageBubble } from "@camber/components/assistant-ui";
   import type { ContentBlock, TextContent } from "@agentclientprotocol/sdk";
   import ImageBlock from "../content/ImageBlock.svelte";
+  import type { DragMedia } from "../chat/desktopAttachmentDrop";
   import MediaThumbnail from "../content/MediaThumbnail.svelte";
   import TextBlock from "../content/TextBlock.svelte";
   import { messageVideoFrame, type VideoFrame } from "../content/videoFrame";
@@ -23,7 +24,7 @@
 
   type MediaItem =
     | Extract<ContentBlock, { type: "image" }>
-    | { type: "video"; name: string; frame: VideoFrame };
+    | { type: "video"; name: string; frame: VideoFrame; attachment?: DragMedia };
 
   const { media, text } = $derived.by(() => {
     const media: MediaItem[] = [];
@@ -36,7 +37,20 @@
       if (!frame) continue;
       const name =
         block.type === "resource_link" ? block.name : getFilenameFromPath(block.resource.uri);
-      media.push({ type: "video", name, frame });
+      // Reuse the rendered frame. Never read a path supplied by a transcript.
+      const attachment: DragMedia | undefined =
+        block.type === "resource" && "blob" in block.resource && block.resource.mimeType
+          ? {
+              kind: "blob",
+              name,
+              mimeType: block.resource.mimeType,
+              blob: block.resource.blob,
+              video: frame,
+            }
+          : block.type === "resource_link" && !block.uri.startsWith("clipboard://")
+            ? { kind: "video", name, path: block.uri, video: frame }
+            : undefined;
+      media.push({ type: "video", name, frame, attachment });
     }
     return { media, text };
   });
@@ -53,7 +67,7 @@
       {#if item.type === "image"}
         <ImageBlock {...item} thumbnail />
       {:else}
-        <MediaThumbnail name={item.name} video={item.frame} />
+        <MediaThumbnail name={item.name} video={item.frame} media={item.attachment} />
       {/if}
     {/each}
   </div>

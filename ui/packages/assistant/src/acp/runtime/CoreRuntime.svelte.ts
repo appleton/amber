@@ -149,5 +149,4 @@ export class CoreRuntime implements Runtime {
   handleDragOver = (event: DragEvent) => this.#dragDrop.handleDragOver(event);
   handleDragLeave = (event: DragEvent) => this.#dragDrop.handleDragLeave(event);
   handleDrop = () => this.#dragDrop.handleDrop();
-  setIsDragging = (value: boolean) => this.#dragDrop.setIsDragging(value);
 }

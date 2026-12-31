@@ -4,7 +4,6 @@
   import { getChips, getPrompt, type ChipNodeAttrs } from "@camber/components/prompt";
   import { basename } from "@camber/lib/path";
   import { generateId } from "@camber/lib/string";
-  import { onMount } from "svelte";
   import { get } from "svelte/store";
   import MediaThumbnail from "../content/MediaThumbnail.svelte";
   import {
@@ -20,6 +19,7 @@
     type DesktopImageAttachmentEventDetail,
   } from "./desktopFilePromptChip";
 
+  import { DROP_MEDIA_EVENT, type DragMedia } from "./desktopAttachmentDrop";
   import { getHostScope } from "../../hostScope";
 
   const { hostId, events: hostEvents } = getHostScope();
@@ -65,7 +65,7 @@
   let pendingReads = $state(0);
   const media = $derived(pastedAttachments.filter(isMedia));
 
-  function isMedia(attachment: PastedAttachment) {
+  function isMedia(attachment: PastedAttachment): attachment is PastedAttachment & DragMedia {
     return (
       attachment.kind === "image" ||
       attachment.kind === "video" ||
@@ -83,10 +83,8 @@
 
   const chips = getChips();
 
-  // When true, this instance is the active prompt target for programmatic image
-  // attachments (e.g. drag-dropped images). Mirrors the enabled/cancelable-event
-  // mechanism used by DesktopFilePromptChipInserter for active-prompt targeting.
-  let { enabled = true }: { enabled?: boolean } = $props();
+  // Untargeted actions (e.g. the image context menu) still go to the active prompt.
+  let { enabled = true, dropTarget }: { enabled?: boolean; dropTarget?: HTMLElement } = $props();
 
   export function contentBlocks(): ContentBlock[] {
     return pastedAttachments.map((attachment) => {
@@ -128,14 +126,28 @@
     pastedAttachments = [];
   }
 
-  onMount(() => {
+  $effect(() => {
+    const target = dropTarget;
+    const accepts = (event: Event) =>
+      event.currentTarget === target ? target?.hasAttribute("data-attachment-prompt") : enabled;
+
+    const handleDrop = (event: Event) => {
+      if (!accepts(event) || !(event instanceof CustomEvent)) return;
+      const item: DragMedia = event.detail;
+      const fingerprint =
+        item.kind === "video"
+          ? item.path
+          : attachmentFingerprint(item.mimeType, item.kind === "image" ? item.data : item.blob);
+      if (addAttachment({ ...item, id: generateId<string>(), fingerprint })) event.preventDefault();
+    };
+
     const handlePaste = (event: ClipboardEvent) => {
       if (!isPromptPasteTarget()) return;
       void attachClipboardFiles(event);
     };
 
     const handleImageAttachment = (event: Event) => {
-      if (!enabled) return;
+      if (!accepts(event)) return;
       if (!(event instanceof CustomEvent)) return;
       if (event.defaultPrevented) return;
       const detail = event.detail as DesktopImageAttachmentEventDetail;
@@ -146,7 +158,12 @@
 
     const handleVideoAttachment = (event: Event) => {
       if (hostId !== "local") return;
-      if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
+      if (
+        !accepts(event) ||
+        event.defaultPrevented ||
+        !(event instanceof CustomEvent) ||
+        !get(editor)
+      )
         return;
       event.preventDefault();
       const { path, load } = event.detail as DesktopVideoAttachmentEventDetail;
@@ -163,23 +180,29 @@
 
     const events = hostEvents ?? window;
     const handleClientFiles = (event: Event) => {
-      if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
+      if (
+        !accepts(event) ||
+        event.defaultPrevented ||
+        !(event instanceof CustomEvent) ||
+        !get(editor)
+      )
         return;
       const files: unknown = event.detail;
       if (!Array.isArray(files) || !files.every((file) => file instanceof File)) return;
       event.preventDefault();
       void attachFiles(files);
     };
-    events.addEventListener("camber:desktop-client-files", handleClientFiles);
-    window.addEventListener("paste", handlePaste, { capture: true });
-    window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
-    window.addEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);
-    return () => {
-      events.removeEventListener("camber:desktop-client-files", handleClientFiles);
-      window.removeEventListener("paste", handlePaste, { capture: true });
-      window.removeEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
-      window.removeEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);
-    };
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    target?.addEventListener(DROP_MEDIA_EVENT, handleDrop, options);
+    target?.addEventListener("camber:desktop-client-files", handleClientFiles, options);
+    target?.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment, options);
+    target?.addEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment, options);
+    events.addEventListener("camber:desktop-client-files", handleClientFiles, options);
+    window.addEventListener("paste", handlePaste, { ...options, capture: true });
+    window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment, options);
+    window.addEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment, options);
+    return () => controller.abort();
   });
 
   async function attachClipboardFiles(event: ClipboardEvent): Promise<void> {
@@ -203,10 +226,11 @@
     }
   }
 
-  function addAttachment(attachment: PastedAttachment) {
-    if (pastedAttachments.some((item) => item.fingerprint === attachment.fingerprint)) return;
+  function addAttachment(attachment: PastedAttachment): boolean {
+    if (pastedAttachments.some((item) => item.fingerprint === attachment.fingerprint)) return false;
     pastedAttachments.push(attachment);
     if (!isMedia(attachment)) insertAttachmentChip(attachment);
+    return true;
   }
 
   function clipboardFiles(event: ClipboardEvent): File[] {
@@ -363,6 +387,8 @@
     {#each media as item (item.id)}
       <MediaThumbnail
         name={item.name}
+        media={item}
+        onMoved={() => removeAttachment(item.id)}
         image={item.kind === "image" ? `data:${item.mimeType};base64,${item.data}` : undefined}
         video={"video" in item ? item.video : undefined}
         onRemove={() => {

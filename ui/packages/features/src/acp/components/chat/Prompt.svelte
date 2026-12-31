@@ -170,6 +170,7 @@
     ),
   );
   let prompt: Prompt.Root;
+  let dropTarget = $state<HTMLElement>();
   let pastedAttachments = $state<PastedAttachments>();
   let activeSessionCwd = $derived(
     chatSession.sessionInfo?.cwd || chatSession.pendingSessionCwd || resolveSessionCwd($appState),
@@ -752,7 +753,7 @@
   bind:this={prompt}
   {...rest}
 >
-  <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget && !routing} />
+  <DesktopFilePromptChipInserter {dropTarget} enabled={desktopFilePromptChipTarget && !routing} />
   {#if routeError && routeError.key === draftKey}
     <p role="alert" class="text-psx-error-foreground">{routeError.message}</p>
   {/if}
@@ -824,6 +825,8 @@
   {/if}
 
   <div
+    bind:this={dropTarget}
+    data-attachment-prompt={isDesktop && !resolvedDisabled ? host.hostId : undefined}
     class="dictation-scope"
     class:prompt-desktop={isDesktop}
     data-has-prompt-content={hasPromptContent}
@@ -832,6 +835,7 @@
   >
     <Prompt.Form.Root>
       <PastedAttachments
+        {dropTarget}
         bind:this={pastedAttachments}
         enabled={desktopFilePromptChipTarget && !routing}
       />
@@ -964,6 +968,12 @@
 
   :global(.vscode-dark) .dictation-scope.prompt-desktop :global(form) {
     outline-color: rgb(255 255 255 / 6%);
+  }
+
+  .dictation-scope.prompt-desktop:global([data-attachment-hover]) :global(form) {
+    outline: 2px solid var(--psx-highlight-border);
+    outline-offset: -2px;
+    background-color: var(--psx-highlight-background);
   }
 
   /* While dictating, the prompt box carries the accent color (red reads as an

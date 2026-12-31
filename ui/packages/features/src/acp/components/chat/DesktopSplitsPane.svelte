@@ -5753,6 +5753,11 @@
     min-width: 0;
   }
 
+  .desktop-splits-panel :global(.splits-tab[data-attachment-hover]:not([aria-selected="true"])) {
+    background: var(--psx-highlight-background);
+    box-shadow: inset 0 0 0 2px var(--psx-highlight-border);
+  }
+
   .desktop-home-tab-icon {
     display: flex;
   }

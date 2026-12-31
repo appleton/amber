@@ -2080,7 +2080,10 @@
 />
 
 {#snippet chatPaneContent()}
-  <div class="relative flex h-full min-w-0 flex-col">
+  <div
+    data-chat-drop-zone={isDesktop ? hostId : undefined}
+    class="relative flex h-full min-w-0 flex-col"
+  >
     {#if showConversationHeader}
       <AcpConversationHeader
         showSidebarActions={sidebarCollapsed}
