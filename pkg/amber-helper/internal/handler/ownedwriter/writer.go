@@ -63,6 +63,7 @@ type Writer struct {
 	path, socket, credential string
 	socketAlias              string
 	legacyPeer               bool
+	peerReady                bool
 	identity                 os.FileInfo
 	lock                     *os.File
 	start                    Start
@@ -130,7 +131,7 @@ func Open(dbPath string, start Start) (*Writer, error) {
 		return nil, errors.New("writer lock must be a private regular file")
 	}
 	if err = w.electLocked(); err == nil && w.dispatch == nil {
-		err = w.awaitOwner()
+		err = w.awaitOwner(w.ctx)
 	}
 	if err != nil {
 		cancel()
@@ -145,28 +146,50 @@ func (w *Writer) Path() string { return w.path }
 
 // A follower cannot announce readiness until recovery committed. Only the
 // side-effect-free readiness probe can be retried during socket startup.
-func (w *Writer) awaitOwner() error {
-	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+func (w *Writer) awaitOwner(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		w.mu.RLock()
+		if w.lock == nil {
+			w.mu.RUnlock()
+			return os.ErrClosed
+		}
+		if w.dispatch != nil || w.peerReady {
+			w.mu.RUnlock()
+			return nil
+		}
+		client, credential := w.client, w.credential
+		w.mu.RUnlock()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://writer/ready", nil)
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", w.credential)
+		req.Header.Set("Authorization", credential)
 		var resp *http.Response
-		if w.client != nil {
-			resp, err = w.client.Do(req)
+		if client != nil {
+			resp, err = client.Do(req)
 		} else {
 			err = os.ErrNotExist
 		}
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusNoContent {
-				w.legacyPeer = resp.Header.Get("X-Amber-RPC-Namespace") != "amber"
-				return nil
+				w.mu.Lock()
+				if w.lock == nil {
+					w.mu.Unlock()
+					return os.ErrClosed
+				}
+				if w.client == client && w.credential == credential {
+					w.legacyPeer = resp.Header.Get("X-Amber-RPC-Namespace") != "amber"
+					w.peerReady = true
+					w.mu.Unlock()
+					return nil
+				}
+				w.mu.Unlock()
+				continue
 			}
 			// A new owner may have rotated the credential during this probe.
 		}
@@ -178,7 +201,10 @@ func (w *Writer) awaitOwner() error {
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		if err = w.electLocked(); err != nil || w.dispatch != nil {
+		w.mu.Lock()
+		err = w.electLocked()
+		w.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}
@@ -319,6 +345,7 @@ func (w *Writer) setCredentialLocked(secret []byte) {
 	}
 	socket := w.electionSocket(secret)
 	w.credential, w.socket = credential, socket
+	w.peerReady = false
 	w.client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		if err == nil && !sameUser(c) {
@@ -433,7 +460,7 @@ func (w *Writer) call(ctx context.Context, req Request) (json.RawMessage, error)
 		return nil, ctx.Err()
 	}
 	w.mu.RLock()
-	if w.dispatch == nil {
+	for w.dispatch == nil {
 		w.mu.RUnlock()
 		w.mu.Lock()
 		err := w.electLocked()
@@ -441,7 +468,13 @@ func (w *Writer) call(ctx context.Context, req Request) (json.RawMessage, error)
 		if err != nil {
 			return nil, err
 		}
+		if err = w.awaitOwner(ctx); err != nil {
+			return nil, err
+		}
 		w.mu.RLock()
+		if w.peerReady {
+			break
+		}
 	}
 	if w.lock == nil {
 		w.mu.RUnlock()

@@ -70,3 +70,37 @@ not have the separate first-party iPhone pairing or phone-sensitive suppression
 feature, and this PR does not introduce it. Display stripping stays in place.
 See [identity and compatibility](amber-rebrand.md) for external identities,
 storage behavior, and upgrade aliases.
+
+## Follow-up fixes and re-review (2026-12-31)
+
+The follow-up review found two upgrade cases absent from the fresh-profile checks.
+Both now have regression tests that fail on the previous implementation and pass
+with the fixes:
+
+- Existing stores detect a new paging-schema marker and install versioned
+  message, boundary-state and suffix indexes before writer readiness. Previous
+  indexes remain available to older readers. Import triggers are refreshed for
+  both metadata identities. The test opens a database with frozen definitions
+  from `bb556e05`, verifies history paging and subsequent imports, and confirms
+  that stored transcript bytes and previous index definitions stay unchanged.
+- Followers invalidate cached readiness when the elected owner's credential
+  changes, and negotiate its namespace before forwarding operations. Tests
+  cover all four old/new owner transitions, cached readiness for an unchanged
+  owner, cancellation while waiting for readiness, and exactly one operation
+  when the dispatched operation itself returns method-not-found.
+
+Re-ran the full Go suite (66 tested packages), the writer package with the race
+detector, `golangci-lint run ./...` (zero issues, isolated cache), the helper build,
+release protocol smoke, Go formatting, the identity audit, and `git diff --check`.
+No UI or Rust source changed, so those
+suites were not repeated for this follow-up.
+
+Restarted only the disposable QA helper against its existing temporary database.
+Confirmed the new and previous indexes coexist, the saved conversation opens,
+and a subsequent fixture turn completes without captured web errors. The native
+capture API could not find the window, and the webview screenshot renderer timed
+out; the earlier PR screenshot remains the visual evidence. The follow-up
+accessibility snapshot is `/tmp/amber-fixes-qa-after.txt`.
+Re-review checked the schema upgrade path,
+trigger refresh, election changes, cancellation, locking and absence of operation
+retries; no further blocking findings were identified.

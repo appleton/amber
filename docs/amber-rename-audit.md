@@ -6,8 +6,8 @@ symlink targets and paths, including binary contents. Deleted paths are excluded
 
 - Matching paths: 0.
 - Binary files with matches: 0.
-- Retained text matches: 1494 across 245 files.
-- Camber occurrences: 504; Poolside occurrences: 990.
+- Retained text matches: 1514 across 247 files.
+- Camber occurrences: 524; Poolside occurrences: 990.
 - Unaccounted matches: 0.
 
 These are compatibility aliases, external identities, actual Poolside provider
@@ -19,7 +19,7 @@ for the three external decisions and the storage/transport behavior.
 | --- | ---: |
 | Audit contract | 55 |
 | Compatibility and historical documentation | 41 |
-| Compatibility regression fixtures | 64 |
+| Compatibility regression fixtures | 84 |
 | Environment input aliases | 85 |
 | Existing GitHub destinations and release gates | 3 |
 | External bundle and OAuth registrations | 11 |
@@ -86,6 +86,7 @@ for the three external decisions and the storage/transport behavior.
 | `pkg/amber-helper/internal/handler/acpnav/bind_conversation_session_test.go` | 8 | Provider and compatibility fixtures |
 | `pkg/amber-helper/internal/handler/acpnav/conversation_handoff_test.go` | 12 | Provider and compatibility fixtures |
 | `pkg/amber-helper/internal/handler/acpnav/owned_turns.go` | 3 | RPC and reserved metadata aliases |
+| `pkg/amber-helper/internal/handler/acpnav/owned_turns_identity_test.go` | 18 | Compatibility regression fixtures |
 | `pkg/amber-helper/internal/handler/acpnav/server_test.go` | 10 | Provider and compatibility fixtures |
 | `pkg/amber-helper/internal/handler/acpnav/storage_paths_test.go` | 1 | Provider and compatibility fixtures |
 | `pkg/amber-helper/internal/handler/acpnav/store.go` | 3 | Poolside provider identity and behavior, RPC and reserved metadata aliases |
@@ -116,6 +117,7 @@ for the three external decisions and the storage/transport behavior.
 | `pkg/amber-helper/internal/handler/ownedwriter/identity_test.go` | 5 | Compatibility regression fixtures |
 | `pkg/amber-helper/internal/handler/ownedwriter/legacy.go` | 1 | Live writer and control discovery aliases |
 | `pkg/amber-helper/internal/handler/ownedwriter/writer.go` | 2 | Live writer and control discovery aliases, RPC and reserved metadata aliases |
+| `pkg/amber-helper/internal/handler/ownedwriter/writer_namespace_test.go` | 2 | Compatibility regression fixtures |
 | `pkg/amber-helper/internal/handler/ownedwriter/writer_test.go` | 2 | Compatibility regression fixtures |
 | `pkg/amber-helper/internal/handler/remoteaccess/amberqa.go` | 1 | Running QA and phone state aliases |
 | `pkg/amber-helper/internal/handler/remoteaccess/identity_test.go` | 2 | Compatibility regression fixtures |
