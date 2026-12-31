@@ -71,28 +71,30 @@ const eventSizesFrom = ` FROM conversation_events e LEFT JOIN owned_event_blobs 
 // marker supplies the first importCompleted row for this conversation.
 const importedCuts = `
  , messages(key,seq) AS (
- SELECT ` + messageKey + `,seq FROM conversation_events INDEXED BY owned_turn_messages, marker
+ SELECT ` + messageKey + `,seq FROM conversation_events INDEXED BY owned_turn_messages_v2, marker
  WHERE conversation_id=marker.id AND kind='acp' AND ` + messageKey + ` IS NOT NULL AND seq<marker.stop
  UNION ALL SELECT message_key,seq FROM owned_turn_external_links,marker WHERE conversation_id=marker.id AND seq<marker.stop AND message_key IS NOT NULL
  ), spans AS (SELECT key,min(seq) start,max(seq) end FROM messages GROUP BY key),
  cuts AS (SELECT key,start,max(end) OVER (ORDER BY start ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) priorEnd FROM spans)
  SELECT marker.id,start FROM cuts,marker WHERE key GLOB 'user_message_chunk:*' AND coalesce(priorEnd,0)<start`
 
+const turnPagingVersionIndex = "owned_turn_boundary_state_v3"
+
 // Version the names when changing predicates used by INDEXED BY.
 var turnPagingIndexes = []string{
 	`CREATE INDEX IF NOT EXISTS owned_turn_queue ON conversation_events(conversation_id,seq,` + queueID + `,
  json_extract(data_json,'$.action'),coalesce(json_extract(data_json,'$.beforeItemId'),''),
  coalesce(json_type(data_json,'$.content')='array',0),coalesce(json_type(data_json,'$.options')='object',0)) WHERE kind='queueChanged';`,
-	`CREATE INDEX IF NOT EXISTS owned_turn_messages ON conversation_events(conversation_id,` + messageKey + `,seq)
+	`CREATE INDEX IF NOT EXISTS owned_turn_messages_v2 ON conversation_events(conversation_id,` + messageKey + `,seq)
  WHERE kind='acp' AND ` + messageKey + ` IS NOT NULL;`,
 	`CREATE INDEX IF NOT EXISTS owned_turn_seq ON conversation_events(conversation_id,kind,seq) WHERE ` + structuralPredicate + `;`,
 	`CREATE INDEX IF NOT EXISTS owned_turn_objects_v1 ON conversation_events(conversation_id,` + objectID + `,seq) WHERE ` + objectPredicate + `;`,
-	`CREATE INDEX IF NOT EXISTS owned_turn_boundary_state_v2 ON conversation_events(conversation_id,seq) WHERE ` + statePredicate + `;`,
+	`CREATE INDEX IF NOT EXISTS ` + turnPagingVersionIndex + ` ON conversation_events(conversation_id,seq) WHERE ` + statePredicate + `;`,
 	`CREATE INDEX IF NOT EXISTS owned_turn_plans ON conversation_events(conversation_id,seq) WHERE ` + planPredicate + `;`,
 }
 
 const turnPagingSchema = `
-CREATE INDEX IF NOT EXISTS owned_turn_suffix_links ON conversation_events(conversation_id,seq)
+CREATE INDEX IF NOT EXISTS owned_turn_suffix_links_v2 ON conversation_events(conversation_id,seq)
  WHERE kind='acp' AND (` + messageKey + ` IS NOT NULL OR ` + parentTool + ` IS NOT NULL);
 CREATE TABLE IF NOT EXISTS owned_turn_external_links (
  conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, message_key TEXT, parent_tool TEXT, object_id TEXT, boundary_state INTEGER,
@@ -144,9 +146,10 @@ func installTurnPaging(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
-	// Replace only derived definitions changed since the first paging schema.
+	// Preserve older indexes for mixed-version readers. Refresh the triggers
+	// so existing stores also recognize the current message metadata.
 	_, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS owned_turn_externalize_links;
- DROP TABLE IF EXISTS owned_turn_external_links; DROP INDEX IF EXISTS owned_turn_suffix_links;`+turnPagingSchema+`
+ DROP TRIGGER IF EXISTS owned_turn_import_cuts; DROP TABLE IF EXISTS owned_turn_external_links;`+turnPagingSchema+`
  INSERT OR IGNORE INTO owned_turn_checkpoints(conversation_id,kind,seq)
  SELECT conversation_id,kind,min(seq) FROM conversation_events WHERE seq>=256 AND (kind='queueChanged' OR (`+planPredicate+`))
  GROUP BY conversation_id,kind,seq/256;
@@ -524,12 +527,12 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools, pa
  SELECT `+objectID+` id,min(seq) begin FROM conversation_events INDEXED BY owned_turn_objects_v1
  WHERE conversation_id=?1 AND seq<?3 AND `+objectPredicate+` AND `+objectID+` IN (SELECT id FROM suffix_objects) GROUP BY `+objectID+`),
  suffix(message,parent) AS MATERIALIZED (
- SELECT `+messageKey+`,`+parentTool+` FROM conversation_events INDEXED BY owned_turn_suffix_links
+ SELECT `+messageKey+`,`+parentTool+` FROM conversation_events INDEXED BY owned_turn_suffix_links_v2
  WHERE conversation_id=?1 AND seq BETWEEN ?3 AND ?2 AND kind='acp' AND (`+messageKey+` IS NOT NULL OR `+parentTool+` IS NOT NULL)
  UNION ALL SELECT message_key,parent_tool FROM owned_turn_external_links WHERE conversation_id=?1 AND seq BETWEEN ?3 AND ?2
  )
  SELECT min(begin) FROM (
- SELECT min(seq) begin FROM conversation_events INDEXED BY owned_turn_messages
+ SELECT min(seq) begin FROM conversation_events INDEXED BY owned_turn_messages_v2
  WHERE conversation_id=?1 AND kind='acp' AND `+messageKey+` IS NOT NULL AND `+messageKey+` IN (SELECT message FROM suffix) AND seq<?3
  UNION ALL SELECT min(seq) FROM conversation_events INDEXED BY owned_turn_objects_v1 WHERE conversation_id=?1
  AND `+objectPredicate+` AND `+objectID+` IN (SELECT parent FROM suffix) AND seq<?3
@@ -732,7 +735,7 @@ func (t *OwnedTx) turnBoundaryState(first, rebind int64) (int64, []methods.Conve
 		return 0, nil, err
 	}
 	rows, err := t.tx.QueryContext(t.ctx, `WITH sources AS (
- SELECT conversation_id,seq,kind,at,data_json FROM conversation_events INDEXED BY owned_turn_boundary_state_v2
+ SELECT conversation_id,seq,kind,at,data_json FROM conversation_events INDEXED BY `+turnPagingVersionIndex+`
  WHERE conversation_id=?1 AND seq<?2 AND seq>=?3 AND `+statePredicate+`
  UNION ALL SELECT conversation_id,seq,kind,at,data_json FROM conversation_events INDEXED BY owned_turn_plans
  WHERE conversation_id=?1 AND seq<?2 AND seq>=?5 AND `+planPredicate+`

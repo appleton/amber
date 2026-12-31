@@ -48,8 +48,9 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 		return err
 	}
 	var installed, hasEvents bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_backfill'),
- EXISTS(SELECT 1 FROM conversation_events)`).Scan(&installed, &hasEvents); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_backfill')
+ AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?),
+ EXISTS(SELECT 1 FROM conversation_events)`, turnPagingVersionIndex).Scan(&installed, &hasEvents); err != nil {
 		return err
 	}
 	if !installed {
