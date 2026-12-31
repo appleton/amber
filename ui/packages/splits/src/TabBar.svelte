@@ -199,12 +199,10 @@
         : 0,
     easing: cubicOut,
   });
-  const pinned = $derived(tabs.find((tab) => tab.id === controller.pinnedTabId));
   const tabRenderItems = $derived.by(() => {
     const items: TabRenderItem[] = [];
 
     for (const [index, tab] of tabs.entries()) {
-      if (tab === pinned) continue;
       if (dropGapIndex === index) {
         items.push({
           type: "drop-space",
@@ -943,26 +941,6 @@
     role="tablist"
     data-splits-pane-id={pane.id}
   >
-    {#if pinned}
-      {@const tab = pinned}
-      <div
-        role="tab"
-        data-splits-tab-id={tab.id}
-        data-splits-tab-index="0"
-        class="splits-tab splits-tab-pinned"
-        class:splits-tab-selected={selectedTabId === tab.id}
-        aria-label={tab.title}
-        aria-selected={selectedTabId === tab.id}
-        title={tab.title}
-        tabindex={selectedTabId === tab.id ? 0 : -1}
-        onclick={() => select(tab)}
-        onkeydown={(event) => tabKeydown(event, tab)}
-      >
-        <span class="splits-tab-shoulder-edge splits-tab-shoulder-edge-right" aria-hidden="true"
-        ></span>
-        <span class="splits-tab-icon-slot" aria-hidden="true">{@render tabIcon?.(tab)}</span>
-      </div>
-    {/if}
     <div
       bind:this={tabListElement}
       class="splits-tabs"
@@ -985,7 +963,9 @@
             activeTransfer.tabId === item.tab.id}
           class:splits-tab-drop-space={item.type === "drop-space"}
           style={item.type === "drop-space" ? dropSpaceStyle : undefined}
+          data-tauri-drag-region="false"
           draggable={false}
+          aria-label={item.type === "tab" ? item.tab.title : undefined}
           aria-selected={item.type === "tab" ? selectedTabId === item.tab.id : undefined}
           aria-hidden={item.type === "drop-space" ? "true" : undefined}
           title={item.type === "tab" ? item.tab.title : undefined}
@@ -1025,6 +1005,9 @@
         >
           {#if item.type === "tab"}
             {@const shortcutLabel = shortcutLabelForTab(item.tab)}
+            {#if tabBarWindowDrag}
+              <span class="splits-tab-top-hit-area" aria-hidden="true"></span>
+            {/if}
             <span class="splits-tab-shoulder-edge splits-tab-shoulder-edge-left" aria-hidden="true"
             ></span>
             <span class="splits-tab-shoulder-edge splits-tab-shoulder-edge-right" aria-hidden="true"
@@ -1273,13 +1256,12 @@
     user-select: none;
   }
 
-  .splits-tab.splits-tab-pinned {
-    flex: none;
-    min-width: 0;
-    width: 40px;
-    padding-inline: 12px;
-    justify-content: center;
-    margin-right: var(--splits-tab-spacing);
+  /* Keep grabs at the top edge of the tab in the tab drag handler. */
+  .splits-tab-top-hit-area {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 100%;
+    height: var(--splits-tab-shadow-gutter, 0px);
   }
 
   .splits-tab:not(.splits-tab-selected) {

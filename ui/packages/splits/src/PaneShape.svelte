@@ -140,10 +140,7 @@
       const paneRect = element!.getBoundingClientRect();
       const contentRect = contentElement?.getBoundingClientRect();
       const tabRect = selectedTabElement.getBoundingClientRect();
-      // The pinned tab sits outside the scrollable viewport.
-      const tabViewportRect = tabListElement?.contains(selectedTabElement)
-        ? tabListElement.getBoundingClientRect()
-        : undefined;
+      const tabViewportRect = tabListElement?.getBoundingClientRect();
       const visibleTabLeft = tabViewportRect
         ? Math.max(tabRect.left, tabViewportRect.left)
         : tabRect.left;
@@ -252,8 +249,14 @@
     };
     const resizeObserver =
       typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(handleObservedResize);
+    // Moving the drop gap slides tabs without resizing them. Track the
+    // selected tab through the slide, including when the gap disappears.
+    const tabOrderObserver = tabListElement
+      ? new MutationObserver(handleGeometryChange)
+      : undefined;
     resizeObserver?.observe(element);
     if (tabListElement) {
+      tabOrderObserver?.observe(tabListElement, { childList: true });
       resizeObserver?.observe(tabListElement);
       tabListElement.addEventListener("scroll", handleGeometryChange, { passive: true });
     }
@@ -267,6 +270,7 @@
       // and swaps the shape in place, or hides it itself when it cannot draw;
       // on real unmount the SVG leaves the DOM with the component anyway.
       cancelled = true;
+      tabOrderObserver?.disconnect();
       resizeObserver?.disconnect();
       tabListElement?.removeEventListener("scroll", handleGeometryChange);
       window.removeEventListener("resize", handleGeometryChange);

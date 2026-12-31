@@ -180,8 +180,8 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const controller = entry.mainController;
     const first = controller.allTabIds[1]!;
     const closeButtons = () => view.container.querySelectorAll(".splits-close");
-    const home = controller.pinnedTabId!;
-    expect(controller.allTabIds[0]).toBe(home);
+    const home = controller.allTabIds[0]!;
+    expect(entry.descriptors[home]).toEqual({ kind: "home" });
     expect(closeButtons()).toHaveLength(1);
     await view.rerender({ activeConversationId: "second" });
     await waitFor(() => expect(closeButtons()).toHaveLength(2));
@@ -309,6 +309,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const view = render(Harness, { props: { events: [], splitsCache } });
     const controller = splitsCache.get("conversation-test")!.mainController;
     const main = controller.allPaneIds[0]!;
+    const home = controller.allTabIds[0]!;
     const first = controller.allTabIds[1]!;
     await view.rerender({ activeConversationId: "second" });
     const second = controller.allTabIds[2]!;
@@ -319,7 +320,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       view.container.querySelector(`[data-splits-tab-id="${first}"] .splits-close`)!,
     );
     expect(controller.allPaneIds).toEqual([main, split]);
-    expect(controller.allTabIds).toEqual([controller.pinnedTabId, second]);
+    expect(controller.allTabIds).toEqual([home, second]);
     expect(controller.closeTab(second)).toBe(true);
     expect(controller.allPaneIds).toEqual([main]);
   });

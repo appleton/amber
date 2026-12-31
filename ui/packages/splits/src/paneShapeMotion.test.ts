@@ -155,6 +155,43 @@ describe("pane shape motion", () => {
     void unmount(component);
   });
 
+  it("tracks the selected tab when the drop gap moves without a resize", async () => {
+    const component = await mountSettledHarness();
+    const list = target.querySelector<HTMLElement>("[data-splits-tab-list]")!;
+    const tab = list.querySelector<HTMLElement>("[data-splits-tab-id]")!;
+    const gap = document.createElement("div");
+    const path = shadowLayer()!.querySelector("path")!;
+    const initial = path.getAttribute("d");
+    let left = 10;
+    tab.getBoundingClientRect = () =>
+      domRect({ top: 0, left, right: left + 100, bottom: 28, width: 100, height: 28 });
+
+    list.insertBefore(gap, tab);
+    await tick();
+    flushSync();
+    left = 31.5;
+    pumpFrame();
+    const sliding = path.getAttribute("d");
+    expect(sliding).not.toBe(initial);
+    left = 54;
+    pumpFrame();
+    expect(path.getAttribute("d")).not.toBe(sliding);
+    vi.advanceTimersByTime(160);
+    flushSync();
+    await tick();
+    pumpFrame();
+    pumpFrame();
+    expect(path.getAttribute("d")).not.toBe(initial);
+
+    gap.remove();
+    left = 10;
+    await tick();
+    flushSync();
+    pumpFrame();
+    expect(path.getAttribute("d")).toBe(initial);
+    void unmount(component);
+  });
+
   it("updates and restores one bottom corner without waiting for a window resize", async () => {
     const component = await mountSettledHarness();
     const path = shadowLayer()!.querySelector("path")!;

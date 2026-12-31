@@ -3,22 +3,24 @@ import { SplitsController } from "./controller.js";
 import type { SerializedSplitsState, SplitsDelegate } from "./types.js";
 
 describe("SplitsController", () => {
-  it("keeps a permanent tab first across reorders, transfers and splits", () => {
-    const controller = new SplitsController();
+  it("lets permanent tabs move within and between panes and controllers without closing", () => {
+    const controller = new SplitsController({ allowCrossControllerTabMove: true });
     const main = controller.focusedPaneId!;
     const original = controller.selectedTab(main)!;
-    const pinned = controller.pinLeadingTab("Home");
+    const home = controller.prependPermanentTab("Home");
     expect(controller.selectedTab(main)).toEqual(original);
-    expect(controller.closeTab(pinned)).toBe(false);
-    controller.moveTab(original.id, main, main, 0);
-    expect(controller.allTabIds).toEqual([pinned, original.id]);
-    const left = controller.splitPane({ orientation: "horizontal", insertFirst: true })!;
-    expect(controller.tabs(left)[0]?.id).toBe(pinned);
-    expect(controller.moveTab(pinned, left, main)).toBe(false);
-    expect(controller.moveTabToSplit(pinned, left, main, "vertical")).toBeUndefined();
-    const other = new SplitsController();
-    expect(other.moveTabFromController(controller, pinned, left, other.focusedPaneId!)).toBe(false);
+    expect(controller.allTabIds).toEqual([home, original.id]);
+    expect(controller.moveTab(home, main, main, 2)).toBe(true);
+    expect(controller.allTabIds).toEqual([original.id, home]);
+    const left = controller.moveTabToSplit(home, main, main, "horizontal", { insertFirst: true })!;
+    expect(controller.tabs(left)[0]?.id).toBe(home);
     expect(controller.closePane(left)).toBe(false);
+    expect(controller.moveTab(home, left, main)).toBe(true);
+    const other = new SplitsController({ allowCrossControllerTabMove: true });
+    expect(other.moveTabFromController(controller, home, main, other.focusedPaneId!)).toBe(true);
+    expect(other.closeTab(home)).toBe(false);
+    expect(other.closeTab(home, undefined, "cleanup")).toBe(false);
+    expect(other.tab(home)?.isClosable).toBe(false);
   });
 
   it("starts with one focused welcome pane", () => {

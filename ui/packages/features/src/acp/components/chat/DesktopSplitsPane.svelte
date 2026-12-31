@@ -1894,11 +1894,11 @@
 
   function entryForLayout(key: string): DesktopSplitsEntry {
     const nextEntry = splitsCache.getOrCreate(key, createDesktopSplitsEntry);
-    if (!workspaceCreation && !nextEntry.mainController.pinnedTabId) {
-      const existing = Object.keys(nextEntry.descriptors).find(
-        (id) => nextEntry.descriptors[id]?.kind === "home",
-      );
-      const home = nextEntry.mainController.pinLeadingTab("Workspace home", existing);
+    if (
+      !workspaceCreation &&
+      !Object.values(nextEntry.descriptors).some((descriptor) => descriptor?.kind === "home")
+    ) {
+      const home = nextEntry.mainController.prependPermanentTab("Workspace home");
       nextEntry.descriptors[home] = { kind: "home" };
     }
     nextEntry.mainController.delegate = delegate;
@@ -2101,6 +2101,7 @@
   ) {
     switch (descriptor.kind) {
       case "home":
+        controller.updateTab(tab.id, { isClosable: false });
         setDescriptor(targetEntry, tab.id, descriptor);
         return;
       case "chat":
@@ -2796,7 +2797,6 @@
     const tab = controller.tab(tabId);
     if (!tab) return;
 
-    const tabClosable = tab.isClosable !== false;
     const canCloseThisTab = controller.canCloseTab(tab, paneId);
 
     // Determine whether there is at least one other closable tab in the same pane.
@@ -2813,13 +2813,13 @@
     const canMoveLeft = adjacentPaneId(controller, paneId, "left") !== undefined;
     const canMoveRight = adjacentPaneId(controller, paneId, "right") !== undefined;
 
-    // Cross-surface move: disabled when the tab is non-closable, its source
-    // surface IS the target, or its descriptor can't be captured.
     const currentSurface = surfaceForController(currentEntry, controller);
-    const hasRestorableDescriptor =
-      tabClosable && Boolean(restorableDesktopTabDescriptor(currentEntry.descriptors[tabId]));
-    const canMoveToSidebar = hasRestorableDescriptor && currentSurface !== "rightSidebar";
-    const canMoveToPanel = hasRestorableDescriptor && currentSurface !== "bottomPanel";
+    const descriptor = currentEntry.descriptors[tabId];
+    const canMoveSurface =
+      descriptor?.kind === "home" ||
+      (tab.isClosable !== false && Boolean(restorableDesktopTabDescriptor(descriptor)));
+    const canMoveToSidebar = canMoveSurface && currentSurface !== "rightSidebar";
+    const canMoveToPanel = canMoveSurface && currentSurface !== "bottomPanel";
 
     // Split-and-move: disabled when splits not allowed or pane has only one tab
     const canSplitMove = canSplit && paneTabs.length > 1;
@@ -4503,10 +4503,12 @@
 {#snippet desktopTabIcon(tab: Tab)}
   {@const descriptor = descriptors[tab.id]}
   {#if descriptor?.kind === "home"}
-    <WorkspaceBranchIcon
-      status={homeActions?.githubStatus}
-      colorMode={homeActions?.githubColorMode}
-    />
+    <span class="desktop-home-tab-icon">
+      <WorkspaceBranchIcon
+        status={homeActions?.githubStatus}
+        colorMode={homeActions?.githubColorMode}
+      />
+    </span>
   {:else if descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat"}
     {@const agent = chatAgent(descriptor.conversationId)}
     {@const iconProps = agentPickerIconProps(registry, agent)}
@@ -5867,6 +5869,22 @@
   :global(body.desktop-window-fullscreen) .desktop-tab-bar-traffic-light-spacer--hidden {
     width: 0;
     min-width: 0;
+  }
+
+  .desktop-home-tab-icon {
+    display: flex;
+  }
+
+  :global(.splits-tab:has(.desktop-home-tab-icon)),
+  :global(.splits-tab-drag-preview:has(.desktop-home-tab-icon)) {
+    flex: 0 0 40px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+
+  :global(:is(.splits-tab, .splits-tab-drag-preview):has(.desktop-home-tab-icon) .splits-tab-title),
+  :global(.splits-tab:has(.desktop-home-tab-icon) .splits-tab-trailing-slot) {
+    display: none;
   }
 
   .desktop-chat-tab-icon {
