@@ -8,8 +8,7 @@ const (
 	// color and is cheap enough to poll.
 	GitHubWorktreeStatusesMethod = githubMethodPrefix + "worktreeStatuses"
 	// GitHubPRDetailMethod returns the full pull-request detail for a single
-	// worktree path: reviews, individual checks, and comments. It backs the
-	// GitHub panel.
+	// worktree path: reviews, individual checks, and comments.
 	GitHubPRDetailMethod = githubMethodPrefix + "prDetail"
 	// GitHubAuthStatusMethod reports how GitHub auth is resolved (gh CLI,
 	// stored token, or unconfigured) for the settings UI.
@@ -39,18 +38,25 @@ type GitHubChecks struct {
 	Pending int    `json:"pending"`
 }
 
-// GitHubPRStatus is the compact pull-request status used for the worktree icon.
+// GitHubPRStatus is the compact pull-request status used by Home and the worktree icon.
 type GitHubPRStatus struct {
 	// State is "none" (no PR), "draft", "open", "merged", or "closed".
-	State   string `json:"state"`
-	Number  int    `json:"number"`
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	IsDraft bool   `json:"isDraft"`
+	State           string `json:"state"`
+	Number          int    `json:"number"`
+	Title           string `json:"title"`
+	URL             string `json:"url"`
+	IsDraft         bool   `json:"isDraft"`
+	HeadRefName     string `json:"headRefName"`
+	BaseRefName     string `json:"baseRefName"`
+	Author          string `json:"author"`
+	AuthorAvatarURL string `json:"authorAvatarUrl,omitempty"`
+	Additions       int    `json:"additions"`
+	Deletions       int    `json:"deletions"`
 	// ReviewDecision is "approved", "changes_requested", "review_required", or "".
 	ReviewDecision string       `json:"reviewDecision"`
 	Checks         GitHubChecks `json:"checks"`
 	CommentCount   int          `json:"commentCount"`
+	CreatedAt      string       `json:"createdAt"`
 	UpdatedAt      string       `json:"updatedAt"`
 }
 
@@ -92,8 +98,14 @@ type GitHubCheckRun struct {
 	Status string `json:"status"`
 	// Conclusion is "success", "failure", "neutral", "cancelled", "skipped",
 	// "timed_out", "action_required", or "" when still running.
-	Conclusion string `json:"conclusion"`
-	URL        string `json:"url"`
+	Conclusion  string `json:"conclusion"`
+	URL         string `json:"url"`
+	Permalink   string `json:"permalink,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	CompletedAt string `json:"completedAt,omitempty"`
+	AppSlug     string `json:"appSlug,omitempty"`
+	Workflow    string `json:"workflow,omitempty"`
+	Event       string `json:"event,omitempty"`
 }
 
 type GitHubComment struct {
@@ -112,15 +124,10 @@ type GitHubReview struct {
 	CreatedAt string `json:"createdAt"`
 }
 
-// GitHubPRDetail is the full pull-request view backing the GitHub panel.
+// GitHubPRDetail is the full pull request including individual check runs.
 type GitHubPRDetail struct {
 	GitHubPRStatus
 	Body         string           `json:"body"`
-	Author       string           `json:"author"`
-	BaseRefName  string           `json:"baseRefName"`
-	HeadRefName  string           `json:"headRefName"`
-	Additions    int              `json:"additions"`
-	Deletions    int              `json:"deletions"`
 	ChangedFiles int              `json:"changedFiles"`
 	CheckRuns    []GitHubCheckRun `json:"checkRuns"`
 	Reviews      []GitHubReview   `json:"reviews"`

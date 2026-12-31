@@ -207,12 +207,37 @@ func (s *Server) PRDetail(ctx context.Context, params *methods.GitHubPRDetailPar
 		return out, nil
 	}
 	pr := nodes[0]
+	if err := s.fetchRemainingChecks(ctx, repo, a.Token, rollupState(pr)); err != nil {
+		return nil, pkgerrors.Wrap(err, "fetch remaining checks")
+	}
 	if err := s.fetchRemainingReviewThreads(ctx, repo, a.Token, branch, &pr); err != nil {
 		return nil, pkgerrors.Wrap(err, "fetch pr review threads")
 	}
 	detail := convertDetail(pr)
 	out.Detail = &detail
 	return out, nil
+}
+
+// Page the exact rollup so a push during loading cannot mix two commits' runs.
+func (s *Server) fetchRemainingChecks(ctx context.Context, repo repoRef, token string, rollup *gqlRollup) error {
+	for rollup != nil && rollup.Contexts.PageInfo.HasNextPage {
+		cursor := rollup.Contexts.PageInfo.EndCursor
+		var resp struct {
+			Node *gqlRollup `json:"node"`
+		}
+		if err := s.graphql(ctx, repo, token, moreChecksQuery, map[string]any{
+			"id": rollup.ID, "after": cursor,
+		}, &resp); err != nil {
+			return err
+		}
+		if resp.Node == nil || (resp.Node.Contexts.PageInfo.HasNextPage && resp.Node.Contexts.PageInfo.EndCursor == cursor) {
+			return pkgerrors.New("missing check results page")
+		}
+		next := resp.Node.Contexts
+		rollup.Contexts.Nodes = append(rollup.Contexts.Nodes, next.Nodes...)
+		rollup.Contexts.PageInfo = next.PageInfo
+	}
+	return nil
 }
 
 func (s *Server) fetchRemainingReviewThreads(ctx context.Context, repo repoRef, token, branch string, pr *gqlPR) error {
@@ -420,17 +445,47 @@ func convertStatus(pr gqlPR) methods.GitHubPRStatus {
 	checks := methods.GitHubChecks{Status: "none"}
 	if rollup := rollupState(pr); rollup != nil {
 		checks.Status = rollupStatus(rollup.State)
+		// The list query requests aggregate counts only. Detail requests
+		// provide the individual runs instead.
+		for _, group := range rollup.Contexts.CheckRuns {
+			addChecks(&checks, classifyCheck("", group.State, ""), group.Count)
+		}
+		for _, group := range rollup.Contexts.Statuses {
+			addChecks(&checks, classifyCheck("", "", group.State), group.Count)
+		}
+		for _, run := range rollup.Contexts.Nodes {
+			addChecks(&checks, classifyCheck(run.Status, run.Conclusion, run.ContextState), 1)
+		}
 	}
 	return methods.GitHubPRStatus{
-		State:          prState(pr.State, pr.IsDraft),
-		Number:         pr.Number,
-		Title:          pr.Title,
-		URL:            pr.URL,
-		IsDraft:        pr.IsDraft,
-		ReviewDecision: normalizeReviewDecision(pr.ReviewDecision),
-		Checks:         checks,
-		CommentCount:   pr.Comments.TotalCount,
-		UpdatedAt:      pr.UpdatedAt,
+		State:           prState(pr.State, pr.IsDraft),
+		Number:          pr.Number,
+		Title:           pr.Title,
+		URL:             pr.URL,
+		IsDraft:         pr.IsDraft,
+		HeadRefName:     pr.HeadRefName,
+		BaseRefName:     pr.BaseRefName,
+		Author:          pr.Author.Login,
+		AuthorAvatarURL: pr.Author.AvatarURL,
+		Additions:       pr.Additions,
+		Deletions:       pr.Deletions,
+		ReviewDecision:  normalizeReviewDecision(pr.ReviewDecision),
+		Checks:          checks,
+		CommentCount:    pr.Comments.TotalCount,
+		CreatedAt:       pr.CreatedAt,
+		UpdatedAt:       pr.UpdatedAt,
+	}
+}
+
+func addChecks(checks *methods.GitHubChecks, bucket string, count int) {
+	checks.Total += count
+	switch bucket {
+	case "success":
+		checks.Passed += count
+	case "failure":
+		checks.Failed += count
+	default:
+		checks.Pending += count
 	}
 }
 
@@ -445,17 +500,6 @@ func convertDetail(pr gqlPR) methods.GitHubPRDetail {
 	checkRuns := make([]methods.GitHubCheckRun, 0)
 	if rollup := rollupState(pr); rollup != nil {
 		for _, c := range rollup.Contexts.Nodes {
-			bucket := classifyCheck(c.Status, c.Conclusion, c.ContextState)
-			switch bucket {
-			case "success":
-				status.Checks.Passed++
-			case "failure":
-				status.Checks.Failed++
-			default:
-				status.Checks.Pending++
-			}
-			status.Checks.Total++
-
 			name := c.Name
 			url := c.DetailsURL
 			runStatus := c.Status
@@ -471,6 +515,11 @@ func convertDetail(pr gqlPR) methods.GitHubPRDetail {
 				Status:     runStatus,
 				Conclusion: conclusion,
 				URL:        url,
+				Permalink:  c.Permalink,
+				StartedAt:  c.StartedAt, CompletedAt: c.CompletedAt,
+				AppSlug:  c.CheckSuite.App.Slug,
+				Workflow: c.CheckSuite.WorkflowRun.Workflow.Name,
+				Event:    c.CheckSuite.WorkflowRun.Event,
 			})
 		}
 	}
@@ -499,11 +548,6 @@ func convertDetail(pr gqlPR) methods.GitHubPRDetail {
 	return methods.GitHubPRDetail{
 		GitHubPRStatus: status,
 		Body:           pr.Body,
-		Author:         pr.Author.Login,
-		BaseRefName:    pr.BaseRefName,
-		HeadRefName:    pr.HeadRefName,
-		Additions:      pr.Additions,
-		Deletions:      pr.Deletions,
 		ChangedFiles:   pr.ChangedFiles,
 		CheckRuns:      checkRuns,
 		Reviews:        reviews,
