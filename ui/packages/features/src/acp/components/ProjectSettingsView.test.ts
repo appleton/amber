@@ -1,4 +1,4 @@
-import type { ACPNavProjectIconsState } from "@camber/helperapi/schemas";
+import type { ACPNavProjectIconsState } from "@amber/helperapi/schemas";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
@@ -115,7 +115,7 @@ it("explains when the active helper predates project icons", async () => {
   const { repo, listProjectIcons } = makeProjectsRepo();
   listProjectIcons.mockRejectedValue({
     code: -32601,
-    message: "method not supported: camber/acpNav/listProjectIcons",
+    message: "method not supported: amber/acpNav/listProjectIcons",
   });
   render(Harness, { projects: repo });
 

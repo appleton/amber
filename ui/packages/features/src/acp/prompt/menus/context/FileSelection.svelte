@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Selection } from "@camber/rpc";
+  import type { Selection } from "@amber/rpc";
 
   interface Props {
     selection: Selection;

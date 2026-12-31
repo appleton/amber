@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the mobile-remote bundle and copies it into the helper's embed
-// directory (pkg/camber-helper/internal/handler/remoteaccess/webui/dist) so
+// directory (pkg/amber-helper/internal/handler/remoteaccess/webui/dist) so
 // `//go:embed` bakes the UI into the helper binary. Run this before building
 // the helper whenever the mobile UI changes. Helper release builds run this
 // once and share the resulting bundle between both macOS architectures.
@@ -14,10 +14,10 @@ import { gzipSync, constants as zlibConstants } from "node:zlib";
 const appDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(appDir, "../../..");
 const distDir = path.join(appDir, "dist");
-const embedDir = path.join(repoRoot, "pkg/camber-helper/internal/handler/remoteaccess/webui/dist");
+const embedDir = path.join(repoRoot, "pkg/amber-helper/internal/handler/remoteaccess/webui/dist");
 
-console.log("building @camber/mobile-remote (turbo build)…");
-execFileSync("pnpm", ["exec", "turbo", "build", "--filter", "@camber/mobile-remote..."], {
+console.log("building @amber/mobile-remote (turbo build)…");
+execFileSync("pnpm", ["exec", "turbo", "build", "--filter", "@amber/mobile-remote..."], {
   cwd: path.join(repoRoot, "ui"),
   stdio: "inherit",
 });
@@ -73,5 +73,5 @@ console.log("embedded. Rebuild the helper to bake it in:");
 console.log("  scripts/build-helper.sh bin/amber-helper");
 console.log("  # or, for the desktop app:");
 console.log(
-  "  CAMBER_DESKTOP_LOCAL_HELPER=1 pnpm --dir ui/apps/desktop-assistant download:binaries",
+  "  AMBER_DESKTOP_LOCAL_HELPER=1 pnpm --dir ui/apps/desktop-assistant download:binaries",
 );

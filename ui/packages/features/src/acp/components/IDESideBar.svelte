@@ -1,8 +1,8 @@
 <script lang="ts">
   import { createPopover, melt } from "@melt-ui/svelte";
-  import Icon, { type IconName } from "@camber/components/icon";
-  import { formatError } from "@camber/lib/errors";
-  import { InfoMessageType, type WorkspaceFolder } from "@camber/rpc";
+  import Icon, { type IconName } from "@amber/components/icon";
+  import { formatError } from "@amber/lib/errors";
+  import { InfoMessageType, type WorkspaceFolder } from "@amber/rpc";
   import { onDestroy, onMount } from "svelte";
   import type { ACPSession } from "../features/Session.svelte";
   import { ACP_IDE_WORKSPACE_PATH, acpProtocolCwd, acpSessionLoadCwd } from "../workspaceScope";

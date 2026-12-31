@@ -32,7 +32,7 @@ export function buildCLI(targetTriple) {
   mkdirSync(binaryDir, { recursive: true });
   try {
     execFileSync(
-      process.env.CAMBER_GO_BINARY || "go",
+      (process.env.AMBER_GO_BINARY ?? process.env.CAMBER_GO_BINARY) || "go",
       ["build", "-trimpath", "-ldflags=-s -w", "-o", temporaryPath, "./cmd/amber"],
       {
         cwd: join(appDir, "..", "..", ".."),

@@ -9,17 +9,17 @@ import (
 	"os/signal"
 	"syscall"
 
-	cambercli "github.com/appleton/camber/pkg/camber-cli"
+	ambercli "github.com/appleton/amber/pkg/amber-cli"
 )
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	command := cambercli.NewCommand()
+	command := ambercli.NewCommand()
 	if err := command.ExecuteContext(ctx); err != nil {
 		asJSON, _ := command.PersistentFlags().GetBool("json")
 		if asJSON {
-			var rpcError *cambercli.RPCError
+			var rpcError *ambercli.RPCError
 			if errors.As(err, &rpcError) {
 				_ = json.NewEncoder(os.Stderr).Encode(map[string]any{"error": rpcError})
 			} else {

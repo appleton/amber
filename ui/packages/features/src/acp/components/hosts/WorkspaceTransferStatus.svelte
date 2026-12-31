@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { terminalLines, type WorkspaceTransferProgress } from "./workspaceProgress";
 
   let { progress, failed = false }: { progress: WorkspaceTransferProgress; failed?: boolean } =

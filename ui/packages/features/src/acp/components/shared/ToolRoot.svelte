@@ -1,6 +1,6 @@
 <script lang="ts" module>
   import { createContext } from "svelte";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
   import type { ToolCall, ToolCallDiffContent } from "../../types";
 
   export type ToolContext = {
@@ -22,10 +22,10 @@
 </script>
 
 <script lang="ts">
-  import { Boundary } from "@camber/components/boundary";
-  import { Collapsible } from "@camber/components/collapsible";
-  import { Diff, diffLines } from "@camber/components/diff";
-  import type { IconName, IconProps } from "@camber/components/icon";
+  import { Boundary } from "@amber/components/boundary";
+  import { Collapsible } from "@amber/components/collapsible";
+  import { Diff, diffLines } from "@amber/components/diff";
+  import type { IconName, IconProps } from "@amber/components/icon";
   import type { Snippet } from "svelte";
   import { getReadableFileInfo } from "../../shared/paths";
   import { getToolCallExpansionContext, isInsideToolCallGroup } from "../SessionEventsState.svelte";

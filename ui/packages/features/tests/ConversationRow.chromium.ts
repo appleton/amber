@@ -1,5 +1,5 @@
 import "#tailwind.css";
-import type { ACPConversationSummary } from "@camber/features/acp";
+import type { ACPConversationSummary } from "@amber/features/acp";
 import { cleanup, render, waitFor } from "@testing-library/svelte";
 import { userEvent } from "@vitest/browser/context";
 import { afterEach, expect, it, vi } from "vitest";

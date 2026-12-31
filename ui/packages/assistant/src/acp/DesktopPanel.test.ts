@@ -1,4 +1,4 @@
-import { setThemeContext } from "@camber/components/providers";
+import { setThemeContext } from "@amber/components/providers";
 import {
   appState as acpAppState,
   ACPConversationRepositoryWriter,
@@ -22,11 +22,11 @@ import {
   type DesktopConfirmWindowCloseDetail,
   type DesktopFileViewerPanelProps,
   type RemoteHostsApi,
-} from "@camber/features/acp";
-import { setContextRepoContext } from "@camber/features/context";
-import { setElicitationContext } from "@camber/features/elicitation";
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
-import { success } from "@camber/lib/async-state";
+} from "@amber/features/acp";
+import { setContextRepoContext } from "@amber/features/context";
+import { setElicitationContext } from "@amber/features/elicitation";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
+import { success } from "@amber/lib/async-state";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick, type Component } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
@@ -58,7 +58,7 @@ vi.mock("../../../features/src/acp/components/chat/Prompt.svelte", async () => (
   default: (await import("../../../features/src/acp/components/chat/Prompt.mock.svelte")).default,
 }));
 
-vi.mock("@camber/components/interactive-logo", async () => ({
+vi.mock("@amber/components/interactive-logo", async () => ({
   default: (await import("./test/Empty.svelte")).default,
   InteractiveLogo: (await import("./test/Empty.svelte")).default,
 }));
@@ -117,9 +117,9 @@ describe("DesktopPanel integration", () => {
       jsonrpcCall: vi
         .fn()
         .mockImplementation(async (method: string) =>
-          method === "camber/acpNav/createChat"
-            ? { path: "/state/camber/chat" }
-            : method === "camber/acpNav/getWorktreeBranchPrefix"
+          method === "amber/acpNav/createChat"
+            ? { path: "/state/amber/chat" }
+            : method === "amber/acpNav/getWorktreeBranchPrefix"
               ? { prefix: "desktop/" }
               : {},
         ),
@@ -258,18 +258,18 @@ describe("DesktopPanel integration", () => {
     await fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
       expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
-        "camber/git/renameBranch",
+        "amber/git/renameBranch",
         { path: remotePath, branch: "build/branch", newBranch: "build/renamed" },
       ]),
     );
     await selectFromNativeContextMenu(await remoteGroup.findByText("build/branch"), "New Branch…");
     expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
-      "camber/git/branches",
+      "amber/git/branches",
       { path: remotePath, createPrefix: "desktop/" },
     ]);
     await waitFor(() =>
       expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
-        "camber/git/switchBranch",
+        "amber/git/switchBranch",
         { path: remotePath, createPrefix: "desktop/" },
       ]),
     );
@@ -283,7 +283,7 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(await screen.findByRole("menuitem", { name: "This Mac" }));
     await waitFor(() =>
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        "/state/camber/chat",
+        "/state/amber/chat",
         "poolside",
         expect.stringMatching(/^conversation:/),
         { isChat: true },
@@ -654,7 +654,7 @@ describe("DesktopPanel integration", () => {
       .mockResolvedValue({ npx: { available: true } });
     initializeHelperApi({
       jsonrpcCall: vi.fn(async (method: string) =>
-        method === "camber/acpNav/checkAgentRuntimes" ? check() : {},
+        method === "amber/acpNav/checkAgentRuntimes" ? check() : {},
       ),
       jsonrpcNotify: vi.fn(),
     });
@@ -953,7 +953,7 @@ describe("DesktopPanel integration", () => {
     checked();
     await screen.findByText("Step 2 of 3. Pushing project.");
     expect(screen.queryByRole("button", { name: "Close New conversation" })).toBeNull();
-    const close = new CustomEvent("camber:desktop-close-tab", { cancelable: true });
+    const close = new CustomEvent("amber:desktop-close-tab", { cancelable: true });
     window.dispatchEvent(close);
     expect(close.defaultPrevented).toBe(true);
     fail(new Error("Upload failed"));
@@ -1167,7 +1167,7 @@ describe("DesktopPanel integration", () => {
       jsonrpcCall: vi
         .fn()
         .mockImplementation((method: string) =>
-          method === "camber/acpNav/createChat" ? directory : Promise.resolve({}),
+          method === "amber/acpNav/createChat" ? directory : Promise.resolve({}),
         ),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
@@ -1196,7 +1196,7 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(await screen.findByText("Review"));
     await waitFor(() => expect(activePromptKey()).toHaveTextContent("review"));
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/tmp/draft.txt" } }),
+      new CustomEvent("amber:desktop-open-file-tab", { detail: { path: "/tmp/draft.txt" } }),
     );
     await fireEvent.click(await screen.findByRole("button", { name: "Start Neovim" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Modify file" }));
@@ -1242,8 +1242,8 @@ describe("DesktopPanel integration", () => {
     editor.textContent = "Unsent text";
     repositories.acpRepo.createSession.mockClear();
     for (const event of [
-      new CustomEvent("camber:desktop-new-tab", { detail: { kind: "chat" } }),
-      new CustomEvent("camber:desktop-new-conversation"),
+      new CustomEvent("amber:desktop-new-tab", { detail: { kind: "chat" } }),
+      new CustomEvent("amber:desktop-new-conversation"),
     ]) {
       await fireEvent.click((await screen.findAllByText("Old conversation"))[0]!);
       await waitFor(() => expect(activePromptKey()).toHaveTextContent("old-session"));
@@ -1280,7 +1280,7 @@ describe("DesktopPanel integration", () => {
     await waitFor(() => expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledTimes(1));
 
     // Native New Conversation / Cmd+N bypasses the sidebar's createSession path.
-    window.dispatchEvent(new CustomEvent("camber:desktop-new-conversation"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-new-conversation"));
     await waitFor(() => expect(activePromptKey()).toHaveTextContent("conversation-local"));
     const editor = screen.getByRole("textbox", { name: "Prompt" });
     editor.textContent = "Keep this new draft";
@@ -1312,7 +1312,7 @@ describe("DesktopPanel integration", () => {
           jsonrpcCall: vi
             .fn()
             .mockImplementation((method: string) =>
-              method === "camber/acpNav/createChat" ? directory : Promise.resolve({}),
+              method === "amber/acpNav/createChat" ? directory : Promise.resolve({}),
             ),
           jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
         });
@@ -1333,7 +1333,7 @@ describe("DesktopPanel integration", () => {
       if (prerequisite === "chat directory") {
         await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
       } else {
-        window.dispatchEvent(new CustomEvent("camber:desktop-new-conversation"));
+        window.dispatchEvent(new CustomEvent("amber:desktop-new-conversation"));
         await waitFor(() => expect(repositories.acpAgentServers.refresh).toHaveBeenCalled());
       }
       await fireEvent.click(await screen.findByText("Selected later"));
@@ -1426,7 +1426,7 @@ describe("DesktopPanel integration", () => {
       // seeded in an isolated chat working directory.
       await waitFor(() =>
         expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-          "/state/camber/chat",
+          "/state/amber/chat",
           "poolside",
           expect.stringMatching(/^conversation:/),
           { isChat: true },
@@ -1447,7 +1447,7 @@ describe("DesktopPanel integration", () => {
       jsonrpcCall: vi
         .fn()
         .mockImplementation(async (method: string) =>
-          method === "camber/acpNav/createChat" ? { path: `/state/camber/chat-${++count}` } : {},
+          method === "amber/acpNav/createChat" ? { path: `/state/amber/chat-${++count}` } : {},
         ),
       jsonrpcNotify: vi.fn(),
     });
@@ -1463,7 +1463,7 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     await waitFor(() =>
       expect(repositories.acpRepo.createSession).toHaveBeenLastCalledWith(
-        "/state/camber/chat-2",
+        "/state/amber/chat-2",
         "poolside",
         expect.stringMatching(/^conversation:/),
         { isChat: true },
@@ -1534,7 +1534,7 @@ describe("DesktopPanel integration", () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
-        conversationSummary("chat-session", "/state/camber/chat-session", "Standalone chat", {
+        conversationSummary("chat-session", "/state/amber/chat-session", "Standalone chat", {
           workspacePath: "CHAT",
         }),
         conversationSummary("project-session", "/tmp/project-a", "Project conversation", {
@@ -1632,7 +1632,7 @@ describe("DesktopPanel integration", () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
-        conversationSummary("chat-session", "/state/camber/chat-session", "Standalone chat", {
+        conversationSummary("chat-session", "/state/amber/chat-session", "Standalone chat", {
           workspacePath: "CHAT",
         }),
         conversationSummary("project-session", "/tmp/project-a", "Project conversation", {
@@ -1660,7 +1660,7 @@ describe("DesktopPanel integration", () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
-        conversationSummary("chat-session", "/state/camber/chat-session", "Standalone chat", {
+        conversationSummary("chat-session", "/state/amber/chat-session", "Standalone chat", {
           workspacePath: "CHAT",
         }),
         conversationSummary("project-session", "/tmp/project-a", "Project conversation"),
@@ -1710,7 +1710,7 @@ describe("DesktopPanel integration", () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
-        conversationSummary("chat-session", "/state/camber/chat-session", "Standalone chat", {
+        conversationSummary("chat-session", "/state/amber/chat-session", "Standalone chat", {
           workspacePath: "CHAT",
         }),
       ],
@@ -1752,7 +1752,7 @@ describe("DesktopPanel integration", () => {
         expect.stringContaining("Chats"),
       ]);
     });
-    expect(window.localStorage.getItem("camber.desktop.sidebarSectionOrder.v1")).toBe(
+    expect(window.localStorage.getItem("amber.desktop.sidebarSectionOrder.v1")).toBe(
       JSON.stringify(["projects", "chats"]),
     );
   });
@@ -1798,7 +1798,7 @@ describe("DesktopPanel integration", () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [
-        conversationSummary("chat-session", "/state/camber/chat-session", "Standalone chat", {
+        conversationSummary("chat-session", "/state/amber/chat-session", "Standalone chat", {
           workspacePath: "CHAT",
         }),
       ],
@@ -1843,7 +1843,7 @@ describe("DesktopPanel integration", () => {
 
   it("restores the saved top-level sidebar section order", async () => {
     window.localStorage.setItem(
-      "camber.desktop.sidebarSectionOrder.v1",
+      "amber.desktop.sidebarSectionOrder.v1",
       JSON.stringify(["projects", "chats"]),
     );
     const repositories = new TestRepositories({
@@ -1959,7 +1959,7 @@ describe("DesktopPanel integration", () => {
     };
     const openFile = async (name: string) => {
       const path = "/tmp/" + name;
-      window.dispatchEvent(new CustomEvent("camber:desktop-open-file-tab", { detail: { path } }));
+      window.dispatchEvent(new CustomEvent("amber:desktop-open-file-tab", { detail: { path } }));
       await screen.findByRole("tab", { name });
     };
 
@@ -2012,7 +2012,7 @@ describe("DesktopPanel integration", () => {
     await clickRow(/^First chat/);
     await selected("First chat");
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: path + "/example.ts" } }),
+      new CustomEvent("amber:desktop-open-file-tab", { detail: { path: path + "/example.ts" } }),
     );
     await selected("example.ts");
     await clickRow(/^Main chat/);
@@ -2130,7 +2130,7 @@ describe("DesktopPanel integration", () => {
         }),
       ],
       conversations: [conversationSummary("desktop-session", worktreePath, "Desktop conversation")],
-      githubBranches: { [worktreePath]: "camber/worktree" },
+      githubBranches: { [worktreePath]: "amber/worktree" },
     });
 
     await renderDesktopPanel({
@@ -2153,7 +2153,7 @@ describe("DesktopPanel integration", () => {
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", [worktreePath]);
 
     await selectFromNativeContextMenu(worktree, "Copy Branch Name");
-    expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["camber/worktree"]);
+    expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["amber/worktree"]);
 
     const projectGroup = screen.getByRole("group", { name: "Project Alpha" });
     const projectToggle = within(projectGroup).getByRole("button", {
@@ -2349,7 +2349,7 @@ describe("DesktopPanel integration", () => {
     expect(screen.queryByTitle("Initial nickname")).toBeNull();
   });
 
-  it("does not show a desktop sidebar header label outside camberqa", async () => {
+  it("does not show a desktop sidebar header label outside amberqa", async () => {
     const repositories = new TestRepositories({
       projects: [
         project("/tmp/project-a"),
@@ -2399,8 +2399,8 @@ describe("DesktopPanel integration", () => {
 
   it("orders the blank command search by last changed", async () => {
     window.localStorage.setItem(
-      "camber.desktop.recentlyViewedConversations.v1",
-      JSON.stringify(["camber:older-conversation"]),
+      "amber.desktop.recentlyViewedConversations.v1",
+      JSON.stringify(["amber:older-conversation"]),
     );
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
@@ -2462,9 +2462,9 @@ describe("DesktopPanel integration", () => {
   });
 
   it("indexes and renders the embedded conversation title instead of handoff context", async () => {
-    const handoffTitle = `continuecamber://handoff/source-session.md
-<context ref="camber://handoff/source-session.md">
-<camber-handoff>
+    const handoffTitle = `continueamber://handoff/source-session.md
+<context ref="amber://handoff/source-session.md">
+<amber-handoff>
 # Amber ACP Session Handoff
 
 This is a semantic handoff between agents.
@@ -2472,7 +2472,7 @@ This is a semantic handoff between agents.
 ## Conversation
 Title: Fix ACP event capture end-to-end streaming
 Workspace: \`/tmp/project-a\`
-</camber-handoff>
+</amber-handoff>
 </context>`;
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
@@ -2491,7 +2491,7 @@ Workspace: \`/tmp/project-a\`
     const option = within(dialog).getByRole("option", {
       name: /^Fix ACP event capture end-to-end streaming/,
     });
-    expect(option).not.toHaveTextContent("camber://handoff");
+    expect(option).not.toHaveTextContent("amber://handoff");
     expect(option).not.toHaveTextContent("Amber ACP Session Handoff");
 
     await fireEvent.input(input, { target: { value: "semantic handoff" } });
@@ -2558,8 +2558,8 @@ Workspace: \`/tmp/project-a\`
 
   it("orders conversation searches by match quality", async () => {
     window.localStorage.setItem(
-      "camber.desktop.recentlyViewedConversations.v1",
-      JSON.stringify(["camber:loose-match"]),
+      "amber.desktop.recentlyViewedConversations.v1",
+      JSON.stringify(["amber:loose-match"]),
     );
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
@@ -2785,7 +2785,7 @@ Workspace: \`/tmp/project-a\`
     chatControl.focus();
     expect(chatControl).toHaveFocus();
 
-    window.dispatchEvent(new CustomEvent("camber:desktop-select-next-tab"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-select-next-tab"));
 
     await waitFor(() => expect(terminalInput).toHaveFocus());
   });
@@ -2862,7 +2862,7 @@ Workspace: \`/tmp/project-a\`
 
     await screen.findByRole("textbox", { name: "Prompt" });
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-new-tab", { detail: { kind: "terminal" } }),
+      new CustomEvent("amber:desktop-new-tab", { detail: { kind: "terminal" } }),
     );
     await screen.findByRole("tab", { name: "Terminal" });
     expect(screen.getByRole("button", { name: "Main checkout" })).toHaveAttribute(
@@ -3057,7 +3057,7 @@ Workspace: \`/tmp/project-a\`
     // surface: the user's next tab belongs where they were working (main),
     // not in the sidebar the setup terminal claimed.
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-new-tab", { detail: { kind: "terminal" } }),
+      new CustomEvent("amber:desktop-new-tab", { detail: { kind: "terminal" } }),
     );
 
     await waitFor(() => {
@@ -3094,12 +3094,12 @@ Workspace: \`/tmp/project-a\`
       newTabEvents.push((event as CustomEvent<{ kind?: string }>).detail?.kind ?? "");
       event.preventDefault();
     };
-    window.addEventListener("camber:desktop-new-tab", onNewTab);
+    window.addEventListener("amber:desktop-new-tab", onNewTab);
     try {
       await fireEvent.keyDown(input, { key: "Enter" });
       await waitFor(() => expect(newTabEvents).toEqual(["terminal"]));
     } finally {
-      window.removeEventListener("camber:desktop-new-tab", onNewTab);
+      window.removeEventListener("amber:desktop-new-tab", onNewTab);
     }
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull(),
@@ -3900,7 +3900,7 @@ Workspace: \`/tmp/project-a\`
     await openArchivedChats();
     expectSettingsHeader("Archived Chats");
 
-    window.dispatchEvent(new CustomEvent("camber:desktop-open-settings-panel"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-open-settings-panel"));
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expectSettingsHeader("General");
@@ -3994,7 +3994,7 @@ Workspace: \`/tmp/project-a\`
     );
     expect(screen.getByRole("tab", { name: "Second chat" })).toBeInTheDocument();
     expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
-    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-reopen-closed-tab"));
     await tick();
     expect(screen.queryByRole("tab", { name: "Third chat" })).toBeNull();
   });
@@ -4034,7 +4034,7 @@ Workspace: \`/tmp/project-a\`
       expect(repositories.acpConversationRepo.archiveSession).not.toHaveBeenCalled();
       if (action === "close") {
         expect(repositories.acpConversationRepo.deleteConversation).not.toHaveBeenCalled();
-        window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+        window.dispatchEvent(new CustomEvent("amber:desktop-reopen-closed-tab"));
         await tick();
         expect(screen.getByRole("tab", { name: "Current chat" })).toHaveAttribute(
           "aria-selected",
@@ -4104,11 +4104,11 @@ Workspace: \`/tmp/project-a\`
   it("opens a standalone draft when archiving the active standalone chat", async () => {
     const currentChat = conversationSummary(
       "chat-current",
-      "/state/camber/chats/current",
+      "/state/amber/chats/current",
       "Current chat",
       { workspacePath: "CHAT" },
     );
-    const nextChat = conversationSummary("chat-next", "/state/camber/chats/next", "Next chat", {
+    const nextChat = conversationSummary("chat-next", "/state/amber/chats/next", "Next chat", {
       workspacePath: "CHAT",
     });
     const repositories = new TestRepositories({
@@ -4131,7 +4131,7 @@ Workspace: \`/tmp/project-a\`
 
       expect(repositories.acpConversationRepo.archiveSession).not.toHaveBeenCalled();
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        "/state/camber/chat",
+        "/state/amber/chat",
         "poolside",
         expect.any(String),
         { isChat: true },
@@ -4144,7 +4144,7 @@ Workspace: \`/tmp/project-a\`
     }
 
     expect(repositories.acpConversationRepo.archiveSession).toHaveBeenCalledWith(
-      "/state/camber/chats/current",
+      "/state/amber/chats/current",
       "chat-current",
       "poolside",
       "chat-current",
@@ -4762,13 +4762,13 @@ Workspace: \`/tmp/project-a\`
     let branch = "main";
     let finishSwitch!: () => void;
     const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
-      if (method === "camber/github/worktreeStatuses") {
+      if (method === "amber/github/worktreeStatuses") {
         return {
           configured: false,
           statuses: [{ path, branch, isRepo: true, supported: false, status: { state: "none" } }],
         };
       }
-      if (method === "camber/git/branches")
+      if (method === "amber/git/branches")
         return {
           suggestedBranch: "happy-hatch",
           branches: [
@@ -4776,8 +4776,8 @@ Workspace: \`/tmp/project-a\`
             { name: branch === "main" ? "team/topic" : "main", inUse: false },
           ],
         };
-      if (method === "camber/acpNav/getWorktreeBranchPrefix") return { prefix: "" };
-      if (method === "camber/git/switchBranch") {
+      if (method === "amber/acpNav/getWorktreeBranchPrefix") return { prefix: "" };
+      if (method === "amber/git/switchBranch") {
         await new Promise<void>((resolve) => {
           finishSwitch = resolve;
         });
@@ -4820,11 +4820,11 @@ Workspace: \`/tmp/project-a\`
       "New Branch…",
     );
     expect(await screen.findByRole("button", { name: "happy-hatch" })).toBeVisible();
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/switchBranch", {
+    expect(jsonrpcCall).toHaveBeenCalledWith("amber/git/switchBranch", {
       path,
       branch: "team/topic",
     });
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/switchBranch", {
+    expect(jsonrpcCall).toHaveBeenCalledWith("amber/git/switchBranch", {
       path,
       createBranch: "happy-hatch",
     });
@@ -4838,14 +4838,14 @@ Workspace: \`/tmp/project-a\`
     let branch = "team/old";
     let failRename!: (error: Error) => void;
     const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
-      if (method === "camber/acpNav/getWorktreeBranchPrefix") return { prefix: "team/" };
-      if (method === "camber/github/worktreeStatuses") {
+      if (method === "amber/acpNav/getWorktreeBranchPrefix") return { prefix: "team/" };
+      if (method === "amber/github/worktreeStatuses") {
         return {
           configured: false,
           statuses: [{ path, branch, isRepo: true, supported: false, status: { state: "none" } }],
         };
       }
-      if (method === "camber/git/renameBranch") {
+      if (method === "amber/git/renameBranch") {
         if (params.newBranch === "taken")
           return new Promise((_, reject) => {
             failRename = reject;
@@ -4874,7 +4874,7 @@ Workspace: \`/tmp/project-a\`
     });
     await fireEvent.input(cancelled, { target: { value: "discard" } });
     await fireEvent.keyDown(cancelled, { key: "Escape" });
-    expect(jsonrpcCall).not.toHaveBeenCalledWith("camber/git/renameBranch", expect.anything());
+    expect(jsonrpcCall).not.toHaveBeenCalledWith("amber/git/renameBranch", expect.anything());
     const rejected = await edit();
     await fireEvent.input(rejected, { target: { value: "taken" } });
     await fireEvent.blur(rejected);
@@ -4884,7 +4884,7 @@ Workspace: \`/tmp/project-a\`
     await fireEvent.input(input, { target: { value: "team/new" } });
     await fireEvent.blur(input);
     await waitFor(() =>
-      expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/renameBranch", {
+      expect(jsonrpcCall).toHaveBeenCalledWith("amber/git/renameBranch", {
         path,
         branch: "team/old",
         newBranch: "team/new",
@@ -4943,7 +4943,7 @@ Workspace: \`/tmp/project-a\`
     await fireEvent.click(await screen.findByRole("button", { name: "Hide sidebar" }));
     expect(await screen.findByRole("button", { name: "Show sidebar" })).toBeInTheDocument();
 
-    window.dispatchEvent(new CustomEvent("camber:desktop-open-settings-panel"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-open-settings-panel"));
 
     expect(await screen.findByRole("button", { name: "Back" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeDisabled();
@@ -4961,7 +4961,7 @@ Workspace: \`/tmp/project-a\`
         (event as CustomEvent<{ canGoBack: boolean; canGoForward: boolean }>).detail,
       );
     };
-    window.addEventListener("camber:desktop-navigation-availability", handleNavigationAvailability);
+    window.addEventListener("amber:desktop-navigation-availability", handleNavigationAvailability);
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [conversationSummary("s-current", "/tmp/project-a", "Current conversation")],
@@ -4988,14 +4988,14 @@ Workspace: \`/tmp/project-a\`
         }),
       );
 
-      window.dispatchEvent(new CustomEvent("camber:desktop-navigate-back"));
+      window.dispatchEvent(new CustomEvent("amber:desktop-navigate-back"));
       expect(await screen.findByRole("button", { name: "Settings" })).toBeInTheDocument();
       expect(navigationAvailability).toHaveBeenLastCalledWith({
         canGoBack: false,
         canGoForward: true,
       });
 
-      window.dispatchEvent(new CustomEvent("camber:desktop-navigate-forward"));
+      window.dispatchEvent(new CustomEvent("amber:desktop-navigate-forward"));
       expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
       expect(navigationAvailability).toHaveBeenLastCalledWith({
         canGoBack: true,
@@ -5003,7 +5003,7 @@ Workspace: \`/tmp/project-a\`
       });
     } finally {
       window.removeEventListener(
-        "camber:desktop-navigation-availability",
+        "amber:desktop-navigation-availability",
         handleNavigationAvailability,
       );
     }
@@ -5016,7 +5016,7 @@ Workspace: \`/tmp/project-a\`
         (event as CustomEvent<{ canGoBack: boolean; canGoForward: boolean }>).detail,
       );
     };
-    window.addEventListener("camber:desktop-navigation-availability", handleNavigationAvailability);
+    window.addEventListener("amber:desktop-navigation-availability", handleNavigationAvailability);
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
       conversations: [conversationSummary("s-current", "/tmp/project-a", "Current conversation")],
@@ -5031,7 +5031,7 @@ Workspace: \`/tmp/project-a\`
       navigationAvailability.mockClear();
 
       window.dispatchEvent(
-        new CustomEvent("camber:desktop-new-tab", {
+        new CustomEvent("amber:desktop-new-tab", {
           cancelable: true,
           detail: { kind: "files" },
         }),
@@ -5049,7 +5049,7 @@ Workspace: \`/tmp/project-a\`
         }),
       );
 
-      window.dispatchEvent(new CustomEvent("camber:desktop-navigate-back"));
+      window.dispatchEvent(new CustomEvent("amber:desktop-navigate-back"));
       const restoredFilesTab = await screen.findByRole("tab", { name: "project-a" });
       expect(restoredFilesTab).toHaveAttribute("aria-selected", "true");
 
@@ -5059,7 +5059,7 @@ Workspace: \`/tmp/project-a\`
       await waitFor(() => expect(chatTab).toHaveAttribute("aria-selected", "true"));
       await waitFor(() => expect(navigationAvailability).toHaveBeenCalled());
 
-      window.dispatchEvent(new CustomEvent("camber:desktop-navigate-back"));
+      window.dispatchEvent(new CustomEvent("amber:desktop-navigate-back"));
       await waitFor(() =>
         expect(screen.getByRole("tab", { name: "project-a" })).toHaveAttribute(
           "aria-selected",
@@ -5068,7 +5068,7 @@ Workspace: \`/tmp/project-a\`
       );
     } finally {
       window.removeEventListener(
-        "camber:desktop-navigation-availability",
+        "amber:desktop-navigation-availability",
         handleNavigationAvailability,
       );
     }
@@ -5668,7 +5668,7 @@ function makeConversationRepo(
     vi.fn().mockImplementation(async (_workspacePath, session) => {
       writer.refreshState = success([...writer.sessions, session]);
       writer.emitter.dispatchEvent(
-        new CustomEvent("camber:acp-desktop-conversations", {
+        new CustomEvent("amber:acp-desktop-conversations", {
           detail: { sessions: writer.sessions },
         }),
       );

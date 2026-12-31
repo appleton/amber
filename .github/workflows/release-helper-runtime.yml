@@ -22,7 +22,7 @@ permissions:
 jobs:
   plan:
     name: Plan helper release
-    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && (vars.AMBER_RELEASES_ENABLED || vars.CAMBER_RELEASES_ENABLED) == 'true'
     runs-on: ubuntu-latest
     outputs:
       action: ${{ steps.plan.outputs.action }}
@@ -40,7 +40,7 @@ jobs:
       - name: Setup release planner
         uses: ./.github/actions/ui-setup
         with:
-          pnpm_install_args: "--filter @camber/release-helper..."
+          pnpm_install_args: "--filter @amber/release-helper..."
 
       - name: Create helper release plan
         id: plan
@@ -53,7 +53,7 @@ jobs:
           if [[ "${SOURCE_REF}" == "main" || "${SOURCE_REF}" == refs/heads/* ]]; then
             SOURCE_REF="origin/${SOURCE_REF#refs/heads/}"
           fi
-          pnpm -s -F @camber/release-helper find-version \
+          pnpm -s -F @amber/release-helper find-version \
             plan-helper \
             --ref "${SOURCE_REF}" \
             --main-ref origin/main \

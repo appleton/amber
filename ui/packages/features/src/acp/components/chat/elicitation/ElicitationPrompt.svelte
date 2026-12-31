@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Button } from "@camber/components/button";
-  import { insideModalOverlay, isAppleUser } from "@camber/components";
-  import Kbd from "@camber/components/kbd";
+  import { Button } from "@amber/components/button";
+  import { insideModalOverlay, isAppleUser } from "@amber/components";
+  import Kbd from "@amber/components/kbd";
   import {
     getElicitationContext,
     FormModel,

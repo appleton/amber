@@ -2,8 +2,8 @@ import type { ContentBlock, Plan } from "@agentclientprotocol/sdk";
 import type { SessionEvent } from "../../types";
 import type { ACPSessionMetadataSnapshot } from "./SessionMetadata";
 
-export const HANDOFF_CONTEXT_RESOURCE_URI_PREFIX = "camber://handoff/";
-export const HANDOFF_CONTEXT_TAG = "camber-handoff";
+export const HANDOFF_CONTEXT_RESOURCE_URI_PREFIX = "amber://handoff/";
+export const HANDOFF_CONTEXT_TAG = "amber-handoff";
 
 const MAX_TRANSCRIPT_MESSAGES = 12;
 const MAX_MESSAGE_CHARS = 2_000;
@@ -72,7 +72,8 @@ export function handoffContextText(source: ACPHandoffSource, targetAgentServer: 
 }
 
 export function sourceTitleFromHandoffContext(text: string): string | null {
-  const handoffStart = text.indexOf(`<${HANDOFF_CONTEXT_TAG}>`);
+  const currentStart = text.indexOf(`<${HANDOFF_CONTEXT_TAG}>`);
+  const handoffStart = currentStart >= 0 ? currentStart : text.indexOf("<camber-handoff>");
   if (handoffStart < 0) return null;
 
   const match = text
@@ -85,10 +86,15 @@ export function sourceTitleFromHandoffContext(text: string): string | null {
 
 export function isHandoffContextBlock(block: ContentBlock): boolean {
   if (block.type === "resource") {
-    return block.resource.uri.startsWith(HANDOFF_CONTEXT_RESOURCE_URI_PREFIX);
+    return (
+      block.resource.uri.startsWith(HANDOFF_CONTEXT_RESOURCE_URI_PREFIX) ||
+      block.resource.uri.startsWith("camber://handoff/")
+    );
   }
   return (
-    block.type === "resource_link" && block.uri.startsWith(HANDOFF_CONTEXT_RESOURCE_URI_PREFIX)
+    block.type === "resource_link" &&
+    (block.uri.startsWith(HANDOFF_CONTEXT_RESOURCE_URI_PREFIX) ||
+      block.uri.startsWith("camber://handoff/"))
   );
 }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { storedItem } from "@amber/lib/storage";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
@@ -31,8 +32,8 @@
   import { OVERSCAN_PX } from "./threadVirtualization";
   import { cubicInOut } from "svelte/easing";
   import { slide } from "svelte/transition";
-  import { Boundary } from "@camber/components/boundary";
-  import { Spinner } from "@camber/components/spinner";
+  import { Boundary } from "@amber/components/boundary";
+  import { Spinner } from "@amber/components/spinner";
   import ChatEmptyState from "./ChatEmptyState.svelte";
   import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
   import { getKeybindingService } from "../../../keybindings";
@@ -91,8 +92,8 @@
   } from "../../workspaceScope";
   import { resolveAgentServers } from "../../agentServers";
   import { agentConfigKey } from "../../nativeProviders";
-  import Icon from "@camber/components/icon";
-  import { InfoMessageType } from "@camber/rpc";
+  import Icon from "@amber/components/icon";
+  import { InfoMessageType } from "@amber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
   import {
     DESKTOP_FILE_TREE_CHANGED_EVENT,
@@ -198,7 +199,7 @@
   const setupScriptOutputs = getACPSetupScriptOutputRepo();
   const elicitation = getElicitationContext();
 
-  const DESKTOP_TERMINAL_WIDTH_STORAGE_KEY = "camber.desktop.terminalWidth";
+  const DESKTOP_TERMINAL_WIDTH_STORAGE_KEY = "amber.desktop.terminalWidth";
   const DESKTOP_TERMINAL_DEFAULT_WIDTH = 420;
   const DESKTOP_TERMINAL_MIN_WIDTH = 280;
   const DESKTOP_TERMINAL_MAX_WIDTH = 900;
@@ -1730,7 +1731,7 @@
   }
 
   function getSavedDesktopTerminalWidth(): number {
-    const value = window.localStorage.getItem(DESKTOP_TERMINAL_WIDTH_STORAGE_KEY);
+    const value = storedItem(window.localStorage, DESKTOP_TERMINAL_WIDTH_STORAGE_KEY);
     if (!value) return DESKTOP_TERMINAL_DEFAULT_WIDTH;
 
     const parsed = Number.parseInt(value, 10);
@@ -1787,7 +1788,7 @@
       const identity = acp.agents.getInitializeResponse?.(agentServer)?.agentInfo?.name;
       const codex = identity === "@agentclientprotocol/codex-acp" || agentServer === "codex-acp";
       const device = codex && (methodId === "chat-gpt" || methodId === "chat-gpt-device-code");
-      if (!(device || methodId === "camber-codex-device" || methodId === "camber-claude-account")) {
+      if (!(device || methodId === "amber-codex-device" || methodId === "amber-claude-account")) {
         attemptedAuthMethodByAgent = { ...attemptedAuthMethodByAgent, [agentServer]: methodId };
         return;
       }
@@ -1795,7 +1796,7 @@
         const launched = await handleTerminalAuthenticate(
           {
             type: "terminal",
-            id: device ? "camber-codex-device" : methodId,
+            id: device ? "amber-codex-device" : methodId,
             name: method?.name ?? methodId,
           },
           agentServer,
@@ -1930,7 +1931,7 @@
   ): Promise<boolean> {
     const remoteLogin =
       $appState.environment.isRemote &&
-      (method.id === "camber-claude-account" || method.id === "camber-codex-device");
+      (method.id === "amber-claude-account" || method.id === "amber-codex-device");
     // Login PTYs resolve the configured provider and its environment on the daemon.
     const command = remoteLogin
       ? { command: agentServer, env: undefined }

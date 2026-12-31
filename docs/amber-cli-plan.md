@@ -1,6 +1,6 @@
-# Camber desktop CLI implementation plan
+# Amber desktop CLI implementation plan
 
-Build `camber` as a supported, self-describing client of the running desktop app. Every user-facing desktop operation should have a discoverable CLI equivalent, execute through the same application logic, and expose enough state for an agent to verify the result. Ship a tiny skill that loads its instructions from the installed CLI.
+Build `amber` as a supported, self-describing client of the running desktop app. Every user-facing desktop operation should have a discoverable CLI equivalent, execute through the same application logic, and expose enough state for an agent to verify the result. Ship a tiny skill that loads its instructions from the installed CLI.
 
 Milestone 1 is implemented in this branch; see the [current CLI guide](amber-cli.md)
 for its supported commands and installation. The complete catalog below is the
@@ -83,7 +83,7 @@ unsupported grants disabled until runtime tests pass.
 - Keep the skill effectively unchanged as commands evolve. Retrieve capabilities and guidance from the selected app version.
 - Preserve existing application validation and authorization. Desktop parity does not grant an agent permission to approve its own restricted actions.
 
-Start with the supported macOS desktop distribution. Keep transport boundaries portable; add platform adapters alongside other desktop distribution targets. Control of external applications after opening an IDE, browser, or OS settings pane remains outside Camber's command surface. Such handoffs must return their status explicitly.
+Start with the supported macOS desktop distribution. Keep transport boundaries portable; add platform adapters alongside other desktop distribution targets. Control of external applications after opening an IDE, browser, or OS settings pane remains outside Amber's command surface. Such handoffs must return their status explicitly.
 
 **Existing foundations**
 
@@ -94,7 +94,7 @@ Start with the supported macOS desktop distribution. Keep transport boundaries p
 | [`commands.ts`](../ui/packages/features/src/keybindings/commands.ts) | Stable shortcut IDs and descriptive metadata. It explicitly leaves behavior to component registration, so it is a starting inventory rather than a complete application API. |
 | [`rpc/host.ts`](../ui/apps/desktop-assistant/src/rpc/host.ts) | Desktop settings, terminals, file operations, native dialogs, helper calls, and host/webview integration. |
 | [`helper.rs`](../ui/apps/desktop-assistant/src-tauri/src/helper.rs), [`terminal.rs`](../ui/apps/desktop-assistant/src-tauri/src/terminal.rs) | Native ownership of the helper connection and desktop terminal processes. |
-| [`methods/`](../pkg/camber-helper/methods) | Existing schemas and operations for conversations, approvals, Git, agents, models, voice, MCP, and remote access. |
+| [`methods/`](../pkg/amber-helper/methods) | Existing schemas and operations for conversations, approvals, Git, agents, models, voice, MCP, and remote access. |
 | [`remote-client`](../ui/packages/remote-client/README.md) | Precedent for shared helper operations, notification routing, and session resynchronization. A helper connection alone cannot express all desktop window state. |
 
 AmberQA remains the UI testing and development tool. Reuse its test scenarios and useful inspection utilities. Product operations should call shared application actions; generic clicking is not the completion criterion for semantic CLI coverage.
@@ -103,7 +103,7 @@ AmberQA remains the UI testing and development tool. Reuse its test scenarios an
 
 The installed Rex app's embedded skill stub delegates to `rex __internal skill`. Its public `rex skill show` prints the guide, and its help describes setup, status, and removal. Client actions are discoverable through `rex -C CLIENT actions`, including argument schemas.
 
-Camber should use the same separation: a stable entrypoint in the skill, a versioned guide from the executable, and live capabilities from the app. Use a public `amber skill show` entrypoint so the bootstrap contract is easy to support.
+Amber should use the same separation: a stable entrypoint in the skill, a versioned guide from the executable, and live capabilities from the app. Use a public `amber skill show` entrypoint so the bootstrap contract is easy to support.
 
 Proposed complete `SKILL.md`:
 
@@ -125,7 +125,7 @@ Keep command catalogs, examples, targeting rules, recovery instructions, and pol
 ```mermaid
 flowchart LR
     Agent --> Skill["Tiny skill"]
-    Skill --> CLI["camber CLI"]
+    Skill --> CLI["amber CLI"]
     CLI --> IPC["Local desktop control endpoint"]
     IPC --> Dispatcher["Typed command dispatcher"]
     UI["Menus, shortcuts, UI controls"] --> Actions["Shared application actions"]
@@ -176,9 +176,9 @@ When connected, use the selected app's guide and manifest. With no selected app,
 
 Expose `amber instances list`, `amber status`, and `amber context`, with JSON output. All commands accept explicit instance and applicable window/resource IDs.
 
-Target selection is: explicit flags, inherited Camber origin context, then a unique eligible instance. Ambiguous targeting returns candidate IDs and an actionable error. Never choose an arbitrary instance or let window focus silently redirect a mutation.
+Target selection is: explicit flags, inherited Amber origin context, then a unique eligible instance. Ambiguous targeting returns candidate IDs and an actionable error. Never choose an arbitrary instance or let window focus silently redirect a mutation.
 
-Inject `CAMBER_INSTANCE_ID` and applicable conversation, project/worktree, and terminal identities into agent/terminal launches. Carry conversation-specific origin through per-session context where an agent process is shared. Separate this origin from current UI focus: “here” refers to the caller's origin; “the focused tab” requires a fresh UI-state lookup. Revalidate IDs after app or helper restarts.
+Inject `AMBER_INSTANCE_ID` and applicable conversation, project/worktree, and terminal identities into agent/terminal launches. Carry conversation-specific origin through per-session context where an agent process is shared. Separate this origin from current UI focus: “here” refers to the caller's origin; “the focused tab” requires a fresh UI-state lookup. Revalidate IDs after app or helper restarts.
 
 Use noun/verb command groups:
 
@@ -214,8 +214,8 @@ Output polling accepts `--limit N` and `--max-bytes N`. Chat streaming/waiting a
 Discovery, installation, and application lifecycle:
 
 ```text
-camber help [command...]
-camber version
+amber help [command...]
+amber version
 amber status
 amber context
 amber instances list
@@ -223,27 +223,27 @@ amber instances inspect <instance>
 amber actions list [--available]
 amber actions describe <action>
 amber do <action> --input <@file|->
-camber completion <shell>
+amber completion <shell>
 amber cli install [--directory PATH]
 amber cli uninstall
 amber skill show [topic]
 amber skill setup [--agent AGENT] [--project] [--dry-run]
 amber skill status
 amber skill remove [--agent AGENT] [--project] [--dry-run]
-camber app launch
-camber app focus
-camber app inspect
-camber app quit
-camber app reload
-camber app updates check
-camber app updates install
-camber app updates switch-channel <channel>
-camber app changelog [--open]
-camber app licenses [--open]
-camber diagnostics inspect
-camber diagnostics logs [--source SOURCE] [--follow]
-camber diagnostics export --output PATH
-camber diagnostics helper restart
+amber app launch
+amber app focus
+amber app inspect
+amber app quit
+amber app reload
+amber app updates check
+amber app updates install
+amber app updates switch-channel <channel>
+amber app changelog [--open]
+amber app licenses [--open]
+amber diagnostics inspect
+amber diagnostics logs [--source SOURCE] [--follow]
+amber diagnostics export --output PATH
+amber diagnostics helper restart
 ```
 
 Projects and worktrees:
@@ -270,7 +270,7 @@ amber worktrees settings get <worktree> [key]
 amber worktrees settings set <worktree> <key> --value-json VALUE
 amber worktrees setup <worktree>
 amber worktrees teardown <worktree>
-camber openers list
+amber openers list
 ```
 
 Conversation lifecycle, input, output, and pending interactions:
@@ -326,9 +326,9 @@ amber chat output <chat> [--turn TURN] [--format text|json]
 amber chat watch <chat> [--turn TURN] [--after CURSOR|--from start|now]
 amber chat poll <chat> [--turn TURN] [--after CURSOR] [--wait-for DURATION]
 amber chat snapshot <chat> [--turn TURN]
-camber interactions list [--chat CHAT] [--turn TURN]
-camber interactions inspect <request>
-camber interactions respond <request> --input <@file|->
+amber interactions list [--chat CHAT] [--turn TURN]
+amber interactions inspect <request>
+amber interactions respond <request> --input <@file|->
 ```
 
 `chat send` sends the supplied payload; it must not silently include or clear an unrelated UI draft. Attachment/context IDs can be passed explicitly. `chat close` closes its view; `archive`, `delete`, and `stop` have separate effects. All approval, question, confirmation, and elicitation responses use `interactions respond`; its schema supplies the allowed decision IDs or response form.
@@ -336,37 +336,37 @@ camber interactions respond <request> --input <@file|->
 Windows, navigation, and layout:
 
 ```text
-camber windows list
-camber windows inspect <window>
-camber windows new
-camber windows focus <window>
-camber windows close <window>
-camber windows bounds set <window> --input <@file|->
-camber windows fullscreen set <window> --enabled <true|false>
-camber windows zoom set <window> --scale NUMBER
-camber navigation inspect
-camber navigation back
-camber navigation forward
-camber navigation open <destination>
-camber navigation search <query>
-camber tabs list
-camber tabs inspect <tab>
-camber tabs open --kind KIND --input <@file|->
-camber tabs focus <tab>
-camber tabs move <tab> --pane PANE [--before TAB]
-camber tabs close <tab>
-camber tabs reopen
-camber panes list
-camber panes inspect <pane>
-camber panes focus <pane>
-camber panes split <pane> --direction DIRECTION [--ratio NUMBER]
-camber panes move <pane> --beside PANE --direction DIRECTION
-camber panes resize <pane> --ratio NUMBER
-camber panes close <pane>
-camber panels list
-camber panels inspect <panel>
-camber panels set <panel> --visible <true|false>
-camber panels resize <panel> --size NUMBER
+amber windows list
+amber windows inspect <window>
+amber windows new
+amber windows focus <window>
+amber windows close <window>
+amber windows bounds set <window> --input <@file|->
+amber windows fullscreen set <window> --enabled <true|false>
+amber windows zoom set <window> --scale NUMBER
+amber navigation inspect
+amber navigation back
+amber navigation forward
+amber navigation open <destination>
+amber navigation search <query>
+amber tabs list
+amber tabs inspect <tab>
+amber tabs open --kind KIND --input <@file|->
+amber tabs focus <tab>
+amber tabs move <tab> --pane PANE [--before TAB]
+amber tabs close <tab>
+amber tabs reopen
+amber panes list
+amber panes inspect <pane>
+amber panes focus <pane>
+amber panes split <pane> --direction DIRECTION [--ratio NUMBER]
+amber panes move <pane> --beside PANE --direction DIRECTION
+amber panes resize <pane> --ratio NUMBER
+amber panes close <pane>
+amber panels list
+amber panels inspect <panel>
+amber panels set <panel> --visible <true|false>
+amber panels resize <panel> --size NUMBER
 amber layout inspect
 amber layout save <name>
 amber layout list
@@ -379,50 +379,50 @@ amber layout reset
 Files, diffs, and Git:
 
 ```text
-camber files list <path>
-camber files search <query> [--project PROJECT]
-camber files inspect <path>
-camber files read <path>
-camber files open <path> [--line NUMBER] [--column NUMBER]
-camber files reveal <path>
-camber files open-in <path> --opener OPENER
-camber files create <path> [--text <TEXT|@file|->]
-camber files mkdir <path>
-camber files write <path> --text <TEXT|@file|->
-camber files rename <path> <name>
-camber files move <path> --destination PATH
-camber files copy <path> --destination PATH
-camber files trash <path>
-camber files clipboard copy <path>
-camber files clipboard paste --destination PATH
-camber diff show [--path PATH] [--staged]
-camber diff open [--path PATH] [--staged]
-camber git status
-camber git stage --input <@file|->
-camber git unstage --input <@file|->
-camber git discard --input <@file|->
-camber git commit --message <TEXT|@file|->
-camber git branches list
-camber git branches create <name>
-camber git branches checkout <branch>
-camber git stash list
-camber git stash create [--message TEXT]
-camber git stash apply <stash>
-camber git stash pop <stash>
-camber git stash drop <stash>
-camber git fetch
-camber git pull
-camber git push
-camber github status
-camber github auth start
-camber github auth status
-camber github auth cancel <operation>
-camber github auth logout
-camber github repositories list
-camber github repositories associate --project PROJECT --repository REPOSITORY
-camber github pull-requests list [--project PROJECT]
-camber github pull-requests inspect <pull-request>
-camber github pull-requests open <pull-request>
+amber files list <path>
+amber files search <query> [--project PROJECT]
+amber files inspect <path>
+amber files read <path>
+amber files open <path> [--line NUMBER] [--column NUMBER]
+amber files reveal <path>
+amber files open-in <path> --opener OPENER
+amber files create <path> [--text <TEXT|@file|->]
+amber files mkdir <path>
+amber files write <path> --text <TEXT|@file|->
+amber files rename <path> <name>
+amber files move <path> --destination PATH
+amber files copy <path> --destination PATH
+amber files trash <path>
+amber files clipboard copy <path>
+amber files clipboard paste --destination PATH
+amber diff show [--path PATH] [--staged]
+amber diff open [--path PATH] [--staged]
+amber git status
+amber git stage --input <@file|->
+amber git unstage --input <@file|->
+amber git discard --input <@file|->
+amber git commit --message <TEXT|@file|->
+amber git branches list
+amber git branches create <name>
+amber git branches checkout <branch>
+amber git stash list
+amber git stash create [--message TEXT]
+amber git stash apply <stash>
+amber git stash pop <stash>
+amber git stash drop <stash>
+amber git fetch
+amber git pull
+amber git push
+amber github status
+amber github auth start
+amber github auth status
+amber github auth cancel <operation>
+amber github auth logout
+amber github repositories list
+amber github repositories associate --project PROJECT --repository REPOSITORY
+amber github pull-requests list [--project PROJECT]
+amber github pull-requests inspect <pull-request>
+amber github pull-requests open <pull-request>
 ```
 
 File and Git mutations are capability-gated to the app's supported operations. The input schema for stage/unstage/discard must distinguish files, hunks, and lines where offered, with revision checks so stale diffs cannot affect different content.
@@ -430,32 +430,32 @@ File and Git mutations are capability-gated to the app's supported operations. T
 Terminals:
 
 ```text
-camber terminals list [--worktree WORKTREE]
-camber terminals inspect <terminal>
-camber terminals create [--worktree WORKTREE] [--cwd PATH] [-- COMMAND...]
-camber terminals focus <terminal>
-camber terminals rename <terminal> <title>
-camber terminals send <terminal> --text <TEXT|@file|->
-camber terminals send-key <terminal> <key>
-camber terminals resize <terminal> --cols NUMBER --rows NUMBER
-camber terminals clear <terminal>
-camber terminals capture <terminal> [--history] [--format text|json]
-camber terminals watch <terminal> [--after CURSOR]
-camber terminals poll <terminal> [--after CURSOR] [--wait-for DURATION]
-camber terminals process <terminal>
-camber terminals close <terminal>
+amber terminals list [--worktree WORKTREE]
+amber terminals inspect <terminal>
+amber terminals create [--worktree WORKTREE] [--cwd PATH] [-- COMMAND...]
+amber terminals focus <terminal>
+amber terminals rename <terminal> <title>
+amber terminals send <terminal> --text <TEXT|@file|->
+amber terminals send-key <terminal> <key>
+amber terminals resize <terminal> --cols NUMBER --rows NUMBER
+amber terminals clear <terminal>
+amber terminals capture <terminal> [--history] [--format text|json]
+amber terminals watch <terminal> [--after CURSOR]
+amber terminals poll <terminal> [--after CURSOR] [--wait-for DURATION]
+amber terminals process <terminal>
+amber terminals close <terminal>
 ```
 
 Settings, agents, models, voice, connectors, and remote access:
 
 ```text
-camber settings schema [key]
-camber settings get [key]
-camber settings set <key> --value-json VALUE
-camber settings reset [key]
-camber shortcuts list
-camber shortcuts set <action> --chord CHORD
-camber shortcuts reset [action]
+amber settings schema [key]
+amber settings get [key]
+amber settings set <key> --value-json VALUE
+amber settings reset [key]
+amber shortcuts list
+amber shortcuts set <action> --chord CHORD
+amber shortcuts reset [action]
 amber agents list
 amber agents inspect <agent>
 amber agents config options <agent> [--project PROJECT]
@@ -472,19 +472,19 @@ amber agents auth start <agent> --method METHOD
 amber agents auth status <agent>
 amber agents auth cancel <operation>
 amber agents auth logout <agent>
-camber models list [--agent AGENT]
-camber models inspect <model>
-camber models install <model>
-camber models remove <model>
-camber models default set <model>
-camber voice status
-camber voice models list
-camber voice models install <model>
-camber voice models remove <model>
-camber voice models select <model>
-camber voice recording start --chat CHAT
-camber voice recording stop <recording>
-camber voice recording cancel <recording>
+amber models list [--agent AGENT]
+amber models inspect <model>
+amber models install <model>
+amber models remove <model>
+amber models default set <model>
+amber voice status
+amber voice models list
+amber voice models install <model>
+amber voice models remove <model>
+amber voice models select <model>
+amber voice recording start --chat CHAT
+amber voice recording stop <recording>
+amber voice recording cancel <recording>
 amber connectors list [--chat CHAT]
 amber connectors inspect <connector> [--chat CHAT]
 amber connectors add --input <@file|->
@@ -496,16 +496,16 @@ amber connectors auth status <connector> [--chat CHAT]
 amber connectors auth cancel <operation>
 amber connectors auth logout <connector> [--chat CHAT]
 amber connectors inputs set <connector> <key> --value-stdin
-camber secrets list
-camber secrets set <name> --value-stdin
-camber secrets remove <name>
-camber remote status
-camber remote configure --input <@file|->
-camber remote set --enabled <true|false>
-camber remote pairing start
-camber remote pairing cancel <pairing>
-camber remote devices list
-camber remote devices revoke <device>
+amber secrets list
+amber secrets set <name> --value-stdin
+amber secrets remove <name>
+amber remote status
+amber remote configure --input <@file|->
+amber remote set --enabled <true|false>
+amber remote pairing start
+amber remote pairing cancel <pairing>
+amber remote devices list
+amber remote devices revoke <device>
 ```
 
 Use schema-defined settings keys for theme, fonts, tool activity, update preferences, default openers, project defaults, and other scalar preferences. Do not introduce a separate top-level verb for every settings toggle. Secrets queries return metadata; secret values travel through dedicated input paths and are redacted from normal output and logs.
@@ -513,15 +513,15 @@ Use schema-defined settings keys for theme, fonts, tool activity, update prefere
 Operations, events, and verification:
 
 ```text
-camber operations list [--chat CHAT] [--state STATE]
-camber operations inspect <operation>
-camber operations wait <operation> [--timeout DURATION]
-camber operations cancel <operation>
-camber events types
-camber events watch [--chat CHAT] [--operation OPERATION] [--after CURSOR]
-camber events poll [--chat CHAT] [--operation OPERATION] [--after CURSOR]
-camber ui inspect
-camber ui screenshot --output PATH
+amber operations list [--chat CHAT] [--state STATE]
+amber operations inspect <operation>
+amber operations wait <operation> [--timeout DURATION]
+amber operations cancel <operation>
+amber events types
+amber events watch [--chat CHAT] [--operation OPERATION] [--after CURSOR]
+amber events poll [--chat CHAT] [--operation OPERATION] [--after CURSOR]
+amber ui inspect
+amber ui screenshot --output PATH
 ```
 
 `ui inspect` returns semantic visible state and active dialogs for verification. `ui screenshot` provides visual evidence. Neither is a prerequisite for ordinary semantic commands.
@@ -602,7 +602,7 @@ The shared read contract is:
 - **Completion.** A turn-scoped watch ends only after its terminal record and preceding output have been delivered. A conversation watch remains subscribed across turns. `--exit-on-input` optionally ends a watch/wait with a distinct waiting-for-input outcome and resume cursor; otherwise interactions are emitted immediately while the subscription stays open. `chat send --wait` waits for terminal completion or actionable input and returns the assembled result/status.
 - **Delivery.** Replay and live delivery have an atomic handoff. Cursors bind to the instance/session epoch and filter scope; a cursor from a different target is rejected. Resume is exclusive of the last delivered cursor, with stable event IDs for deduplication after uncertain delivery. Stream and poll can interchange their cursors for the same scope.
 - **Reconnects.** A transport EOF is not success. Within the configured deadline, reconnect from the last delivered cursor; otherwise return a transport error and that cursor. Never resubmit the prompt to recover a disconnected reader.
-- **Retention and resync.** Keep bounded event history independently of CLI connection lifetime and UI selection. Extend the existing helper session sequence/epoch and replay mechanism in [`session_events.go`](../pkg/camber-helper/internal/handler/session_events.go) and [`sessionlog.go`](../pkg/camber-helper/internal/handler/remoteaccess/sessionlog.go). Its existing buffer is bounded and in memory: neither durable replay nor the proposed CLI polling interface exists merely by reusing it. Advertise retention limits. An expired cursor or changed epoch returns `CURSOR_EXPIRED`/`RESYNC_REQUIRED`, never silent event loss. `chat snapshot` returns the materialized transcript, turn state, pending interactions, and a cursor at the same logical boundary; replace local materialized state with that snapshot before resuming. If the agent cannot restore the interrupted turn, report that explicitly.
+- **Retention and resync.** Keep bounded event history independently of CLI connection lifetime and UI selection. Extend the existing helper session sequence/epoch and replay mechanism in [`session_events.go`](../pkg/amber-helper/internal/handler/session_events.go) and [`sessionlog.go`](../pkg/amber-helper/internal/handler/remoteaccess/sessionlog.go). Its existing buffer is bounded and in memory: neither durable replay nor the proposed CLI polling interface exists merely by reusing it. Advertise retention limits. An expired cursor or changed epoch returns `CURSOR_EXPIRED`/`RESYNC_REQUIRED`, never silent event loss. `chat snapshot` returns the materialized transcript, turn state, pending interactions, and a cursor at the same logical boundary; replace local materialized state with that snapshot before resuming. If the agent cannot restore the interrupted turn, report that explicitly.
 - **Backpressure.** Bound event pages by count and bytes; a slow reader cannot block the agent or desktop. Disconnect with a recoverable cursor when buffering exceeds limits. Large artifacts use references, with no silent truncation.
 - **Stopping observation.** Ctrl-C or a broken output pipe closes the CLI subscription only. `chat stop CHAT --turn TURN` explicitly cancels generation. Reading, polling, and closing readers must never acknowledge or approve an interaction.
 
@@ -640,7 +640,7 @@ Phases 2–3 produce an early useful CLI. The full request is complete only afte
 
 | Proposed location or existing seam | Responsibility |
 | --- | --- |
-| `cmd/amber/`, `pkg/camber-cli/` | Native CLI, transport client, target discovery, output, skill installation |
+| `cmd/amber/`, `pkg/amber-cli/` | Native CLI, transport client, target discovery, output, skill installation |
 | `ui/packages/desktop-control/` | Shared protocol/schema artifacts, command metadata, guide assembly and compatibility fixtures |
 | `ui/apps/desktop-assistant/src-tauri/src/control/` | Local endpoint, instance identity, native command routing, webview bridge |
 | `ui/apps/desktop-assistant/src/control/` | Live desktop adapter and command registration |

@@ -1,6 +1,6 @@
 import { runtime, toJsonrpcMethod } from "./orval/clientHelpers";
 
-// --- GitHub awareness (camber/github/*) ---
+// --- GitHub awareness (amber/github/*) ---
 //
 // Hand-written bindings: the helper exposes these via methods/github.go. They
 // are kept here rather than in gen/api.ts so they survive codegen runs.
@@ -115,28 +115,28 @@ export interface GitHubPRUrlOutput {
   exists: boolean;
 }
 
-export async function camberGithubWorktreeStatuses(
+export async function amberGithubWorktreeStatuses(
   params: GitHubWorktreeStatusesParams,
 ): Promise<GitHubWorktreeStatusesOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/worktreeStatuses"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/worktreeStatuses"), params);
 }
 
-export async function camberGithubPrDetail(
+export async function amberGithubPrDetail(
   params: GitHubPRDetailParams,
 ): Promise<GitHubPRDetailOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/prDetail"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/prDetail"), params);
 }
 
-export async function camberGithubAuthStatus(): Promise<GitHubAuthStatusOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/authStatus"), {});
+export async function amberGithubAuthStatus(): Promise<GitHubAuthStatusOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/authStatus"), {});
 }
 
-export async function camberGithubSetToken(params: GitHubSetTokenParams): Promise<void> {
-  await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/setToken"), params);
+export async function amberGithubSetToken(params: GitHubSetTokenParams): Promise<void> {
+  await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/setToken"), params);
 }
 
-export async function camberGithubPrUrl(params: GitHubPRUrlParams): Promise<GitHubPRUrlOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/prUrl"), params);
+export async function amberGithubPrUrl(params: GitHubPRUrlParams): Promise<GitHubPRUrlOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/prUrl"), params);
 }
 
 export interface GitHubLinksParams {
@@ -153,8 +153,8 @@ export interface GitHubLinksOutput {
   prExists: boolean;
 }
 
-export async function camberGithubLinks(params: GitHubLinksParams): Promise<GitHubLinksOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/links"), params);
+export async function amberGithubLinks(params: GitHubLinksParams): Promise<GitHubLinksOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/links"), params);
 }
 
 export interface GitHubFetchImageParams {
@@ -166,10 +166,10 @@ export interface GitHubFetchImageOutput {
   ok: boolean;
 }
 
-export async function camberGithubFetchImage(
+export async function amberGithubFetchImage(
   params: GitHubFetchImageParams,
 ): Promise<GitHubFetchImageOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/fetchImage"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/github/fetchImage"), params);
 }
 
 // The GitHub status color mode is persisted in the acpNav settings DB (like the
@@ -178,14 +178,14 @@ export interface ACPNavGithubColorModeState {
   colorMode: string;
 }
 
-export async function camberAcpNavGetGithubColorMode(): Promise<ACPNavGithubColorModeState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acpNav/getGithubColorMode"), {});
+export async function amberAcpNavGetGithubColorMode(): Promise<ACPNavGithubColorModeState> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/acpNav/getGithubColorMode"), {});
 }
 
-export async function camberAcpNavSetGithubColorMode(params: {
+export async function amberAcpNavSetGithubColorMode(params: {
   colorMode: string;
 }): Promise<ACPNavGithubColorModeState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acpNav/setGithubColorMode"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/acpNav/setGithubColorMode"), params);
 }
 
 // The prefix for branches the helper creates for new worktrees (and follows
@@ -195,20 +195,20 @@ export interface ACPNavWorktreeBranchPrefixState {
   prefix: string;
 }
 
-export async function camberAcpNavGetWorktreeBranchPrefix(): Promise<ACPNavWorktreeBranchPrefixState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acpNav/getWorktreeBranchPrefix"), {});
+export async function amberAcpNavGetWorktreeBranchPrefix(): Promise<ACPNavWorktreeBranchPrefixState> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/acpNav/getWorktreeBranchPrefix"), {});
 }
 
-export async function camberAcpNavSetWorktreeBranchPrefix(params: {
+export async function amberAcpNavSetWorktreeBranchPrefix(params: {
   prefix: string;
 }): Promise<ACPNavWorktreeBranchPrefixState> {
   return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/setWorktreeBranchPrefix"),
+    toJsonrpcMethod("/amber/acpNav/setWorktreeBranchPrefix"),
     params,
   );
 }
 
-// --- Voice input (camber/voiceInput/*) ---
+// --- Voice input (amber/voiceInput/*) ---
 //
 // Hand-written bindings for the helper's local Whisper speech-to-text; the
 // helper types live in methods/voice_input.go.
@@ -262,44 +262,44 @@ export interface VoiceInputTranscribeResult {
   text: string;
 }
 
-export async function camberVoiceInputGetState(): Promise<VoiceInputState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/getState"), {});
+export async function amberVoiceInputGetState(): Promise<VoiceInputState> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/voiceInput/getState"), {});
 }
 
-export async function camberVoiceInputSetModel(params: {
+export async function amberVoiceInputSetModel(params: {
   modelId: string;
 }): Promise<VoiceInputState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/setModel"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/voiceInput/setModel"), params);
 }
 
-export async function camberVoiceInputDownloadModel(params: {
+export async function amberVoiceInputDownloadModel(params: {
   modelId?: string;
 }): Promise<VoiceInputState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/downloadModel"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/voiceInput/downloadModel"), params);
 }
 
-export async function camberVoiceInputCancelDownload(params: {
+export async function amberVoiceInputCancelDownload(params: {
   modelId?: string;
 }): Promise<VoiceInputState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/cancelDownload"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/voiceInput/cancelDownload"), params);
 }
 
-export async function camberVoiceInputDeleteModel(params: {
+export async function amberVoiceInputDeleteModel(params: {
   modelId: string;
 }): Promise<VoiceInputState> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/deleteModel"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/voiceInput/deleteModel"), params);
 }
 
-export async function camberVoiceInputTranscribe(
+export async function amberVoiceInputTranscribe(
   params: VoiceInputTranscribeParams,
 ): Promise<VoiceInputTranscribeResult> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/transcribe"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/voiceInput/transcribe"), params);
 }
 
-// --- Remote access administration (camber/remoteAccess/*) ---
+// --- Remote access administration (amber/remoteAccess/*) ---
 //
 // Hand-written bindings for the desktop settings surface (methods defined in
-// pkg/camber-helper/methods/remote_access.go). Primary-client only: the
+// pkg/amber-helper/methods/remote_access.go). Primary-client only: the
 // remote-access deny list blocks these for paired devices.
 
 export interface RemoteAccessDevice {
@@ -353,46 +353,46 @@ export interface RemoteAccessPairingCode {
   urls?: string[];
 }
 
-export async function camberRemoteAccessStatus(): Promise<RemoteAccessStatus> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/status"), {});
+export async function amberRemoteAccessStatus(): Promise<RemoteAccessStatus> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/status"), {});
 }
 
-export async function camberRemoteAccessEnable(params: {
+export async function amberRemoteAccessEnable(params: {
   bind?: string;
   port?: number;
 }): Promise<RemoteAccessStatus> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/enable"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/enable"), params);
 }
 
-export async function camberRemoteAccessDisable(): Promise<RemoteAccessStatus> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/disable"), {});
+export async function amberRemoteAccessDisable(): Promise<RemoteAccessStatus> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/disable"), {});
 }
 
-export async function camberRemoteAccessSetAutoStart(params: {
+export async function amberRemoteAccessSetAutoStart(params: {
   autoStart: boolean;
   bind?: string;
 }): Promise<RemoteAccessStatus> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/setAutoStart"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/setAutoStart"), params);
 }
 
-export async function camberRemoteAccessCreatePairingCode(): Promise<RemoteAccessPairingCode> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/createPairingCode"), {});
+export async function amberRemoteAccessCreatePairingCode(): Promise<RemoteAccessPairingCode> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/createPairingCode"), {});
 }
 
-export async function camberRemoteAccessConfirmPairing(params: {
+export async function amberRemoteAccessConfirmPairing(params: {
   pairingId: string;
   code: string;
 }): Promise<RemoteAccessStatus> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/confirmPairing"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/confirmPairing"), params);
 }
 
-export async function camberRemoteAccessRevokeDevice(params: {
+export async function amberRemoteAccessRevokeDevice(params: {
   deviceId: string;
 }): Promise<RemoteAccessStatus> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/remoteAccess/revokeDevice"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/remoteAccess/revokeDevice"), params);
 }
 
-// --- Git working tree (camber/git/*) ---
+// --- Git working tree (amber/git/*) ---
 //
 // Hand-written bindings for the helper's local git operations backing the
 // desktop Changes panel; the helper types live in methods/git.go.
@@ -443,8 +443,8 @@ export interface GitStatusParams {
   path: string;
 }
 
-export async function camberGitStatus(params: GitStatusParams): Promise<GitStatusOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/status"), params);
+export async function amberGitStatus(params: GitStatusParams): Promise<GitStatusOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/status"), params);
 }
 
 export interface GitDiffFileParams {
@@ -470,8 +470,8 @@ export interface GitDiffFileOutput {
   newContent?: string;
 }
 
-export async function camberGitDiffFile(params: GitDiffFileParams): Promise<GitDiffFileOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffFile"), params);
+export async function amberGitDiffFile(params: GitDiffFileParams): Promise<GitDiffFileOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffFile"), params);
 }
 
 export type GitDiffScope = "uncommitted" | "staged" | "unstaged";
@@ -518,8 +518,8 @@ export interface GitDiffOpenOutput {
   stats?: GitDiffStats;
 }
 
-export async function camberGitDiffOpen(params: GitDiffOpenParams): Promise<GitDiffOpenOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffOpen"), params);
+export async function amberGitDiffOpen(params: GitDiffOpenParams): Promise<GitDiffOpenOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffOpen"), params);
 }
 
 export interface GitDiffListParams {
@@ -534,8 +534,8 @@ export interface GitDiffListOutput {
   stats?: GitDiffStats;
 }
 
-export async function camberGitDiffList(params: GitDiffListParams): Promise<GitDiffListOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffList"), params);
+export async function amberGitDiffList(params: GitDiffListParams): Promise<GitDiffListOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffList"), params);
 }
 
 export interface GitDiffChunk {
@@ -561,8 +561,8 @@ export interface GitDiffReadOutput {
   complete: boolean;
 }
 
-export async function camberGitDiffRead(params: GitDiffReadParams): Promise<GitDiffReadOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffRead"), params);
+export async function amberGitDiffRead(params: GitDiffReadParams): Promise<GitDiffReadOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffRead"), params);
 }
 
 export interface GitDiffContentsParams {
@@ -579,10 +579,10 @@ export interface GitDiffContentsOutput {
   newContent?: string;
 }
 
-export async function camberGitDiffContents(
+export async function amberGitDiffContents(
   params: GitDiffContentsParams,
 ): Promise<GitDiffContentsOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffContents"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffContents"), params);
 }
 
 export interface GitDiffStatsOutput {
@@ -590,14 +590,14 @@ export interface GitDiffStatsOutput {
   stats?: GitDiffStats;
 }
 
-export async function camberGitDiffStats(params: {
+export async function amberGitDiffStats(params: {
   sessionId: string;
 }): Promise<GitDiffStatsOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffStats"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffStats"), params);
 }
 
-export async function camberGitDiffClose(params: { sessionId: string }): Promise<void> {
-  await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/diffClose"), params);
+export async function amberGitDiffClose(params: { sessionId: string }): Promise<void> {
+  await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/diffClose"), params);
 }
 
 export interface GitStageParams {
@@ -605,12 +605,12 @@ export interface GitStageParams {
   files: string[];
 }
 
-export async function camberGitStage(params: GitStageParams): Promise<GitStatusOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/stage"), params);
+export async function amberGitStage(params: GitStageParams): Promise<GitStatusOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/stage"), params);
 }
 
-export async function camberGitUnstage(params: GitStageParams): Promise<GitStatusOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/unstage"), params);
+export async function amberGitUnstage(params: GitStageParams): Promise<GitStatusOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/unstage"), params);
 }
 
 export interface GitDiscardParams {
@@ -619,8 +619,8 @@ export interface GitDiscardParams {
   untrackedFiles?: string[];
 }
 
-export async function camberGitDiscard(params: GitDiscardParams): Promise<GitStatusOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/discard"), params);
+export async function amberGitDiscard(params: GitDiscardParams): Promise<GitStatusOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/discard"), params);
 }
 
 export interface GitCommitParams {
@@ -628,8 +628,8 @@ export interface GitCommitParams {
   message: string;
 }
 
-export async function camberGitCommit(params: GitCommitParams): Promise<GitStatusOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/commit"), params);
+export async function amberGitCommit(params: GitCommitParams): Promise<GitStatusOutput> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/commit"), params);
 }
 
 export interface GitRenameBranchParams {
@@ -638,8 +638,8 @@ export interface GitRenameBranchParams {
   newBranch: string;
 }
 
-export async function camberGitRenameBranch(params: GitRenameBranchParams): Promise<void> {
-  await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/renameBranch"), params);
+export async function amberGitRenameBranch(params: GitRenameBranchParams): Promise<void> {
+  await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/renameBranch"), params);
 }
 
 export interface GitBranch {
@@ -647,19 +647,19 @@ export interface GitBranch {
   inUse: boolean;
 }
 
-export async function camberGitBranches(params: {
+export async function amberGitBranches(params: {
   path: string;
   createPrefix?: string;
 }): Promise<{ branches: GitBranch[]; suggestedBranch?: string }> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/branches"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/branches"), params);
 }
 
-export async function camberGitSwitchBranch(
+export async function amberGitSwitchBranch(
   params: { path: string } & (
     | { branch: string }
     | { createBranch: string }
     | { createPrefix: string }
   ),
 ): Promise<{ branch: string }> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/switchBranch"), params);
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/amber/git/switchBranch"), params);
 }

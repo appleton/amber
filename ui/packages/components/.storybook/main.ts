@@ -1,4 +1,4 @@
-import { defineConfig } from "@camber/storybook-config";
+import { defineConfig } from "@amber/storybook-config";
 
 const DEFAULT_BRANCH = "head";
 

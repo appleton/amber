@@ -3,8 +3,8 @@ import { DEVICE_TOKEN_STORAGE_KEY } from "./deviceSession";
 import { RemoteHost } from "./remoteHost";
 import { CONNECTION_LOST_MESSAGE } from "./wsRpc";
 
-const conversation = "camber/conversation/";
-const terminal = "camber/remoteTerminal/";
+const conversation = "amber/conversation/";
+const terminal = "amber/remoteTerminal/";
 const capability = {
   mode: "owned",
   protocolVersion: 2,
@@ -84,6 +84,7 @@ describe("phone parity over independent paired endpoints", () => {
       expect(path).toBe("/api/ws-ticket");
       return Response.json({
         ticket: `single-use-${++ticket}`,
+        rpcNamespace: "amber",
         conversationCapability: capability,
       });
     });

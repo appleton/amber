@@ -36,7 +36,7 @@ let database: Promise<IDBDatabase> | undefined;
 
 function openDatabase() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("camber-transcript-viewports-v1", 2);
+    const request = indexedDB.open("amber-transcript-viewports-v1", 2);
     request.onupgradeneeded = () => {
       if (request.result.objectStoreNames.contains("views"))
         request.result.deleteObjectStore("views");
@@ -47,7 +47,7 @@ function openDatabase() {
         request.result.close();
         database = undefined;
       };
-      resolve(request.result);
+      void importLegacyViews(request.result).finally(() => resolve(request.result));
     };
     request.onerror = () => reject(request.error);
   }).catch((error) => {
@@ -55,6 +55,52 @@ function openDatabase() {
     throw error;
   });
   return database;
+}
+
+// Copy cache entries without deleting the old browser database. Existing Amber
+// entries win, so a later reopen cannot replace a newer scroll position.
+async function importLegacyViews(db: IDBDatabase): Promise<void> {
+  try {
+    if (
+      !indexedDB.databases ||
+      !(await indexedDB.databases()).some((item) => item.name === "camber-transcript-viewports-v1")
+    )
+      return;
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.open("camber-transcript-viewports-v1");
+      request.onerror = () => resolve();
+      request.onsuccess = () => {
+        const legacy = request.result;
+        if (!legacy.objectStoreNames.contains("views")) {
+          legacy.close();
+          resolve();
+          return;
+        }
+        const rows = legacy.transaction("views", "readonly").objectStore("views").getAll();
+        rows.onerror = () => {
+          legacy.close();
+          resolve();
+        };
+        rows.onsuccess = () => {
+          legacy.close();
+          const tx = db.transaction("views", "readwrite");
+          const table = tx.objectStore("views");
+          for (const row of (rows.result as RecordEntry[]).slice(-limit)) {
+            if (!row || typeof row.key !== "string" || !row.view) continue;
+            const current = table.get(row.key);
+            current.onsuccess = () => {
+              if (!current.result) table.put(row);
+            };
+          }
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => resolve();
+          tx.onerror = () => resolve();
+        };
+      };
+    });
+  } catch {
+    /* Cache reads must never prevent opening a conversation. */
+  }
 }
 
 function remember(key: string, view: ViewportPreview) {

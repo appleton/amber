@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { modalBackdrop, modalPanel } from "@camber/components";
-  import Icon from "@camber/components/icon";
+  import { modalBackdrop, modalPanel } from "@amber/components";
+  import Icon from "@amber/components/icon";
   import type { Snippet } from "svelte";
   import { onMount, tick } from "svelte";
   import type { Attachment } from "svelte/attachments";

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
 
   export type DesktopThemePreference = "system" | "light" | "dark";
 

@@ -67,7 +67,7 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
     git(repo, "config", "user.email", "release-test@example.com");
     git(repo, "config", "commit.gpgsign", "false");
     copyFileSync(resolve(dirname(script), "../projects.yml"), resolve(repo, "projects.yml"));
-    commitFile(repo, "pkg/camber-helper/icon.go", "first");
+    commitFile(repo, "pkg/amber-helper/icon.go", "first");
     git(repo, "tag", "helper/v0.0.9");
   });
 
@@ -76,7 +76,7 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   });
 
   it("increments the independent helper patch lineage", () => {
-    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
+    commitFile(repo, "pkg/amber-helper/icon.go", "new helper code");
     expect(plan(repo)).toMatchObject({
       action: "release",
       version: "0.0.10",
@@ -87,7 +87,7 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   });
 
   it("resumes an unpublished tag for the same source", () => {
-    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
+    commitFile(repo, "pkg/amber-helper/icon.go", "new helper code");
     const initial = plan(repo);
     git(repo, "tag", "--annotate", initial.tag, "--message", initial.tagAnnotation);
     commitFile(repo, "ui/apps/desktop-assistant/view.ts", "new desktop code");
@@ -119,7 +119,7 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
     "ui/apps/mobile-remote/main.ts",
     "ui/packages/features/src/acp/hostRpc.ts",
     "cmd/amber/main.go",
-    "pkg/camber-cli/cli.go",
+    "pkg/amber-cli/cli.go",
     "scripts/build-linux-helper-runtime.sh",
     ".github/workflows/helper-build.yml",
   ])("bumps the helper when %s changes", (path) => {
@@ -132,8 +132,8 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   });
 
   it("reuses a helper when the release trees have identical runtime inputs", () => {
-    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
-    commitFile(repo, "pkg/camber-helper/icon.go", "first");
+    commitFile(repo, "pkg/amber-helper/icon.go", "new helper code");
+    commitFile(repo, "pkg/amber-helper/icon.go", "first");
     expect(plan(repo, { published: true })).toMatchObject({
       action: "reuse",
       version: "0.0.9",
@@ -142,7 +142,7 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
 
   it("keeps an older desktop retry on the helper from its source history", () => {
     const ref = commitFile(repo, "ui/apps/desktop-assistant/view.ts", "original desktop code");
-    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
+    commitFile(repo, "pkg/amber-helper/icon.go", "new helper code");
     git(repo, "tag", "helper/v0.0.10");
     expect(plan(repo, { ref, published: true })).toMatchObject({
       action: "reuse",

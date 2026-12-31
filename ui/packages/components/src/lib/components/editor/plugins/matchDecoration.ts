@@ -1,4 +1,4 @@
-import { cx } from "@camber/tailwind-config/tv";
+import { cx } from "@amber/tailwind-config/tv";
 import {
   Plugin,
   PluginKey,

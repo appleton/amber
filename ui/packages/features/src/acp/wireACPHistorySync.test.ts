@@ -1,4 +1,4 @@
-import { initializeStatefulModule } from "@camber/helperapi";
+import { initializeStatefulModule } from "@amber/helperapi";
 import { expect, it, vi } from "vitest";
 import { ownedSessionFixture } from "./features/testSupport/ownedSession";
 

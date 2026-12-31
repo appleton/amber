@@ -1,4 +1,4 @@
-import type { VoiceInputState } from "@camber/helperapi";
+import type { VoiceInputState } from "@amber/helperapi";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,11 +8,11 @@ const helperApi = vi.hoisted(() => ({
   transcribe: vi.fn(),
 }));
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberVoiceInputGetState: helperApi.getState,
-  camberVoiceInputDownloadModel: helperApi.downloadModel,
-  camberVoiceInputTranscribe: helperApi.transcribe,
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
+  amberVoiceInputGetState: helperApi.getState,
+  amberVoiceInputDownloadModel: helperApi.downloadModel,
+  amberVoiceInputTranscribe: helperApi.transcribe,
 }));
 
 vi.mock("./wav", () => ({

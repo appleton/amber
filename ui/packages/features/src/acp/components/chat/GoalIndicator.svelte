@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { Dropdown, Tooltip } from "../ui";
   import { formatACPErrorSummary } from "../../errors";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";

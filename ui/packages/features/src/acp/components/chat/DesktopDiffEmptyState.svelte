@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { GitDiffScope, GitStatusOutput } from "@camber/helperapi";
+  import type { GitDiffScope, GitStatusOutput } from "@amber/helperapi";
 
   interface Props {
     scope: GitDiffScope;

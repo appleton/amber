@@ -101,4 +101,5 @@ coverage.out
 /.codex
 
 .amber/settings.local.yaml
+# Keep local settings from older installs private.
 .camber/settings.local.yaml

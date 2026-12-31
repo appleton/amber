@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import type { IconName } from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import type { IconName } from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
   import TerminalOutputView from "../TerminalOutputView.svelte";
   import type { AcpSetupScriptOutput } from "../../features/SetupScriptOutputRepository.svelte";
 

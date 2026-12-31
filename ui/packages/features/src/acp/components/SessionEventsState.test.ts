@@ -1735,10 +1735,10 @@ function mcpTool(toolCallId: string): SessionEvent {
   return {
     eventKind: "tool_call",
     toolCallId,
-    title: "camber-github__get_me",
+    title: "amber-github__get_me",
     kind: "execute",
     status: "completed",
-    _meta: { tool_name: "camber-github__get_me" },
+    _meta: { tool_name: "amber-github__get_me" },
   };
 }
 

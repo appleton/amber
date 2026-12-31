@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AcpChatPane } from "@camber/features/acp";
+  import { AcpChatPane } from "@amber/features/acp";
   import { onDestroy } from "svelte";
 
   import ACPAgentUpdateBanner from "./AgentUpdateBanner.svelte";
@@ -10,7 +10,7 @@
   import { CoreRuntime, type TargetProps } from "./runtime/CoreRuntime.svelte";
 
   interface Props extends TargetProps {
-    initialChatState?: typeof CAMBER_INITIAL_ACP_CHAT_STATE;
+    initialChatState?: typeof AMBER_INITIAL_ACP_CHAT_STATE;
   }
 
   const { initialChatState, ...runtimeProps }: Props = $props();

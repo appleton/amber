@@ -1,5 +1,5 @@
 import type { Plan } from "@agentclientprotocol/sdk";
-import type { ACPNavConversationLeg } from "@camber/helperapi/schemas";
+import type { ACPNavConversationLeg } from "@amber/helperapi/schemas";
 import { codexNotice } from "../../codexNotice";
 import type { SessionEvent, TurnMetadata } from "../../TurnMaterializer";
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatError } from "@camber/lib/errors";
-  import { InfoMessageType } from "@camber/rpc";
+  import { formatError } from "@amber/lib/errors";
+  import { InfoMessageType } from "@amber/rpc";
   import { onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import {

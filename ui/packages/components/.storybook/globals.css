@@ -1,4 +1,4 @@
-@import "@camber/tailwind-config/vscode.css";
+@import "@amber/tailwind-config/vscode.css";
 @import "../src/lib/components/tailwind.css";
 
 .sb-show-main {

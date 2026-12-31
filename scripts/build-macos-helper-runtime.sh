@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+
+# Accept the previous environment spelling for existing launch scripts.
+if [ "${AMBER_RUNTIME_BUILD_DIR+x}" != x ] && [ "${CAMBER_RUNTIME_BUILD_DIR+x}" = x ]; then export AMBER_RUNTIME_BUILD_DIR="${CAMBER_RUNTIME_BUILD_DIR}"; fi
 # Build the macOS assets for a development helper runtime from a clean source commit.
 # Developer ID signing/notarization is performed separately for public distribution.
 set -euo pipefail
@@ -13,9 +16,9 @@ source_sha="$(git rev-parse HEAD)"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 [[ -z "$(ls -A "$output")" ]] || { echo "Use an empty output directory" >&2; exit 1; }
-build_dir="${CAMBER_RUNTIME_BUILD_DIR:-$(mktemp -d)}"
+build_dir="${AMBER_RUNTIME_BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$build_dir"
-pnpm -F @camber/mobile-remote embed
+pnpm -F @amber/mobile-remote embed
 for arch in arm64 amd64; do
   name="amber-helper-darwin-$arch"
   GOARCH="$arch" scripts/build-helper.sh "$build_dir/$name" "$version"

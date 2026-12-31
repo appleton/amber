@@ -7,7 +7,7 @@ can inspect when troubleshooting:
 - **Helper** (`amber-helper`): structured `slog` records on stderr, which
   each host captures into its own log below.
 - **Desktop app**: the helper session log under the app's log directory
-  (`camber-helper-<timestamp>.log`, opened by the "Show logs" action).
+  (`amber-helper-<timestamp>.log`, opened by the "Show logs" action).
   Errors reported by the assistant webview and startup diagnostics are appended
   to the same file as `webview-diag:` lines, so webview and helper activity
   interleave chronologically.

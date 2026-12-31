@@ -19,7 +19,7 @@ const config: ConfigArray = ts.config(
     "**/*.test.tsx",
   ]),
   {
-    name: "camber/globals",
+    name: "amber/globals",
     languageOptions: {
       globals: {
         ...globals.browser,

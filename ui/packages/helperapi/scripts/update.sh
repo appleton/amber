@@ -17,7 +17,7 @@ main() {
   done
 
   # Intentionally not using turbo because it doesn't know about changes in the source go files
-  LOCAL_SCHEMA="${schema_url}" pnpm -F @camber/helperapi codegen
+  LOCAL_SCHEMA="${schema_url}" pnpm -F @amber/helperapi codegen
   cleanup
 }
 

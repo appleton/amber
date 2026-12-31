@@ -7,7 +7,7 @@
       "passThroughEnv": [
         "CARGO_BUILD_TARGET",
         "GH_TOKEN",
-        "CAMBER_*",
+        "AMBER_*",
         "TARGET_TRIPLE"
       ]
     },
@@ -17,7 +17,7 @@
       "passThroughEnv": [
         "CARGO_BUILD_TARGET",
         "GH_TOKEN",
-        "CAMBER_*",
+        "AMBER_*",
         "TARGET_TRIPLE"
       ],
       "outputs": [
@@ -40,7 +40,7 @@
       "passThroughEnv": [
         "CARGO_BUILD_TARGET",
         "GH_TOKEN",
-        "CAMBER_*",
+        "AMBER_*",
         "TARGET_TRIPLE"
       ]
     }

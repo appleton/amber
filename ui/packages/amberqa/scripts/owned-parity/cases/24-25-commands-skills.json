@@ -37,7 +37,7 @@
     },
     {
       "action": "call",
-      "method": "camber/control/dispatch",
+      "method": "amber/control/dispatch",
       "params": {
         "command": "skills.list",
         "args": {}

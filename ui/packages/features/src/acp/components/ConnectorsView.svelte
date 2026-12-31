@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import UserMCPServersSection from "./UserMCPServersSection.svelte";
   import DesktopSettingsPanelFrame from "./settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "./settings/SettingsSection.svelte";

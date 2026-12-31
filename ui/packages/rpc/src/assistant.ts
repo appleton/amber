@@ -1,4 +1,4 @@
-import type { ACPNavDidChangeParams, ConversationEventV2 } from "@camber/helperapi/schemas";
+import type { ACPNavDidChangeParams, ConversationEventV2 } from "@amber/helperapi/schemas";
 import type { Messages } from "./generics";
 import type {
   ActiveFileContext,
@@ -35,7 +35,7 @@ export interface Assistant {
   mcpServersDidChange(): void;
   /**
    * The agent server store changed (a settings panel, a default pin, another
-   * surface, or a `camber` CLI action). The webview re-lists the store.
+   * surface, or a `amber` CLI action). The webview re-lists the store.
    */
   acpAgentServersDidChange(): void;
   focusInput(): void;
@@ -44,7 +44,7 @@ export interface Assistant {
   setCurrentConversation(id: string): void;
   /**
    * Remove a project as the desktop sidebar does (`amber projects remove`,
-   * through the helper's camber/desktopApp/removeProject request).
+   * through the helper's amber/desktopApp/removeProject request).
    */
   removeProject(path: string): Promise<void>;
   setKeybindings(keybindings: Keybindings): void;
@@ -77,20 +77,20 @@ type AssistantMessages = Messages<Assistant>;
 export type AssistantMessage = AssistantMessages[keyof AssistantMessages];
 
 export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
-  "camber/conversation/overviewDidChange": "conversationOverviewDidChange",
-  "camber/conversation/agent/didChange": "conversationAgentDidChange",
-  "camber/conversation/debug/didChange": "conversationDebugDidChange",
-  "camber/conversation/didAppend": "conversationDidAppend",
-  "camber/primary/resync": "conversationResyncRequired",
+  "amber/conversation/overviewDidChange": "conversationOverviewDidChange",
+  "amber/conversation/agent/didChange": "conversationAgentDidChange",
+  "amber/conversation/debug/didChange": "conversationDebugDidChange",
+  "amber/conversation/didAppend": "conversationDidAppend",
+  "amber/primary/resync": "conversationResyncRequired",
   // Pushed nav state carries per-conversation liveStatus (working, waiting,
   // unread) — it is how a surface learns about turns started on OTHER
   // surfaces (e.g. a phone remote prompting while the desktop watches).
-  "camber/acpNav/didChange": "acpNavDidChange",
-  "camber/acp/serverDidExit": "acpAgentServerDidExit",
-  "camber/mcpServers/didChange": "mcpServersDidChange",
+  "amber/acpNav/didChange": "acpNavDidChange",
+  "amber/acp/serverDidExit": "acpAgentServerDidExit",
+  "amber/mcpServers/didChange": "mcpServersDidChange",
   // The agent server store changed (any surface, or a CLI action) — the
   // webview re-lists it so agent pickers and settings stay current.
-  "camber/acpNav/agentServersDidChange": "acpAgentServersDidChange",
+  "amber/acpNav/agentServersDidChange": "acpAgentServersDidChange",
 } as const satisfies Record<string, keyof Assistant>;
 
 export function webviewCommandForHelperNotification(
@@ -98,7 +98,7 @@ export function webviewCommandForHelperNotification(
   params?: unknown,
 ): keyof Assistant | undefined {
   // Interactive authentication progress is endpoint-local and has no conversation stream.
-  if (method === "camber/jsonrpc/notify") {
+  if (method === "amber/jsonrpc/notify") {
     const message = record(record(params)?.message);
     return message?.method === "authenticate/update" || message?.method === "_authenticate/update"
       ? "jsonrpcNotify"

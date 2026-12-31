@@ -42,7 +42,7 @@ export async function connectRemoteHost(
       remoteSession,
       responseTarget: events,
       onNotification: (method, params) =>
-        method === "camber/mcpOAuthURL" || composite.handleNotification(method, params),
+        method === "amber/mcpOAuthURL" || composite.handleNotification(method, params),
       onReconnect: () => void composite.reattach().catch((error) => local.reportError(error)),
       onStoreChanged: () => {
         storeChanged.abort();

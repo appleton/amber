@@ -1,9 +1,9 @@
-import { videoMimeType } from "@camber/components/assistant-ui";
+import { videoMimeType } from "@amber/components/assistant-ui";
 import {
   requestDesktopFilePromptChip,
   requestDesktopImageAttachment,
   requestDesktopVideoAttachment,
-} from "@camber/features/acp";
+} from "@amber/features/acp";
 import { onMount } from "svelte";
 
 export interface TauriDragDropCallbacks {

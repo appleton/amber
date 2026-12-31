@@ -1,7 +1,7 @@
-import type { Command } from "@camber/components/editor";
-import { getChips, type ChipNodeAttrs } from "@camber/components/prompt";
-import { basename } from "@camber/lib/path";
-import { generateId } from "@camber/lib/string";
+import type { Command } from "@amber/components/editor";
+import { getChips, type ChipNodeAttrs } from "@amber/components/prompt";
+import { basename } from "@amber/lib/path";
+import { generateId } from "@amber/lib/string";
 import {
   DESKTOP_FILE_PROMPT_CHIP_EVENT,
   type DesktopFilePromptChipEventDetail,

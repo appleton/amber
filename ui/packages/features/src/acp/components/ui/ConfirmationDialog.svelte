@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { modalBackdrop, modalPanel } from "@camber/components";
-  import { Spinner } from "@camber/components/spinner";
+  import { modalBackdrop, modalPanel } from "@amber/components";
+  import { Spinner } from "@amber/components/spinner";
   import { onMount, tick } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import { extractErrorMessage } from "../../errors";

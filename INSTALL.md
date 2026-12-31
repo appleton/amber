@@ -19,7 +19,7 @@ for each surface. The steps below use the releases page directly.
 3. Open the `.dmg` and drag **Amber** to **Applications**.
 4. Launch **Amber** from **Applications**.
 
-If you already have Camber installed, quit it and replace the old app with
+If you already have Amber installed, quit it and replace the old app with
 `Amber.app`. Amber uses the same bundle identifier and reads your existing
 desktop preferences and local data.
 
@@ -91,7 +91,7 @@ The Tauri desktop assistant is the fastest surface to bring up in development
 mode. From the repository root, run:
 
 ```sh
-pnpm -F @camber/desktop-assistant dev
+pnpm -F @amber/desktop-assistant dev
 ```
 
 This launches the Tauri shell with hot reload on the Svelte side and starts a
@@ -108,11 +108,11 @@ scripts/build-helper.sh bin/amber-helper
 To test the helper service, run:
 
 ```sh
-go test -tags=fts5 ./pkg/camber-helper/...
+go test -tags=fts5 ./pkg/amber-helper/...
 ```
 
 For more details, see the
-[amber-helper README](./pkg/camber-helper/README.md).
+[amber-helper README](./pkg/amber-helper/README.md).
 
 ### Run tests
 
@@ -125,15 +125,15 @@ pnpm test
 To run helper tests, run:
 
 ```sh
-go test -tags=fts5 ./pkg/camber-helper/...
+go test -tags=fts5 ./pkg/amber-helper/...
 ```
 
 To run tests for only one package, scope the command to that package:
 
 ```sh
-pnpm -F @camber/desktop-assistant test:unit
-pnpm -F @camber/assistant test:unit
-pnpm -F @camber/desktop-assistant check:types
+pnpm -F @amber/desktop-assistant test:unit
+pnpm -F @amber/assistant test:unit
+pnpm -F @amber/desktop-assistant check:types
 ```
 
 ### Next steps for contributors

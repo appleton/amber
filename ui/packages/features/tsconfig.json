@@ -1,4 +1,4 @@
 {
-  "extends": "@camber/tsconfig/svelte",
+  "extends": "@amber/tsconfig/svelte",
   "include": [".storybook/**/*", "**/*.js", "**/*.ts", "**/*.svelte"]
 }

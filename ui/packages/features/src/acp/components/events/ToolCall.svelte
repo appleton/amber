@@ -5,9 +5,9 @@
   import ToolHeader from "../shared/ToolHeader.svelte";
   import ToolBody from "../shared/ToolBody.svelte";
   import ToolFooter from "../shared/ToolFooter.svelte";
-  import { Boundary } from "@camber/components/boundary";
-  import { HighlightedShellCommand } from "@camber/components/assistant-ui";
-  import { CollapsibleContent } from "@camber/components/collapsible";
+  import { Boundary } from "@amber/components/boundary";
+  import { HighlightedShellCommand } from "@amber/components/assistant-ui";
+  import { CollapsibleContent } from "@amber/components/collapsible";
   import {
     getPermissionDeniedObservation,
     getToolCommand,
@@ -17,7 +17,7 @@
   import { getWrittenFileDiff } from "../shared/toolPaths";
   import { findToolOverride } from "./tool/toolOverrides";
   import type { ToolCall } from "../../types";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
 
   interface Props {
     event: ToolCall;

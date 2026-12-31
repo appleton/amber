@@ -12,10 +12,10 @@ it("delivers a warm attach snapshot before live output and deduplicates its boun
   const emit = vi.fn();
   const terminals = new RemoteTerminals(request, emit, true);
   const write = (seq: number, data: string) =>
-    terminals.notification("camber/remoteTerminal/didWrite", { terminalId: "t", seq, data });
+    terminals.notification("amber/remoteTerminal/didWrite", { terminalId: "t", seq, data });
   write(2, "é");
   const attaching = terminals.reattach();
-  expect(request).toHaveBeenCalledWith("camber/remoteTerminal/attach", {
+  expect(request).toHaveBeenCalledWith("amber/remoteTerminal/attach", {
     sessions: [{ terminalId: "t", sinceSeq: 2 }],
   });
   write(3, "b");

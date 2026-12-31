@@ -3,7 +3,7 @@ import type {
   RemoteHostsApi,
   RemoteHostSetupEvent,
   SshHostSuggestion,
-} from "@camber/features/acp";
+} from "@amber/features/acp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import { projectWorkspaces } from "./projectWorkspaces";

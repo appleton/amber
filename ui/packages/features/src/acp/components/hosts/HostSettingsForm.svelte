@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { untrack } from "svelte";
   import { primaryPillButtonClass } from "../settings/pillButtonStyles";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";

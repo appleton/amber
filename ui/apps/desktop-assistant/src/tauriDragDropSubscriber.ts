@@ -1,4 +1,4 @@
-import type { TauriDragDropCallbacks } from "@camber/assistant/tauri-drag-drop";
+import type { TauriDragDropCallbacks } from "@amber/assistant/tauri-drag-drop";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { readVideoFile } from "./rpc/host";

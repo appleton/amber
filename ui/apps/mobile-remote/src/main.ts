@@ -1,16 +1,16 @@
 import {
   init,
   MobilePanel,
-  type MobileCamberQAInstance,
+  type MobileAmberQAInstance,
   type MobileThemePreference,
-} from "@camber/assistant";
-import { appState } from "@camber/features/acp";
+} from "@amber/assistant";
+import { appState } from "@amber/features/acp";
 import {
   adoptHandoffDeviceToken,
   deviceTokenHandoffHash,
   recoverSession,
   RemoteHost,
-} from "@camber/remote-client";
+} from "@amber/remote-client";
 import { mount } from "svelte";
 
 import "./app.css";
@@ -105,7 +105,7 @@ async function mountApp() {
   // Top-bar identity of the controlled desktop: the name comes from /api/me,
   // the connected flag tracks the socket (immediate, unlike the pill's
   // 10-second grace — a subtle dot can afford to be truthful about blips).
-  // On camberqa worktree helpers, /api/me also carries the worktree identity
+  // On amberqa worktree helpers, /api/me also carries the worktree identity
   // and live slots, shown as the worktree chip and the slot-switch action.
   const hostStatus = createHostStatus();
   void fetch("/api/me", { credentials: "same-origin" })
@@ -115,7 +115,8 @@ async function mountApp() {
         body: {
           hostName?: string;
           homeDirectory?: string;
-          camberqa?: MobileCamberQAInstance;
+          amberqa?: MobileAmberQAInstance;
+          camberqa?: MobileAmberQAInstance;
         } | null,
       ) => {
         if (body?.hostName) hostStatus.name = body.hostName;
@@ -126,8 +127,11 @@ async function mountApp() {
         // getHandoffHash carries this origin's device token to slot jumps so
         // the target origin signs in without re-pairing (localStorage is
         // per-origin; the shared helper state accepts the token everywhere).
-        if (body?.camberqa)
-          hostStatus.camberqa = { ...body.camberqa, getHandoffHash: deviceTokenHandoffHash };
+        if (body?.amberqa || body?.camberqa)
+          hostStatus.amberqa = {
+            ...(body.amberqa ?? body.camberqa!),
+            getHandoffHash: deviceTokenHandoffHash,
+          };
       },
     )
     .catch(() => {});

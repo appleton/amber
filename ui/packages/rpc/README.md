@@ -1,4 +1,4 @@
-# `@camber/rpc`
+# `@amber/rpc`
 
 The contract between three worlds: the editor extension (host), the Svelte
 assistant (webview), and `amber-helper` (local daemon). Types live here
@@ -16,11 +16,11 @@ The helper API is generated from the helper's OpenAPI surface — to refresh
 TypeScript bindings after changing or adding a helper method:
 
 ```sh
-pnpm -F @camber/helperapi codegen
+pnpm -F @amber/helperapi codegen
 ```
 
-Generated files live in [`@camber/helperapi`](../helperapi/README.md);
+Generated files live in [`@amber/helperapi`](../helperapi/README.md);
 don't edit them by hand.
 
 The helper itself, including how to define new JSON-RPC methods, is
-documented in [`pkg/camber-helper`](../../../pkg/camber-helper/README.md).
+documented in [`pkg/amber-helper`](../../../pkg/amber-helper/README.md).

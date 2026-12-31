@@ -5,7 +5,7 @@ import type {
   GitHubPRStatus,
   GitHubPRUrlOutput,
   GitHubWorktreeStatus,
-} from "@camber/helperapi";
+} from "@amber/helperapi";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
 import {
@@ -32,7 +32,7 @@ function normalizeColorMode(value: string | undefined): GitHubColorMode | undefi
 
 export type ACPGithubRepository = ACPGithubRepositoryWriter;
 
-// ACPGithubRepositoryWriter is a thin reactive cache over camber/github/*.
+// ACPGithubRepositoryWriter is a thin reactive cache over amber/github/*.
 // All GitHub I/O happens in the helper; this just holds the latest per-worktree
 // status keyed by path and exposes detail/auth passthroughs for the panel and
 // settings UI. The sidebar drives polling via start().
@@ -116,7 +116,7 @@ export class ACPGithubRepositoryWriter {
 
   setColorMode(mode: GitHubColorMode): void {
     this.colorMode = mode;
-    void this.api.camberAcpNavSetGithubColorMode({ colorMode: mode }).catch(() => {
+    void this.api.amberAcpNavSetGithubColorMode({ colorMode: mode }).catch(() => {
       // Best-effort persistence; the in-memory value still applies this session.
     });
   }
@@ -124,7 +124,7 @@ export class ACPGithubRepositoryWriter {
   // Loads the persisted color mode from the acpNav settings DB. Called on start.
   private async loadColorMode(): Promise<void> {
     try {
-      const result = await this.api.camberAcpNavGetGithubColorMode();
+      const result = await this.api.amberAcpNavGetGithubColorMode();
       const mode = normalizeColorMode(result.colorMode);
       if (mode) this.colorMode = mode;
     } catch {
@@ -157,7 +157,7 @@ export class ACPGithubRepositoryWriter {
     const generation = ++this.generation;
     this.inFlight = targets;
     try {
-      const result = await this.api.camberGithubWorktreeStatuses({ paths: targets });
+      const result = await this.api.amberGithubWorktreeStatuses({ paths: targets });
       if (generation !== this.generation) return; // superseded by a newer refresh
       const next = new Map<string, GitHubWorktreeStatus>();
       for (const entry of result.statuses) {
@@ -228,19 +228,19 @@ export class ACPGithubRepositoryWriter {
   }
 
   async prDetail(path: string): Promise<GitHubPRDetailOutput> {
-    return this.api.camberGithubPrDetail({ path });
+    return this.api.amberGithubPrDetail({ path });
   }
 
   // Resolves the URL to open for a worktree: the PR if it exists, otherwise the
   // create-PR page for the current branch. Empty url => no GitHub remote.
   async prUrl(path: string): Promise<GitHubPRUrlOutput> {
-    return this.api.camberGithubPrUrl({ path });
+    return this.api.amberGithubPrUrl({ path });
   }
 
   // Resolves the full set of GitHub destinations for a path (repo, pulls,
   // issues, current/new PR) for the header dropdown.
   async links(path: string): Promise<GitHubLinksOutput> {
-    return this.api.camberGithubLinks({ path });
+    return this.api.amberGithubLinks({ path });
   }
 
   // Fetches an auth-gated GitHub-hosted image as a data URI (cached), so the
@@ -251,7 +251,7 @@ export class ACPGithubRepositoryWriter {
     if (cached !== undefined) return cached;
     let dataUri = "";
     try {
-      const result = await this.api.camberGithubFetchImage({ url });
+      const result = await this.api.amberGithubFetchImage({ url });
       if (result.ok) dataUri = result.dataUri;
     } catch {
       // leave empty
@@ -261,13 +261,13 @@ export class ACPGithubRepositoryWriter {
   }
 
   async authStatus(): Promise<GitHubAuthStatusOutput> {
-    return this.api.camberGithubAuthStatus();
+    return this.api.amberGithubAuthStatus();
   }
 
   // setToken stores (or clears, when empty) the fallback token, then refreshes
   // so the icon colors reflect the new auth immediately.
   async setToken(token: string): Promise<void> {
-    await this.api.camberGithubSetToken({ token });
+    await this.api.amberGithubSetToken({ token });
     // Force past the inFlight guard so an in-progress poll can't swallow this.
     await this.refresh(undefined, { force: true });
   }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { InfoMessageType } from "@camber/rpc";
+  import { InfoMessageType } from "@amber/rpc";
   import type { Snippet } from "svelte";
   import { extractErrorMessage } from "../errors";
   import { getACPAgentRegistryRepo } from "../features/AgentRegistryRepository.svelte";

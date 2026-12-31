@@ -18,7 +18,7 @@
       {
         name: "piano-composer",
         description: "Compose a piano piece",
-        _meta: { "camber/slash_command_category": "skill" },
+        _meta: { "amber/slash_command_category": "skill" },
       },
     ]}
   >

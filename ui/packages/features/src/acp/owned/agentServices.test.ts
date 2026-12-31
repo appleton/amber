@@ -1,5 +1,5 @@
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
-import type { ConversationAgentStateResult } from "@camber/helperapi/schemas";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
+import type { ConversationAgentStateResult } from "@amber/helperapi/schemas";
 import { get, writable } from "svelte/store";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { agentServerConfigFromRegistryAgent } from "../agentRegistry";
@@ -239,7 +239,7 @@ it.each([true, false])(
       ),
     ).toBe(true);
     expect(new Set(calls.map((c) => c.commandId)).size).toBe(4);
-    expect(jsonrpc).toHaveBeenCalledExactlyOnceWith("camber/mcpServers/setPoolServerDisabled", {
+    expect(jsonrpc).toHaveBeenCalledExactlyOnceWith("amber/mcpServers/setPoolServerDisabled", {
       serverName: "mail",
       disabled: true,
     });
@@ -348,7 +348,7 @@ it("uses the generated helper calls for a pinned default and an owned refresh", 
   onTestFinished(() => appState.set(initial));
   const agents = new ACPAgentRepository(ownedAgentServices);
   const jsonrpcCall = vi.fn(async (method: string, params: object) => {
-    if (method === "camber/app/setAgentDefaultConfigOption") {
+    if (method === "amber/app/setAgentDefaultConfigOption") {
       return {
         applied: true,
         state: {
@@ -362,7 +362,7 @@ it("uses the generated helper calls for a pinned default and an owned refresh", 
         },
       };
     }
-    if (method === "camber/conversation/agent/refreshConfig") {
+    if (method === "amber/conversation/agent/refreshConfig") {
       return {
         ...snapshot(),
         options: [
@@ -386,10 +386,10 @@ it("uses the generated helper calls for a pinned default and an owned refresh", 
   expect(agents.cachedConfigFor("poolside")?.configOptions[0]?.currentValue).toBe("large");
   expect(jsonrpcCall.mock.calls).toEqual([
     [
-      "camber/app/setAgentDefaultConfigOption",
+      "amber/app/setAgentDefaultConfigOption",
       { agentServer: "poolside", optionId: "model", value: "large", pinned: true },
     ],
-    ["camber/conversation/agent/refreshConfig", { agentServer: "poolside", cwd: "/project" }],
+    ["amber/conversation/agent/refreshConfig", { agentServer: "poolside", cwd: "/project" }],
   ]);
 });
 

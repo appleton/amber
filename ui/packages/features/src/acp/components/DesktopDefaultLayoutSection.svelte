@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Tooltip } from "@camber/components/assistant-ui";
-  import Icon, { type IconName } from "@camber/components/icon";
-  import { Switch } from "@camber/components/switch";
+  import { Tooltip } from "@amber/components/assistant-ui";
+  import Icon, { type IconName } from "@amber/components/icon";
+  import { Switch } from "@amber/components/switch";
   import { onMount } from "svelte";
-  import type { SplitNode } from "@camber/splits";
+  import type { SplitNode } from "@amber/splits";
   import {
     clearStoredDefaultDesktopLayout,
     DESKTOP_DEFAULT_LAYOUT_CHANGED_EVENT,

@@ -1,6 +1,6 @@
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import type { ConversationAgentStateResult } from "@camber/helperapi/schemas";
-import type { ACPAgentServers } from "@camber/rpc";
+import type { ConversationAgentStateResult } from "@amber/helperapi/schemas";
+import type { ACPAgentServers } from "@amber/rpc";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACP_AUTH_REQUIRED_ERROR_CODE } from "../authMethods";
@@ -10,15 +10,15 @@ import { ownedAgentServices } from "../owned/agentServices";
 import { ACPAgentRepository } from "./AgentRepository.svelte";
 import { applyDefaultConfigOptions } from "./session/configOptions";
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
   initializeStatefulModule: vi.fn(),
-  camberAcpNavListAgentServers: vi.fn(),
-  camberAcpNavSetAgentServers: vi.fn(),
-  camberAppSetDefaultAgentServer: vi.fn(),
-  camberAppSetAgentDefaultConfigOption: vi.fn(),
-  camberAppInstallAgentServer: vi.fn(),
-  camberAppRemoveAgentServer: vi.fn(),
+  amberAcpNavListAgentServers: vi.fn(),
+  amberAcpNavSetAgentServers: vi.fn(),
+  amberAppSetDefaultAgentServer: vi.fn(),
+  amberAppSetAgentDefaultConfigOption: vi.fn(),
+  amberAppInstallAgentServer: vi.fn(),
+  amberAppRemoveAgentServer: vi.fn(),
 }));
 
 describe("ACPAgentRepository", () => {
@@ -77,8 +77,8 @@ describe("ACPAgentRepository", () => {
   });
 
   it("mirrors a last-used selection into the defaults before the store write lands, then keeps the saved state", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     const initialAgentServers = {
       poolside: { command: "pool", default_config_options: { approvalMode: "agent" } },
@@ -87,11 +87,11 @@ describe("ACPAgentRepository", () => {
       ...state,
       userSettings: { ...state.userSettings, acpAgentServers: initialAgentServers },
     }));
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: initialAgentServers,
     });
     let save: (value: { agentServers: typeof initialAgentServers }) => void = () => {};
-    vi.mocked(camberAcpNavSetAgentServers).mockImplementation(
+    vi.mocked(amberAcpNavSetAgentServers).mockImplementation(
       () =>
         new Promise((resolve) => {
           save = resolve;
@@ -107,7 +107,7 @@ describe("ACPAgentRepository", () => {
     await vi.waitFor(() =>
       expect(repo.defaultConfigOptionsFor("poolside")).toEqual({ approvalMode: "read-only" }),
     );
-    await vi.waitFor(() => expect(camberAcpNavSetAgentServers).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(amberAcpNavSetAgentServers).toHaveBeenCalledOnce());
 
     const savedAgentServers = {
       poolside: { command: "pool", default_config_options: { approvalMode: "read-only" } },
@@ -121,8 +121,8 @@ describe("ACPAgentRepository", () => {
   });
 
   it("restores the previous default when a last-used persist fails", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -133,10 +133,10 @@ describe("ACPAgentRepository", () => {
         ...state,
         userSettings: { ...state.userSettings, acpAgentServers: initialAgentServers },
       }));
-      vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+      vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
         agentServers: initialAgentServers,
       });
-      vi.mocked(camberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
+      vi.mocked(amberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
       const repo = new ACPAgentRepository();
       repo.configureAgentServers(["poolside"], "poolside");
 
@@ -152,8 +152,8 @@ describe("ACPAgentRepository", () => {
   });
 
   it("persists explicit selections as the agent's last-used values, serialized in order", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     // Stateful store double: each list read reflects the previous write, as
     // the helper's does. The persist queue serializes list-then-set round
@@ -161,10 +161,10 @@ describe("ACPAgentRepository", () => {
     let stored: ACPAgentServers = {
       poolside: { command: "pool" },
     };
-    vi.mocked(camberAcpNavListAgentServers).mockImplementation(async () => ({
+    vi.mocked(amberAcpNavListAgentServers).mockImplementation(async () => ({
       agentServers: stored,
     }));
-    vi.mocked(camberAcpNavSetAgentServers).mockImplementation(async (params) => {
+    vi.mocked(amberAcpNavSetAgentServers).mockImplementation(async (params) => {
       stored = params.agentServers as typeof stored;
       return { agentServers: stored };
     });
@@ -195,21 +195,21 @@ describe("ACPAgentRepository", () => {
   }
 
   async function mockInterleavedStore(): Promise<InterleaveStore> {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     const store: InterleaveStore = {
       stored: { poolside: { command: "pool" }, "claude-acp": {} },
       storedDefault: undefined,
       releases: [],
     };
-    vi.mocked(camberAcpNavListAgentServers).mockImplementation(async () => ({
+    vi.mocked(amberAcpNavListAgentServers).mockImplementation(async () => ({
       agentServers: store.stored,
       defaultAgentServer: store.storedDefault,
     }));
     // Each set blocks until the test releases it, committing to the store
     // only then — so the test controls exactly when each write lands.
-    vi.mocked(camberAcpNavSetAgentServers).mockImplementation(
+    vi.mocked(amberAcpNavSetAgentServers).mockImplementation(
       (params) =>
         new Promise((resolve) => {
           store.releases.push(() => {
@@ -273,8 +273,8 @@ describe("ACPAgentRepository", () => {
   });
 
   it("waits for queued default writes with ordered mirrors, each one a single helper operation", async () => {
-    const { camberAppSetAgentDefaultConfigOption, camberAppSetDefaultAgentServer } = await import(
-      "@camber/helperapi"
+    const { amberAppSetAgentDefaultConfigOption, amberAppSetDefaultAgentServer } = await import(
+      "@amber/helperapi"
     );
     const store = await mockInterleavedStore();
     const repo = new ACPAgentRepository();
@@ -285,7 +285,7 @@ describe("ACPAgentRepository", () => {
 
     // The second operation is not even sent until the first has answered.
     await vi.waitFor(() => expect(store.releases).toHaveLength(1));
-    expect(camberAppSetDefaultAgentServer).not.toHaveBeenCalled();
+    expect(amberAppSetDefaultAgentServer).not.toHaveBeenCalled();
     store.releases[0]();
     await vi.waitFor(() => expect(store.releases).toHaveLength(2));
     store.releases[1]();
@@ -293,16 +293,16 @@ describe("ACPAgentRepository", () => {
 
     // The last-used follows carry no pin param: the helper decides, against
     // the store's fresh state, whether a pin blocks them.
-    expect(camberAppSetAgentDefaultConfigOption).toHaveBeenCalledWith({
+    expect(amberAppSetAgentDefaultConfigOption).toHaveBeenCalledWith({
       agentServer: "poolside",
       optionId: "model",
       value: "opus",
     });
-    expect(camberAppSetDefaultAgentServer).toHaveBeenCalledWith({ agentServer: "claude-acp" });
+    expect(amberAppSetDefaultAgentServer).toHaveBeenCalledWith({ agentServer: "claude-acp" });
   });
 
   it("skips the last-used persist when the stored value already matches", async () => {
-    const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
+    const { amberAcpNavSetAgentServers } = await import("@amber/helperapi");
     const repo = new ACPAgentRepository();
     repo.defaultConfigOptionsByAgentServer = { poolside: { model: "opus" } };
 
@@ -310,13 +310,13 @@ describe("ACPAgentRepository", () => {
 
     // Let the persist queue drain before asserting nothing was written.
     await flushMicrotasks();
-    expect(camberAcpNavSetAgentServers).not.toHaveBeenCalled();
+    expect(amberAcpNavSetAgentServers).not.toHaveBeenCalled();
     expect(repo.userConfigSelectionsFor("poolside").get("model")).toBe("opus");
   });
 
   it("records but never persists selections flagged persist: false", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside"], "poolside");
@@ -326,21 +326,21 @@ describe("ACPAgentRepository", () => {
     repo.recordUserConfigSelection("poolside", "permission_mode", "yolo", { persist: false });
 
     await flushMicrotasks();
-    expect(camberAcpNavListAgentServers).not.toHaveBeenCalled();
-    expect(camberAcpNavSetAgentServers).not.toHaveBeenCalled();
+    expect(amberAcpNavListAgentServers).not.toHaveBeenCalled();
+    expect(amberAcpNavSetAgentServers).not.toHaveBeenCalled();
     expect(repo.userConfigSelectionsFor("poolside").get("permission_mode")).toBe("yolo");
   });
 
   it("logs and keeps going when a last-used persist fails", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+      vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
         agentServers: { poolside: { command: "pool" } },
       });
-      vi.mocked(camberAcpNavSetAgentServers)
+      vi.mocked(amberAcpNavSetAgentServers)
         .mockRejectedValueOnce(new Error("save failed"))
         .mockImplementation(async (params) => ({ agentServers: params.agentServers }));
       const repo = new ACPAgentRepository();
@@ -374,8 +374,8 @@ describe("ACPAgentRepository", () => {
   // Stateful store double with pin support: each list read reflects the
   // previous write, and the pin flag serializes Go-style (omitted when false).
   async function mockPinnedStore(initial: PinnedStore["stored"]): Promise<PinnedStore> {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
     const store: PinnedStore = { stored: initial, storedDefault: undefined, storedPinned: false };
     const state = () => ({
@@ -383,8 +383,8 @@ describe("ACPAgentRepository", () => {
       defaultAgentServer: store.storedDefault,
       default_agent_server_pinned: store.storedPinned ? true : undefined,
     });
-    vi.mocked(camberAcpNavListAgentServers).mockImplementation(async () => state());
-    vi.mocked(camberAcpNavSetAgentServers).mockImplementation(async (params) => {
+    vi.mocked(amberAcpNavListAgentServers).mockImplementation(async () => state());
+    vi.mocked(amberAcpNavSetAgentServers).mockImplementation(async (params) => {
       store.stored = params.agentServers as PinnedStore["stored"];
       if (params.defaultAgentServer !== undefined) {
         store.storedDefault = params.defaultAgentServer;
@@ -417,7 +417,7 @@ describe("ACPAgentRepository", () => {
   });
 
   it("pins a config option: one queued write carries the default value and the pin", async () => {
-    const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
+    const { amberAcpNavSetAgentServers } = await import("@amber/helperapi");
     const store = await mockPinnedStore({
       poolside: { command: "pool", default_config_options: { model: "haiku" } },
     });
@@ -434,7 +434,7 @@ describe("ACPAgentRepository", () => {
     expect(store.stored.poolside.default_config_options).toEqual({ model: "opus" });
     expect(store.stored.poolside.pinned_config_options).toEqual(["model"]);
     // The value and the membership landed in ONE set, not two round trips.
-    expect(camberAcpNavSetAgentServers).toHaveBeenCalledTimes(1);
+    expect(amberAcpNavSetAgentServers).toHaveBeenCalledTimes(1);
     expect(repo.isPinnedConfigOption("poolside", "model")).toBe(true);
   });
 
@@ -544,13 +544,13 @@ describe("ACPAgentRepository", () => {
   });
 
   it("restores the optimistic pin mirrors when the persist fails", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: { poolside: { command: "pool" } },
     });
-    vi.mocked(camberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
+    vi.mocked(amberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside"], "poolside");
 
@@ -563,7 +563,7 @@ describe("ACPAgentRepository", () => {
   });
 
   it("skips the last-used follow for a pinned key, read fresh from the store at dequeue", async () => {
-    const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
+    const { amberAcpNavSetAgentServers } = await import("@amber/helperapi");
     const store = await mockPinnedStore({
       poolside: {
         command: "pool",
@@ -590,7 +590,7 @@ describe("ACPAgentRepository", () => {
     await flushMicrotasks();
 
     // Nothing was written: the pinned key keeps its value on disk...
-    expect(camberAcpNavSetAgentServers).not.toHaveBeenCalled();
+    expect(amberAcpNavSetAgentServers).not.toHaveBeenCalled();
     expect(store.stored.poolside.default_config_options).toEqual({ model: "opus" });
     // ...while the in-memory per-run selection still recorded.
     expect(repo.userConfigSelectionsFor("poolside").get("model")).toBe("sonnet");
@@ -607,7 +607,7 @@ describe("ACPAgentRepository", () => {
   });
 
   it("sends pin and unpin through the helper's shared config-option operation", async () => {
-    const { camberAppSetAgentDefaultConfigOption } = await import("@camber/helperapi");
+    const { amberAppSetAgentDefaultConfigOption } = await import("@amber/helperapi");
     await mockPinnedStore({ poolside: { command: "pool" } });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside"], "poolside");
@@ -616,7 +616,7 @@ describe("ACPAgentRepository", () => {
     await repo.unpinDefaultConfigOption("poolside", "model");
     await repo.unpinDefaultConfigOption("poolside", "mode", { clearValue: true });
 
-    expect(vi.mocked(camberAppSetAgentDefaultConfigOption).mock.calls.map(([p]) => p)).toEqual([
+    expect(vi.mocked(amberAppSetAgentDefaultConfigOption).mock.calls.map(([p]) => p)).toEqual([
       { agentServer: "poolside", optionId: "model", value: "opus", pinned: true },
       { agentServer: "poolside", optionId: "model", pinned: false },
       { agentServer: "poolside", optionId: "mode", pinned: false, clearValue: true },
@@ -624,7 +624,7 @@ describe("ACPAgentRepository", () => {
   });
 
   it("restores the pin mirrors when the helper skips a write for an agent no longer configured", async () => {
-    const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
+    const { amberAcpNavSetAgentServers } = await import("@amber/helperapi");
     await mockPinnedStore({ poolside: { command: "pool" } });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside", "gone-acp"], "poolside");
@@ -633,13 +633,13 @@ describe("ACPAgentRepository", () => {
     expect(repo.isPinnedConfigOption("gone-acp", "model")).toBe(true);
     await pending;
 
-    expect(camberAcpNavSetAgentServers).not.toHaveBeenCalled();
+    expect(amberAcpNavSetAgentServers).not.toHaveBeenCalled();
     expect(repo.isPinnedConfigOption("gone-acp", "model")).toBe(false);
     expect(repo.defaultConfigOptionsFor("gone-acp")).toEqual({});
   });
 
   it("installs through the helper's shared operation and mirrors the map it wrote", async () => {
-    const { camberAppInstallAgentServer } = await import("@camber/helperapi");
+    const { amberAppInstallAgentServer } = await import("@amber/helperapi");
     // The helper merged the install into the store's freshest state, so the
     // defaults and pins written there survive, not a stale panel snapshot.
     const written: ACPAgentServers = {
@@ -650,7 +650,7 @@ describe("ACPAgentRepository", () => {
       },
       "codex-acp": { type: "registry", command: "codex" },
     };
-    vi.mocked(camberAppInstallAgentServer).mockResolvedValue({
+    vi.mocked(amberAppInstallAgentServer).mockResolvedValue({
       state: { agentServers: written },
       config: { type: "registry", command: "codex" },
     });
@@ -662,7 +662,7 @@ describe("ACPAgentRepository", () => {
       command: "codex",
     });
 
-    expect(camberAppInstallAgentServer).toHaveBeenCalledWith({
+    expect(amberAppInstallAgentServer).toHaveBeenCalledWith({
       agentServer: "codex-acp",
       config: { type: "registry", command: "codex" },
     });
@@ -672,32 +672,32 @@ describe("ACPAgentRepository", () => {
   });
 
   it("lets the bound helper resolve the registry entry when installing by ID", async () => {
-    const { camberAppInstallAgentServer } = await import("@camber/helperapi");
+    const { amberAppInstallAgentServer } = await import("@amber/helperapi");
     const config = { type: "registry", command: "npx", args: ["-y", "provider"] } as const;
-    vi.mocked(camberAppInstallAgentServer).mockResolvedValue({
+    vi.mocked(amberAppInstallAgentServer).mockResolvedValue({
       state: { agentServers: { provider: { ...config, args: [...config.args] } } },
       config: { ...config, args: [...config.args] },
     });
 
     await new ACPAgentRepository().installAgentServer("provider");
 
-    expect(camberAppInstallAgentServer).toHaveBeenCalledWith({ agentServer: "provider" });
+    expect(amberAppInstallAgentServer).toHaveBeenCalledWith({ agentServer: "provider" });
   });
 
   it("removes through the helper's shared operation and returns what it archived", async () => {
-    const { camberAppRemoveAgentServer } = await import("@camber/helperapi");
+    const { amberAppRemoveAgentServer } = await import("@amber/helperapi");
     const removed = {
       state: {
         agentServers: { poolside: { command: "pool", default_config_options: { model: "opus" } } },
       },
       archived: [{ conversationId: "c1", agentServer: "codex-acp", sessionId: "s1" }],
     };
-    vi.mocked(camberAppRemoveAgentServer).mockResolvedValue(removed);
+    vi.mocked(amberAppRemoveAgentServer).mockResolvedValue(removed);
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside", "codex-acp"], "poolside");
 
     await expect(repo.removeAgentServer("codex-acp")).resolves.toEqual(removed);
-    expect(camberAppRemoveAgentServer).toHaveBeenCalledWith({ agentServer: "codex-acp" });
+    expect(amberAppRemoveAgentServer).toHaveBeenCalledWith({ agentServer: "codex-acp" });
     expect(repo.defaultConfigOptionsFor("poolside")).toEqual({ model: "opus" });
   });
 
@@ -755,14 +755,14 @@ describe("ACPAgentRepository", () => {
     expect(settled).toBe(true);
     expect(store.storedDefault).toBe("claude-acp");
 
-    const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
-    vi.mocked(camberAcpNavSetAgentServers).mockRejectedValueOnce(new Error("disk full"));
+    const { amberAcpNavSetAgentServers } = await import("@amber/helperapi");
+    vi.mocked(amberAcpNavSetAgentServers).mockRejectedValueOnce(new Error("disk full"));
     await expect(repo.unpinDefaultAgentServer()).rejects.toThrow("disk full");
     await expect(repo.agentServersPersistsSettled()).resolves.toBeUndefined();
   });
 
   it("skips a queued last-used agent write when the store's pin was set behind the mirror's back", async () => {
-    const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
+    const { amberAcpNavSetAgentServers } = await import("@amber/helperapi");
     const store = await mockPinnedStore({ poolside: { command: "pool" }, "claude-acp": {} });
     // Another window pinned claude-acp; this repository's mirror never saw
     // it, so the caller-side gate (rememberLastUsedAgent) cannot help.
@@ -775,7 +775,7 @@ describe("ACPAgentRepository", () => {
     const res = await repo.setDefaultAgentServer("poolside");
 
     // Nothing was written: the pinned default stays put on disk...
-    expect(camberAcpNavSetAgentServers).not.toHaveBeenCalled();
+    expect(amberAcpNavSetAgentServers).not.toHaveBeenCalled();
     expect(store.storedDefault).toBe("claude-acp");
     // ...and the stale mirrors heal to the store's fresh state.
     expect(repo.defaultAgentServer).toBe("claude-acp");
@@ -793,13 +793,13 @@ describe("ACPAgentRepository", () => {
   });
 
   it("restores the default-agent mirrors when the pin persist fails", async () => {
-    const { camberAcpNavListAgentServers, camberAcpNavSetAgentServers } = await import(
-      "@camber/helperapi"
+    const { amberAcpNavListAgentServers, amberAcpNavSetAgentServers } = await import(
+      "@amber/helperapi"
     );
-    vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
+    vi.mocked(amberAcpNavListAgentServers).mockResolvedValue({
       agentServers: { poolside: { command: "pool" }, "claude-acp": {} },
     });
-    vi.mocked(camberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
+    vi.mocked(amberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
 
@@ -1341,31 +1341,31 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
-// Test double for the helper's shared camber/app/* agent-server operations
+// Test double for the helper's shared amber/app/* agent-server operations
 // (appcontrol.AgentServers in Go): the same list → modify → set the helper
 // runs atomically, over the mocked store methods, so these tests keep
 // driving the repository's queue against a stateful (and blockable) store.
 async function useFakeAgentServerOps(): Promise<void> {
   const {
-    camberAcpNavListAgentServers,
-    camberAcpNavSetAgentServers,
-    camberAppSetAgentDefaultConfigOption,
-    camberAppSetDefaultAgentServer,
-  } = await import("@camber/helperapi");
-  vi.mocked(camberAppSetDefaultAgentServer).mockImplementation(async (params) => {
-    const state = await camberAcpNavListAgentServers({});
+    amberAcpNavListAgentServers,
+    amberAcpNavSetAgentServers,
+    amberAppSetAgentDefaultConfigOption,
+    amberAppSetDefaultAgentServer,
+  } = await import("@amber/helperapi");
+  vi.mocked(amberAppSetDefaultAgentServer).mockImplementation(async (params) => {
+    const state = await amberAcpNavListAgentServers({});
     if (params.pinned === undefined && state.default_agent_server_pinned === true) {
       return { state, applied: false };
     }
-    const saved = await camberAcpNavSetAgentServers({
+    const saved = await amberAcpNavSetAgentServers({
       agentServers: state.agentServers ?? {},
       ...(params.agentServer === undefined ? {} : { defaultAgentServer: params.agentServer }),
       ...(params.pinned === undefined ? {} : { default_agent_server_pinned: params.pinned }),
     });
     return { state: saved, applied: true };
   });
-  vi.mocked(camberAppSetAgentDefaultConfigOption).mockImplementation(async (params) => {
-    const state = await camberAcpNavListAgentServers({});
+  vi.mocked(amberAppSetAgentDefaultConfigOption).mockImplementation(async (params) => {
+    const state = await amberAcpNavListAgentServers({});
     const current = (state.agentServers ?? {}) as ACPAgentServers;
     const name = params.agentServer || "poolside";
     const base = current[name] ?? (name === "poolside" ? {} : undefined);
@@ -1389,7 +1389,7 @@ async function useFakeAgentServerOps(): Promise<void> {
     const next: ACPAgentServers[string] = { ...rest };
     if (Object.keys(defaults).length > 0) next.default_config_options = defaults;
     if (pinned.length > 0) next.pinned_config_options = pinned;
-    const saved = await camberAcpNavSetAgentServers({
+    const saved = await amberAcpNavSetAgentServers({
       agentServers: { ...current, [name]: next },
     });
     return { state: saved, applied: true };

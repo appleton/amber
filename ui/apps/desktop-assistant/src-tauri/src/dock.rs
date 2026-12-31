@@ -1,7 +1,7 @@
-//! Per-worktree dock identity for camberqa-launched desktop instances.
+//! Per-worktree dock identity for amberqa-launched desktop instances.
 //!
-//! CamberQA supplies the Dock-hover and menu-bar name through
-//! `CAMBERQA_APP_NAME`. Icon selection and tinting live in app_icon.rs.
+//! AmberQA supplies the Dock-hover and menu-bar name through
+//! `AMBERQA_APP_NAME`. Icon selection and tinting live in app_icon.rs.
 
 /// Make the Dock-hover tooltip show the worktree name.
 ///
@@ -22,10 +22,10 @@ pub fn rename_executable_for_dock() {
         use std::os::unix::process::CommandExt;
         use std::process::Command;
 
-        if std::env::var_os("CAMBERQA_DOCK_REEXEC").is_some() {
+        if crate::identity::var_os("AMBERQA_DOCK_REEXEC").is_some() {
             return; // already re-exec'd
         }
-        let name = match std::env::var("CAMBERQA_APP_NAME") {
+        let name = match crate::identity::var("AMBERQA_APP_NAME") {
             Ok(value) if !value.is_empty() => value.replace('/', "-"),
             _ => return,
         };
@@ -47,10 +47,10 @@ pub fn rename_executable_for_dock() {
         }
         let err = Command::new(&link)
             .args(std::env::args_os().skip(1))
-            .env("CAMBERQA_DOCK_REEXEC", "1")
+            .env("AMBERQA_DOCK_REEXEC", "1")
             .exec();
         // exec() only returns on failure; continue with the original image.
-        eprintln!("camberqa: dock re-exec failed: {err}");
+        eprintln!("amberqa: dock re-exec failed: {err}");
     }
 }
 
@@ -63,7 +63,7 @@ pub fn rename_executable_for_dock() {
 pub fn set_process_name() {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(name) = std::env::var("CAMBERQA_APP_NAME") {
+        if let Ok(name) = crate::identity::var("AMBERQA_APP_NAME") {
             if !name.is_empty() {
                 use objc2::runtime::AnyObject;
                 use objc2::{class, msg_send, sel};

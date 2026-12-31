@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import type { ConversationAck, ConversationSubscriptionV2 } from "@camber/helperapi/schemas";
+import type { ConversationAck, ConversationSubscriptionV2 } from "@amber/helperapi/schemas";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { handoffContextText } from "../features/session/handoffContext";
@@ -1806,9 +1806,9 @@ describe("owned session recovery and presentation", () => {
           category: "model",
           currentValue: "luna",
           options: [
-            { value: "luna", name: "Luna", _meta: { "camber/modelEffort": luna } },
-            { value: "astra", name: "Astra", _meta: { "camber/modelEffort": astra } },
-            { value: "none", name: "None", _meta: { "camber/modelEffort": null } },
+            { value: "luna", name: "Luna", _meta: { "amber/modelEffort": luna } },
+            { value: "astra", name: "Astra", _meta: { "amber/modelEffort": astra } },
+            { value: "none", name: "None", _meta: { "amber/modelEffort": null } },
           ],
         },
         luna,

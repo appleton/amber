@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import config from "@camber/vite-config";
+import config from "@amber/vite-config";
 import { defineConfig, mergeConfig } from "vitest/config";
 
 export default defineConfig((env) =>

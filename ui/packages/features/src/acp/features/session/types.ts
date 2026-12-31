@@ -98,7 +98,7 @@ export type ACPSessionSendArgs = [
   content?: ContentBlock[],
   routed?: {
     commandId: string;
-    draftConfig: import("@camber/helperapi/schemas").ConversationDraftConfig;
+    draftConfig: import("@amber/helperapi/schemas").ConversationDraftConfig;
   },
 ];
 

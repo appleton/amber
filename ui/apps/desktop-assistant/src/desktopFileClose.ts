@@ -3,8 +3,8 @@ import {
   DESKTOP_GIT_CHANGED_EVENT,
   type DesktopFileViewerPanelProps,
   type HostScope,
-} from "@camber/features/acp";
-import { getUnknownErrorMessage } from "@camber/lib/errors";
+} from "@amber/features/acp";
+import { getUnknownErrorMessage } from "@amber/lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { promptSaveFile } from "./rpc/host";
@@ -56,7 +56,7 @@ export async function editorWithTimeout<T>(work: Promise<T>): Promise<T> {
 export async function checkEditorForClose(
   path: string,
   session: EditSession,
-  watch: HostScope["api"]["camberEditorWatch"],
+  watch: HostScope["api"]["amberEditorWatch"],
 ) {
   const id = session.neovimID;
   const pending = session.pendingInput;
@@ -97,9 +97,9 @@ export async function confirmInactiveDesktopFileClose(
   session: DesktopFileViewerPanelProps["editSession"],
   setDirty: (dirty: boolean) => void,
   {
-    camberEditorAction,
-    camberEditorWatch,
-  }: Pick<HostScope["api"], "camberEditorAction" | "camberEditorWatch">,
+    amberEditorAction,
+    amberEditorWatch,
+  }: Pick<HostScope["api"], "amberEditorAction" | "amberEditorWatch">,
   writeDraft: (original: string, contents: string) => Promise<void>,
   hostEvents: EventTarget,
 ): Promise<boolean> {
@@ -112,7 +112,7 @@ export async function confirmInactiveDesktopFileClose(
     const id = session.neovimID;
     const pending = session.pendingInput;
     if (id) {
-      const state = await checkEditorForClose(path, session, camberEditorWatch);
+      const state = await checkEditorForClose(path, session, amberEditorWatch);
       if (session.confirmClose !== owner) return false;
       if (typeof state === "boolean") return state;
       setDirty(!!session.draft);
@@ -135,8 +135,8 @@ export async function confirmInactiveDesktopFileClose(
     // the original owner may approve closing the tab after the write.
     async function save() {
       if (id) {
-        await camberEditorAction({ id, action: "save" });
-        const { state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 });
+        await amberEditorAction({ id, action: "save" });
+        const { state } = await amberEditorWatch({ id, revision: 0, textVersion: 0 });
         if (!state || state.modified || state.error) {
           throw new Error(state?.error ?? "The file still has unsaved changes.");
         }

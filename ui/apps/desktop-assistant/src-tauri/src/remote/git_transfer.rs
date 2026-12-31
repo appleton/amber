@@ -23,8 +23,8 @@ use tokio::{
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
-const PREPARE_SOURCE: &str = "camber/acpNav/prepareGitSource";
-pub(super) const PREPARE_DESTINATION: &str = "camber/acpNav/prepareGitDestination";
+const PREPARE_SOURCE: &str = "amber/acpNav/prepareGitSource";
+pub(super) const PREPARE_DESTINATION: &str = "amber/acpNav/prepareGitDestination";
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(90);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -265,7 +265,13 @@ impl Host {
         let result = timeout(PREPARE_TIMEOUT, async {
             if let Some(socket) = rpc {
                 let params = project::with_branch_prefix(app, method, params).await?;
-                prepare_remote(socket, method, params).await
+                prepare_remote(
+                    socket,
+                    method,
+                    params,
+                    matches!(self, Self::Remote(session) if session.legacy_rpc),
+                )
+                .await
             } else {
                 send_helper_request(app, method, params).await
             }
@@ -303,8 +309,10 @@ async fn prepare_remote(
     socket: client::Socket,
     method: &str,
     params: Value,
+    legacy: bool,
 ) -> Result<Value, Error> {
-    let (sender, commands) = mpsc::channel(1);
+    let (sender, commands) = mpsc::channel(2);
+    let _ = sender.try_send(bridge::Command::Namespace(legacy));
     let (_, result) = tokio::join!(
         bridge::run(socket, commands, Duration::from_secs(12), true),
         bridge::call(sender, method.to_owned(), params, false),
@@ -613,23 +621,25 @@ mod tests {
         let params =
             json!({"workspaceId": "checkout", "requestId": "transfer", "expectedCommit": "HEAD"});
         let rpc_server = async {
-            let message = receive(&mut server).await;
-            let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
-            assert_eq!(request["method"], PREPARE_SOURCE);
-            assert_eq!(request["params"], params);
-            status(
-                &mut server,
-                json!({
-                    "jsonrpc": "2.0", "id": request["id"],
-                    "error": {"code": -32601, "message": "method not supported"},
-                }),
-            )
-            .await;
+            for method in [crate::identity::legacy_method(PREPARE_SOURCE)] {
+                let message = receive(&mut server).await;
+                let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                assert_eq!(request["method"], method);
+                assert_eq!(request["params"], params);
+                status(
+                    &mut server,
+                    json!({
+                        "jsonrpc": "2.0", "id": request["id"],
+                        "error": {"code": -32601, "message": "method not supported"},
+                    }),
+                )
+                .await;
+            }
             assert_closed(&mut server).await;
         };
         let (result, _) = timeout(TEST_TIMEOUT, async {
             tokio::join!(
-                prepare_remote(socket, PREPARE_SOURCE, params.clone()),
+                prepare_remote(socket, PREPARE_SOURCE, params.clone(), true),
                 rpc_server
             )
         })

@@ -39,7 +39,7 @@ it.each([
   });
   const image = await screen.findByRole("img");
   expect(image).toHaveAttribute("src", "data:image/png;base64,AAAA");
-  expect(image).toHaveAttribute("data-camber-image-path", path);
+  expect(image).toHaveAttribute("data-amber-image-path", path);
   expect(host.getImageFileData).toHaveBeenCalledExactlyOnceWith(path, true);
   expect(host.openFile).not.toHaveBeenCalled();
   await fireEvent.click(image);

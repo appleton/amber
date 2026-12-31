@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 
 	"github.com/adrg/xdg"
+
+	"github.com/appleton/amber/pkg/common/identity"
 )
 
 // Directory returns the OS abs path for the directory containing user-specific config files.
 // Uses XDG_CONFIG_HOME if set, otherwise defaults to $HOME/.config.
 func Directory() string {
-	configHome := os.Getenv("XDG_CONFIG_HOME")
+	configHome := identity.Getenv("XDG_CONFIG_HOME")
 	if configHome == "" {
 		homeDir, err := os.UserHomeDir()
 		if err == nil {
@@ -20,17 +22,17 @@ func Directory() string {
 	return configHome
 }
 
-// CamberDirectory returns Amber's config directory. Call Migrate before using it.
-func CamberDirectory() string {
+// AmberDirectory returns Amber's config directory. Call Migrate before using it.
+func AmberDirectory() string {
 	return filepath.Join(Directory(), "amber")
 }
 
-// CamberConfigFile returns OS abs to a config file in camber config directory
-func CamberConfigFile(name string) string {
-	return filepath.Join(CamberDirectory(), name)
+// AmberConfigFile returns OS abs to a config file in amber config directory
+func AmberConfigFile(name string) string {
+	return filepath.Join(AmberDirectory(), name)
 }
 
-// StateDirectory returns the path to camber's XDG state directory for data that should
+// StateDirectory returns the path to amber's XDG state directory for data that should
 // persist between application restarts but is not important enough to store in $XDG_DATA_HOME
 // (e.g. logs, history, recently used files).
 //

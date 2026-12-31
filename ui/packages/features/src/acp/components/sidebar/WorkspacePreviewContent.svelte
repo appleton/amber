@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { camberGitStatus, type GitStatusOutput } from "@camber/helperapi";
+  import { amberGitStatus, type GitStatusOutput } from "@amber/helperapi";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
   import { appState } from "../../hostAdapter";
   import { shortenHomeDirectoryInText } from "../../shared/paths";
@@ -28,7 +28,7 @@
     let cancelled = false;
     git = null;
     if (host) return;
-    camberGitStatus({ path: currentPath, view: "summary" })
+    amberGitStatus({ path: currentPath, view: "summary" })
       .then((status) => {
         if (!cancelled) git = status;
       })

@@ -1,8 +1,8 @@
 {
-  "name": "camber",
+  "name": "amber",
   "version": "1.0.0",
   "private": true,
-  "description": "The pnpm root for the camber UI monorepo",
+  "description": "The pnpm root for the amber UI monorepo",
   "type": "module",
   "scripts": {
     "build": "turbo build --affected",
@@ -30,9 +30,9 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "devDependencies": {
-    "@camber/prettier-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
     "@testing-library/jest-dom": "catalog:",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.0",

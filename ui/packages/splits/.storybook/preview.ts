@@ -1,4 +1,4 @@
-import { definePreviewConfig } from "@camber/storybook-config";
+import { definePreviewConfig } from "@amber/storybook-config";
 import "./globals.css";
 
 export default {

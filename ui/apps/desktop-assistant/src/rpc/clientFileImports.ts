@@ -1,7 +1,7 @@
 // Native commands return bytes only for the current clipboard selection or
 // paths from the most recent OS drop into this window. These are client-side
 // user gestures. Workspace RPC never receives a path from the Mac.
-import { INFO_MESSAGE_EVENT, InfoMessageType } from "@camber/rpc";
+import { INFO_MESSAGE_EVENT, InfoMessageType } from "@amber/rpc";
 import { invoke } from "@tauri-apps/api/core";
 import type { RemoteSession } from "./helperBridge";
 
@@ -32,7 +32,7 @@ export async function importDroppedFiles(remoteSession: RemoteSession, events: E
   try {
     const items = await invoke<ImportedFile[]>("take_dropped_file_contents", { remoteSession });
     const consumed = !events.dispatchEvent(
-      new CustomEvent("camber:desktop-client-files", {
+      new CustomEvent("amber:desktop-client-files", {
         cancelable: true,
         detail: items.map(fileFromImport),
       }),

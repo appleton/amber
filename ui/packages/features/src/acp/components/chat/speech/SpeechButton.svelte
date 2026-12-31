@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
-  import { getDisplay } from "@camber/components/providers";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
+  import { getDisplay } from "@amber/components/providers";
   import { onMount } from "svelte";
   import { getKeybindingService, withShortcut } from "../../../../keybindings";
   import { SpeechRecorder } from "./recorder";

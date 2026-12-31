@@ -1,4 +1,4 @@
-import base, { mergeConfigs } from "@camber/vite-config";
+import base, { mergeConfigs } from "@amber/vite-config";
 import { defineConfig } from "vite";
 
 export default defineConfig((env) =>

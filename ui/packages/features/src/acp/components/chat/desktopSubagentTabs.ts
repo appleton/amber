@@ -1,4 +1,4 @@
-import type { Tab, TabID } from "@camber/splits";
+import type { Tab, TabID } from "@amber/splits";
 import { subagentStatusIsRunning } from "../../subagents";
 import type { DesktopTabDescriptor } from "./desktopSplitsCache";
 

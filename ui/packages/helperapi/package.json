@@ -1,5 +1,5 @@
 {
-  "name": "@camber/helperapi",
+  "name": "@amber/helperapi",
   "version": "2.3.53",
   "private": true,
   "repository": {
@@ -48,15 +48,16 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
+    "@amber/lib": "workspace:*",
     "vscode-languageserver-protocol": "^3.17.5"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@total-typescript/ts-reset": "catalog:",
     "eslint": "catalog:",
     "glob": "catalog:",

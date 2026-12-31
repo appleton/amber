@@ -8,7 +8,7 @@ const FETCH_TITLES = new Set(["fetch", "web fetch", "fetch url", "fetch web page
  * Matches fetch tool calls from Codex and Amber ACP so they can render with a
  * dedicated header that surfaces the requested URL.
  *
- * Confirmed shapes (captured live via camberqa):
+ * Confirmed shapes (captured live via amberqa):
  * - Amber: kind "execute", title "web_fetch", rawInput `{ objective, url }`.
  * - Codex: kind "fetch", title "Opening: <url>", rawInput
  *   `{ action: { type: "open_page", url }, query }`. A plain web search arrives

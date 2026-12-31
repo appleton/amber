@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ToolCall } from "../../types";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
   import ToolCallContentRenderer from "./ToolCallContentRenderer.svelte";
-  import { CollapsibleContent } from "@camber/components/collapsible";
+  import { CollapsibleContent } from "@amber/components/collapsible";
 
   interface Props {
     tool: ToolCall;

@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 // Font-size-based zoom for the desktop window.
 //
 // The webview's native zoom hotkeys scale the whole page with a CSS-zoom
@@ -9,7 +10,7 @@
 // spacing follow) plus the chat font variables via the onChange callback.
 // Layout coordinates stay 1:1 with the viewport, so popups stay anchored.
 
-const ZOOM_STORAGE_KEY = "camber-desktop-zoom-level";
+const ZOOM_STORAGE_KEY = "amber-desktop-zoom-level";
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.6;
 const ZOOM_STEP = 0.1;
@@ -27,7 +28,7 @@ function clampZoom(level: number): number {
 }
 
 function readStoredZoom(): number {
-  const raw = Number(localStorage.getItem(ZOOM_STORAGE_KEY));
+  const raw = Number(storedItem(localStorage, ZOOM_STORAGE_KEY));
   return Number.isFinite(raw) && raw > 0 ? clampZoom(raw) : 1;
 }
 

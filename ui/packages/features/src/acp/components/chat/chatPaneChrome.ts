@@ -1,4 +1,4 @@
-import type { AssistantTerminalTab } from "@camber/rpc";
+import type { AssistantTerminalTab } from "@amber/rpc";
 import type {
   AssistantTerminalCommandMode,
   AssistantTerminalPlacement,

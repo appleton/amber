@@ -1,7 +1,7 @@
 <script lang="ts">
   import HostPicker from "./hosts/HostPicker.svelte";
   import type { FederatedComposer } from "./hosts/FederatedWorkspaces.svelte";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { KeyboardShortcutsSection } from "../../keybindings";
   import BadgedIcon from "./BadgedIcon.svelte";
   import { appState } from "../hostAdapter";

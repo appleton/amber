@@ -3,7 +3,7 @@
   import { expect, waitFor } from "storybook/test";
   import DesktopPanel from "./DesktopPanel.svelte";
   import type { ComponentProps } from "svelte";
-  import type { RPCError } from "@camber/rpc/generics";
+  import type { RPCError } from "@amber/rpc/generics";
 
   const { Story } = defineMeta({
     component: DesktopPanel,
@@ -121,15 +121,14 @@
           );
           return "interrupt-and-send-now";
         case "jsonrpc":
-          if (args[0].startsWith("camber/acp/"))
-            throw new Error("Owned shell requested " + args[0]);
+          if (args[0].startsWith("amber/acp/")) throw new Error("Owned shell requested " + args[0]);
           switch (args[0]) {
-            case "camber/conversation/overview":
+            case "amber/conversation/overview":
               return { revision: 1, summaries: [], pending: [], agentStates: [agentState] };
-            case "camber/conversation/agent/state":
-            case "camber/conversation/agent/refreshConfig":
+            case "amber/conversation/agent/state":
+            case "amber/conversation/agent/refreshConfig":
               return agentState;
-            case "camber/conversation/open":
+            case "amber/conversation/open":
               return {
                 binding: cliTurn && args[1].conversationId === cliId ? binding : null,
                 readOnly: false,
@@ -141,7 +140,7 @@
                   capabilities: agentState.capabilities,
                 },
               };
-            case "camber/conversation/subscribeV2": {
+            case "amber/conversation/subscribeV2": {
               const { conversationId, subscriptionId } = args[1];
               subscriptions.set(subscriptionId, conversationId);
               const events =
@@ -167,13 +166,13 @@
                 events,
               };
             }
-            case "camber/conversation/activateSubscription":
-            case "camber/conversation/setPresence":
+            case "amber/conversation/activateSubscription":
+            case "amber/conversation/setPresence":
               return {};
-            case "camber/conversation/unsubscribe":
+            case "amber/conversation/unsubscribe":
               subscriptions.delete(args[1].subscriptionId);
               return {};
-            case "camber/conversation/sendBlocks": {
+            case "amber/conversation/sendBlocks": {
               const { conversationId, commandId, text, content, dispatch } = args[1];
               if (cliTurn) {
                 expect(conversationId).toBe(cliId);
@@ -234,7 +233,7 @@
               }
               return { commandId, seq };
             }
-            case "camber/conversation/cancelTurn": {
+            case "amber/conversation/cancelTurn": {
               const { conversationId, commandId, queuePolicy } = args[1];
               expect(conversationId).toBe(cliId);
               expect(args[1].turnId).toBe(turnId);
@@ -244,18 +243,18 @@
                 seq: append(cliId, "turnEnded", { turnId, status: "cancelled" }),
               };
             }
-            case "camber/acpNav/list":
+            case "amber/acpNav/list":
               return { projects: [], conversations };
-            case "camber/acpNav/listAgentServers":
+            case "amber/acpNav/listAgentServers":
               return {
                 defaultAgentServer: "poolside",
                 agentServers: { poolside: { type: "custom", command: "fixture" } },
               };
-            case "camber/acpNav/createChat":
+            case "amber/acpNav/createChat":
               return { path: "/" };
-            case "camber/acpNav/getConfigCache":
+            case "amber/acpNav/getConfigCache":
               return {};
-            case "camber/getUserConfig":
+            case "amber/getUserConfig":
               return {
                 settingsFilePaths: [],
               };

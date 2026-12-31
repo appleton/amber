@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EnvironmentProvider, LogProvider } from "@camber/components/providers";
+  import { EnvironmentProvider, LogProvider } from "@amber/components/providers";
   import type { ToolCall } from "../../../types";
   import ToolCallComponent from "../ToolCall.svelte";
 

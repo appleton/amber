@@ -2,8 +2,8 @@
   import type { SessionConfigOption, SessionConfigSelectOption } from "@agentclientprotocol/sdk";
   import { mount, unmount } from "svelte";
   import type { Attachment } from "svelte/attachments";
-  import Icon from "@camber/components/icon";
-  import { fuzzyScore } from "@camber/components/assistant-ui";
+  import Icon from "@amber/components/icon";
+  import { fuzzyScore } from "@amber/components/assistant-ui";
   import { getACPChatSessionScope } from "../../../../features/ChatSessionScope.svelte";
   import { getACPAgentRegistryRepo } from "../../../../features/AgentRegistryRepository.svelte";
   import { getACPAgentServersRepo } from "../../../../features/AgentServersRepository.svelte";
@@ -11,7 +11,7 @@
   import { getACPSessionRepo } from "../../../../features/SessionRepository.svelte";
   import { resolveSessionCwd } from "../../../../hostAdapter";
   import { pointerHeadedToRect, type Point } from "../../../../shared/safeTriangle";
-  import { Spinner } from "@camber/components/spinner";
+  import { Spinner } from "@amber/components/spinner";
   import { supportsNativeMenus } from "../../desktopContextMenu";
   import type { NativeMenuIcon } from "../../nativeMenuIcons";
   import { presentNativeMenu, type MenuSpecItem } from "../../../ui/menuSpec";
@@ -48,7 +48,7 @@
     shouldPersistConfigSelection,
     valueDescription,
   } from "./configOptions";
-  import { Badge } from "@camber/components/badge";
+  import { Badge } from "@amber/components/badge";
   import { getHostScope } from "../../../../hostScope";
 
   const host = getHostScope();

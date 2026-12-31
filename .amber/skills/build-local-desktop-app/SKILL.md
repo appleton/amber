@@ -37,7 +37,7 @@ before performing a networked install.
 Build the desktop app's entire Turbo dependency graph before invoking Tauri:
 
 ```sh
-pnpm turbo build:web -F @camber/desktop-assistant --force
+pnpm turbo build:web -F @amber/desktop-assistant --force
 ```
 
 Keep `--force` for a requested fresh build. Require every task to succeed and
@@ -51,8 +51,8 @@ Running only the app's `build:web` script can consume stale shared-package
 Install a helper built from the checkout plus the pinned Whisper sidecar:
 
 ```sh
-env CAMBER_DESKTOP_LOCAL_HELPER=1 \
-  pnpm -F @camber/desktop-assistant download:binaries
+env AMBER_DESKTOP_LOCAL_HELPER=1 \
+  pnpm -F @amber/desktop-assistant download:binaries
 ```
 
 The installer builds the helper from this checkout with `scripts/build-helper.sh`,
@@ -62,7 +62,7 @@ Whisper sidecar if needed.
 Then compile and bundle the desktop app:
 
 ```sh
-pnpm -F @camber/desktop-assistant tauri build
+pnpm -F @amber/desktop-assistant tauri build
 ```
 
 Tauri runs the app-level Vite frontend and isolation build again through its

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon, { type IconName } from "@camber/components/icon";
+  import Icon, { type IconName } from "@amber/components/icon";
   import { systemSymbolDataUri } from "./systemSymbolDataUri";
   import { getHostScope } from "../../hostScope";
 

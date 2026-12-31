@@ -1,4 +1,4 @@
-import * as api from "@camber/helperapi";
+import * as api from "@amber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick, type ComponentProps } from "svelte";
 import { get } from "svelte/store";
@@ -95,7 +95,7 @@ const present = (title: string) =>
   screen.queryByRole("button", { name: new RegExp(`^${title} - `) }) !== null;
 
 afterEach(() => {
-  localStorage.removeItem("camber.desktop.workspaceSlots.v1");
+  localStorage.removeItem("amber.desktop.workspaceSlots.v1");
 });
 
 function remoteModel(localProjects: ACPNavProject[] = []) {
@@ -116,7 +116,7 @@ function remoteModel(localProjects: ACPNavProject[] = []) {
 it("keeps a new workspace first among siblings and only polls Git after checkout", async () => {
   // Leave the initial poll in flight while the checkout finishes.
   const statuses = vi
-    .spyOn(api, "camberGithubWorktreeStatuses")
+    .spyOn(api, "amberGithubWorktreeStatuses")
     .mockReturnValue(new Promise(() => {}));
   try {
     const projects = [
@@ -158,7 +158,7 @@ it("keeps a new workspace first among siblings and only polls Git after checkout
 
 it("assigns the first nine available workspaces, including empty ones, in saved order", async () => {
   localStorage.setItem(
-    "camber.desktop.workspaceSlots.v1",
+    "amber.desktop.workspaceSlots.v1",
     JSON.stringify([[JSON.stringify(["local", "/repo"]), 1]]),
   );
   const onSelectWorkspace = vi.fn();
@@ -196,7 +196,7 @@ it.each([
   "selects a neighbor in saved workspace order when deleting %s without a chat",
   async (path, next) => {
     localStorage.setItem(
-      "camber.desktop.workspaceSlots.v1",
+      "amber.desktop.workspaceSlots.v1",
       JSON.stringify([[JSON.stringify(["local", "/repo"]), 2]]),
     );
     const onSelectWorkspace = vi.fn();

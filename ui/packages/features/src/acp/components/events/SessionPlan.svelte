@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { Checkbox } from "@camber/components/checkbox";
-  import Icon from "@camber/components/icon";
+  import { Checkbox } from "@amber/components/checkbox";
+  import Icon from "@amber/components/icon";
   import { slide } from "svelte/transition";
   import {
     Collapsible,
     CollapsibleContent,
     CollapsibleIndicator,
     CollapsibleTrigger,
-  } from "@camber/components/collapsible";
+  } from "@amber/components/collapsible";
   import type { Plan } from "@agentclientprotocol/sdk";
 
   interface Props {

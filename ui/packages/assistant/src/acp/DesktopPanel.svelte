@@ -38,7 +38,7 @@
     setHostView,
     setWorkspaceActions,
     extractErrorMessage,
-  } from "@camber/features/acp";
+  } from "@amber/features/acp";
   import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
 
   import { SvelteMap } from "svelte/reactivity";
@@ -72,16 +72,16 @@
     onConversationActivityChange?: (active: boolean) => void;
   }
 
-  const DESKTOP_NEW_CONVERSATION_EVENT = "camber:desktop-new-conversation";
-  const DESKTOP_NEW_PROJECT_EVENT = "camber:desktop-new-project";
-  const DESKTOP_OPEN_HOSTS_EVENT = "camber:desktop-open-hosts";
-  const DESKTOP_OPEN_IN_IDE_EVENT = "camber:desktop-open-in-ide";
-  const DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT = "camber:desktop-toggle-left-sidebar";
-  const DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT = "camber:desktop-toggle-right-sidebar";
-  const DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT = "camber:desktop-toggle-bottom-panel";
-  const DESKTOP_NAVIGATE_BACK_EVENT = "camber:desktop-navigate-back";
-  const DESKTOP_NAVIGATE_FORWARD_EVENT = "camber:desktop-navigate-forward";
-  const DESKTOP_NAVIGATION_AVAILABILITY_EVENT = "camber:desktop-navigation-availability";
+  const DESKTOP_NEW_CONVERSATION_EVENT = "amber:desktop-new-conversation";
+  const DESKTOP_NEW_PROJECT_EVENT = "amber:desktop-new-project";
+  const DESKTOP_OPEN_HOSTS_EVENT = "amber:desktop-open-hosts";
+  const DESKTOP_OPEN_IN_IDE_EVENT = "amber:desktop-open-in-ide";
+  const DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT = "amber:desktop-toggle-left-sidebar";
+  const DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT = "amber:desktop-toggle-right-sidebar";
+  const DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT = "amber:desktop-toggle-bottom-panel";
+  const DESKTOP_NAVIGATE_BACK_EVENT = "amber:desktop-navigate-back";
+  const DESKTOP_NAVIGATE_FORWARD_EVENT = "amber:desktop-navigate-forward";
+  const DESKTOP_NAVIGATION_AVAILABILITY_EVENT = "amber:desktop-navigation-availability";
 
   let {
     desktopFileViewerPanel,
@@ -564,28 +564,28 @@
   // on the startup frame: the probe samples every input to the initial-screen
   // gate. Inert on hosts that don't install the globals.
   const startupDiagnostics = globalThis as {
-    __camberStartupDiag?: (event: string, data?: unknown) => void;
-    __camberRegisterStartupProbe?: (name: string, probe: () => unknown) => void;
+    __amberStartupDiag?: (event: string, data?: unknown) => void;
+    __amberRegisterStartupProbe?: (name: string, probe: () => unknown) => void;
   };
-  startupDiagnostics.__camberRegisterStartupProbe?.("initialScreenGate", () =>
+  startupDiagnostics.__amberRegisterStartupProbe?.("initialScreenGate", () =>
     desktop.startupDiagnosticsSnapshot(),
   );
   onMount(() => {
-    startupDiagnostics.__camberStartupDiag?.("desktopPanel.shellInteractive");
+    startupDiagnostics.__amberStartupDiag?.("desktopPanel.shellInteractive");
     onShellInteractive?.();
   });
   let initialScreenSettledNotified = false;
   $effect(() => {
     if (initialScreenSettledNotified || !desktop.initialScreenSettled) return;
     initialScreenSettledNotified = true;
-    startupDiagnostics.__camberStartupDiag?.("desktopPanel.initialScreenSettled");
+    startupDiagnostics.__amberStartupDiag?.("desktopPanel.initialScreenSettled");
     onInitialScreenSettled?.();
   });
   let initialAgentReadyNotified = false;
   $effect(() => {
     if (initialAgentReadyNotified || !desktop.initialAgentReady) return;
     initialAgentReadyNotified = true;
-    startupDiagnostics.__camberStartupDiag?.("desktopPanel.agentReadyForPrompt");
+    startupDiagnostics.__amberStartupDiag?.("desktopPanel.agentReadyForPrompt");
   });
   let activeSplitNavigation = $state<DesktopSplitNavigationLocation>();
   let splitNavigationRequest = $state<DesktopSplitNavigationRequest>();

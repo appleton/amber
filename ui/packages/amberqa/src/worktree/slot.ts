@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { sharedDirectory } from "../compat.js";
 import { isProcessAlive as isManagedProcessAlive, readState } from "../manage/state.js";
 import { type WorktreePorts } from "./shared.js";
 
-const SLOT_DIR = "/tmp/camber-worktree-slots";
+const SLOT_DIR = sharedDirectory("/tmp/amber-worktree-slots", "/tmp/camber-worktree-slots");
 const MAX_SLOTS = 8;
 
 interface SlotLock {
@@ -28,7 +29,7 @@ interface GitWorktreeInfo {
 }
 
 function callerCwd(): string {
-  return process.env.CAMBERQA_CALLER_CWD || process.cwd();
+  return (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd();
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -63,7 +64,7 @@ function getManagedSlotLock(slot: number, currentLock: SlotLock | null): SlotLoc
   const claimedAt = currentLock?.claimedAt ?? new Date().toISOString();
   const id = currentLock?.id ?? `slot-${slot}`;
 
-  for (const service of ["camberqa", "desktop", "desktop-vite", "vite", "mobile-vite"]) {
+  for (const service of ["amberqa", "camberqa", "desktop", "desktop-vite", "vite", "mobile-vite"]) {
     const state = readState(`${service}-s${slot}`);
     if (state && isManagedProcessAlive(state.pid)) {
       return {
@@ -160,7 +161,7 @@ export function detectWorktree(): { id: string; slot: number } | null {
   const envFile = findWorktreeEnv(startDir);
   if (envFile) {
     try {
-      const env: WorktreeEnv = JSON.parse(fs.readFileSync(envFile, "utf-8"));
+      const env: WorktreeEnv = parseWorktreeEnv(fs.readFileSync(envFile, "utf-8"));
       return { id: env.id, slot: env.slot };
     } catch {}
   }
@@ -262,4 +263,11 @@ export function listSlots(): Array<{ slot: number; id: string; pid: number; aliv
 
 export function findWorktreeRoot(): string | null {
   return detectGitWorktreeInfo(callerCwd())?.root ?? null;
+}
+
+export function parseWorktreeEnv(raw: string): WorktreeEnv {
+  const env = JSON.parse(raw);
+  env.ports.amberqa ??= env.ports.camberqa;
+  env.ports.desktopAmberQA ??= env.ports.desktopCamberQA;
+  return env as WorktreeEnv;
 }

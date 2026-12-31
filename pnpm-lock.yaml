@@ -162,7 +162,7 @@ importers:
 
   .:
     devDependencies:
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:ui/config/prettier
       '@testing-library/jest-dom':
@@ -186,25 +186,25 @@ importers:
 
   ui/apps/desktop-assistant:
     dependencies:
-      '@camber/assistant':
+      '@amber/assistant':
         specifier: workspace:*
         version: link:../../packages/assistant
-      '@camber/components':
+      '@amber/components':
         specifier: workspace:*
         version: link:../../packages/components
-      '@camber/features':
+      '@amber/features':
         specifier: workspace:*
         version: link:../../packages/features
-      '@camber/helperapi':
+      '@amber/helperapi':
         specifier: workspace:*
         version: link:../../packages/helperapi
-      '@camber/lib':
+      '@amber/lib':
         specifier: workspace:*
         version: link:../../packages/lib
-      '@camber/remote-client':
+      '@amber/remote-client':
         specifier: workspace:*
         version: link:../../packages/remote-client
-      '@camber/rpc':
+      '@amber/rpc':
         specifier: workspace:*
         version: link:../../packages/rpc
       '@iconify-json/vscode-icons':
@@ -238,22 +238,22 @@ importers:
         specifier: ^11.6.1
         version: 11.6.1
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/svelte-config':
+      '@amber/svelte-config':
         specifier: workspace:*
         version: link:../../config/svelte
-      '@camber/tailwind-config':
+      '@amber/tailwind-config':
         specifier: workspace:*
         version: link:../../config/tailwind
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@tauri-apps/cli':
@@ -283,44 +283,44 @@ importers:
 
   ui/apps/mobile-remote:
     dependencies:
-      '@camber/assistant':
+      '@amber/assistant':
         specifier: workspace:*
         version: link:../../packages/assistant
-      '@camber/components':
+      '@amber/components':
         specifier: workspace:*
         version: link:../../packages/components
-      '@camber/features':
+      '@amber/features':
         specifier: workspace:*
         version: link:../../packages/features
-      '@camber/helperapi':
+      '@amber/helperapi':
         specifier: workspace:*
         version: link:../../packages/helperapi
-      '@camber/lib':
+      '@amber/lib':
         specifier: workspace:*
         version: link:../../packages/lib
-      '@camber/remote-client':
+      '@amber/remote-client':
         specifier: workspace:*
         version: link:../../packages/remote-client
-      '@camber/rpc':
+      '@amber/rpc':
         specifier: workspace:*
         version: link:../../packages/rpc
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/svelte-config':
+      '@amber/svelte-config':
         specifier: workspace:*
         version: link:../../config/svelte
-      '@camber/tailwind-config':
+      '@amber/tailwind-config':
         specifier: workspace:*
         version: link:../../config/tailwind
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       eslint:
@@ -366,10 +366,10 @@ importers:
         specifier: 'catalog:'
         version: 8.56.0(eslint@9.34.0(jiti@2.6.1))(typescript@5.9.3)
     devDependencies:
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
       prettier:
@@ -425,16 +425,16 @@ importers:
         specifier: 'catalog:'
         version: 7.0.3
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../vite
       eslint:
@@ -465,13 +465,13 @@ importers:
         specifier: 'catalog:'
         version: 5.56.6(@typescript-eslint/types@8.56.0)
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
       eslint:
@@ -493,13 +493,13 @@ importers:
         specifier: 'catalog:'
         version: 4.1.16
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
       eslint:
@@ -514,7 +514,7 @@ importers:
 
   ui/config/tsconfig:
     devDependencies:
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../prettier
       prettier:
@@ -575,13 +575,13 @@ importers:
         specifier: 'catalog:'
         version: 3.2.7(@types/debug@4.1.12)(@types/node@24.3.0)(@vitest/browser@3.2.7)(@vitest/ui@3.2.7)(happy-dom@20.10.6)(jiti@2.6.1)(jsdom@27.0.1(postcss@8.5.19))(lightningcss@1.30.2)(tsx@4.20.5)(yaml@2.9.0)
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
       '@types/node':
@@ -605,7 +605,7 @@ importers:
 
   ui/packages/amberqa:
     dependencies:
-      '@camber/assistant':
+      '@amber/assistant':
         specifier: workspace:*
         version: link:../assistant
       diff:
@@ -621,10 +621,10 @@ importers:
         specifier: 'catalog:'
         version: 4.20.5
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
       '@types/diff':
@@ -648,19 +648,19 @@ importers:
 
   ui/packages/assistant:
     dependencies:
-      '@camber/components':
+      '@amber/components':
         specifier: workspace:*
         version: link:../components
-      '@camber/features':
+      '@amber/features':
         specifier: workspace:*
         version: link:../features
-      '@camber/helperapi':
+      '@amber/helperapi':
         specifier: workspace:*
         version: link:../helperapi
-      '@camber/lib':
+      '@amber/lib':
         specifier: workspace:*
         version: link:../lib
-      '@camber/rpc':
+      '@amber/rpc':
         specifier: workspace:*
         version: link:../rpc
       '@melt-ui/svelte':
@@ -700,25 +700,25 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: ^0.28.1
         version: 0.28.1(zod@4.1.12)
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/storybook-config':
+      '@amber/storybook-config':
         specifier: workspace:*
         version: link:../../config/storybook
-      '@camber/svelte-config':
+      '@amber/svelte-config':
         specifier: workspace:*
         version: link:../../config/svelte
-      '@camber/tailwind-config':
+      '@amber/tailwind-config':
         specifier: workspace:*
         version: link:../../config/tailwind
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@chromatic-com/storybook':
@@ -799,13 +799,13 @@ importers:
 
   ui/packages/components:
     dependencies:
-      '@camber/diff':
+      '@amber/diff':
         specifier: workspace:*
         version: link:../diff
-      '@camber/lib':
+      '@amber/lib':
         specifier: workspace:*
         version: link:../lib
-      '@camber/tailwind-config':
+      '@amber/tailwind-config':
         specifier: workspace:*
         version: link:../../config/tailwind
       '@floating-ui/dom':
@@ -899,22 +899,22 @@ importers:
         specifier: ^9.0.1
         version: 9.0.1
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/storybook-config':
+      '@amber/storybook-config':
         specifier: workspace:*
         version: link:../../config/storybook
-      '@camber/svelte-config':
+      '@amber/svelte-config':
         specifier: workspace:*
         version: link:../../config/svelte
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@chromatic-com/storybook':
@@ -1001,7 +1001,7 @@ importers:
 
   ui/packages/diff:
     dependencies:
-      '@camber/lib':
+      '@amber/lib':
         specifier: workspace:*
         version: link:../lib
       diff:
@@ -1011,16 +1011,16 @@ importers:
         specifier: ^1.0.16
         version: 1.0.16
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@vitest/ui':
@@ -1041,16 +1041,16 @@ importers:
 
   ui/packages/dnd:
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       eslint:
@@ -1071,22 +1071,22 @@ importers:
 
   ui/packages/features:
     dependencies:
-      '@camber/components':
+      '@amber/components':
         specifier: workspace:*
         version: link:../components
-      '@camber/dnd':
+      '@amber/dnd':
         specifier: workspace:*
         version: link:../dnd
-      '@camber/helperapi':
+      '@amber/helperapi':
         specifier: workspace:*
         version: link:../helperapi
-      '@camber/lib':
+      '@amber/lib':
         specifier: workspace:*
         version: link:../lib
-      '@camber/rpc':
+      '@amber/rpc':
         specifier: workspace:*
         version: link:../rpc
-      '@camber/splits':
+      '@amber/splits':
         specifier: workspace:*
         version: link:../splits
       '@iconify-json/logos':
@@ -1138,25 +1138,25 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: ^0.28.1
         version: 0.28.1(zod@4.1.12)
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/storybook-config':
+      '@amber/storybook-config':
         specifier: workspace:*
         version: link:../../config/storybook
-      '@camber/svelte-config':
+      '@amber/svelte-config':
         specifier: workspace:*
         version: link:../../config/svelte
-      '@camber/tailwind-config':
+      '@amber/tailwind-config':
         specifier: workspace:*
         version: link:../../config/tailwind
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@chromatic-com/storybook':
@@ -1225,20 +1225,23 @@ importers:
 
   ui/packages/helperapi:
     dependencies:
+      '@amber/lib':
+        specifier: workspace:*
+        version: link:../lib
       vscode-languageserver-protocol:
         specifier: ^3.17.5
         version: 3.17.5
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@total-typescript/ts-reset':
@@ -1275,16 +1278,16 @@ importers:
         specifier: ^2.0.3
         version: 2.0.3
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       eslint:
@@ -1308,20 +1311,23 @@ importers:
 
   ui/packages/remote-client:
     dependencies:
-      '@camber/rpc':
+      '@amber/lib':
+        specifier: workspace:*
+        version: link:../lib
+      '@amber/rpc':
         specifier: workspace:*
         version: link:../rpc
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       eslint:
@@ -1342,7 +1348,7 @@ importers:
 
   ui/packages/rpc:
     dependencies:
-      '@camber/helperapi':
+      '@amber/helperapi':
         specifier: workspace:*
         version: link:../helperapi
       lodash:
@@ -1355,16 +1361,16 @@ importers:
         specifier: ^11.0.3
         version: 11.0.3
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@types/lodash':
@@ -1391,32 +1397,32 @@ importers:
 
   ui/packages/splits:
     dependencies:
-      '@camber/components':
+      '@amber/components':
         specifier: workspace:*
         version: link:../components
       svelte:
         specifier: 'catalog:'
         version: 5.56.6(@typescript-eslint/types@8.56.0)
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/storybook-config':
+      '@amber/storybook-config':
         specifier: workspace:*
         version: link:../../config/storybook
-      '@camber/svelte-config':
+      '@amber/svelte-config':
         specifier: workspace:*
         version: link:../../config/svelte
-      '@camber/tailwind-config':
+      '@amber/tailwind-config':
         specifier: workspace:*
         version: link:../../config/tailwind
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
-      '@camber/vite-config':
+      '@amber/vite-config':
         specifier: workspace:*
         version: link:../../config/vite
       '@chromatic-com/storybook':
@@ -1480,13 +1486,13 @@ importers:
         specifier: ^2.9.0
         version: 2.9.0
     devDependencies:
-      '@camber/eslint-config':
+      '@amber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
-      '@camber/prettier-config':
+      '@amber/prettier-config':
         specifier: workspace:*
         version: link:../../config/prettier
-      '@camber/tsconfig':
+      '@amber/tsconfig':
         specifier: workspace:*
         version: link:../../config/tsconfig
       '@types/node':
@@ -4319,6 +4325,7 @@ packages:
   eslint@9.34.0:
     resolution: {integrity: sha512-RNCHRX5EwdrESy3Jc9o8ie8Bog+PeYvvSR8sDGoZxNFTvZ4dlxUB3WzQ3bQMztFrSRODGrLLj8g6OFuGY/aiQg==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+    deprecated: This version is no longer supported. Please see https://eslint.org/version-support for other options.
     hasBin: true
     peerDependencies:
       jiti: '*'

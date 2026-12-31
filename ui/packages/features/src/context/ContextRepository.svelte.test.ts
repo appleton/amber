@@ -1,4 +1,4 @@
-import type { AttachedUrl } from "@camber/rpc";
+import type { AttachedUrl } from "@amber/rpc";
 import { describe, expect, it } from "vitest";
 import { ContextRepositoryWriter } from "./ContextRepository.svelte";
 

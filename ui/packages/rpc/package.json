@@ -1,8 +1,8 @@
 {
-  "name": "@camber/rpc",
+  "name": "@amber/rpc",
   "version": "2.3.53",
   "private": true,
-  "description": "Inter process communication protocol for camber assistants",
+  "description": "Inter process communication protocol for amber assistants",
   "repository": {
     "url": "https://github.com/appleton/amber"
   },
@@ -52,18 +52,18 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
-    "@camber/helperapi": "workspace:*",
+    "@amber/helperapi": "workspace:*",
     "lodash": "catalog:",
     "luxon": "catalog:",
     "serialize-error": "^11.0.3"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@types/lodash": "catalog:",
     "@types/luxon": "catalog:",
     "eslint": "catalog:",

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { extractErrorMessage } from "../../errors";
   import { inFolder } from "./checkoutPath";
   import type { RemoteWorkspacesApi } from "./remoteHosts";

@@ -1,6 +1,6 @@
-import { getUnknownErrorMessage } from "@camber/lib/errors";
-import { normalize, relative } from "@camber/lib/path";
-import { InfoMessageType } from "@camber/rpc";
+import { getUnknownErrorMessage } from "@amber/lib/errors";
+import { normalize, relative } from "@amber/lib/path";
+import { InfoMessageType } from "@amber/rpc";
 import { get } from "svelte/store";
 import { appState } from "../../hostAdapter";
 import { rpc, type RPCClient } from "../../hostRpc";
@@ -50,10 +50,10 @@ export function desktopRenderedImageTarget(
   const src = image.currentSrc || image.src;
   if (!src) return;
 
-  const path = image.dataset["camberImagePath"]?.trim() || undefined;
+  const path = image.dataset["amberImagePath"]?.trim() || undefined;
   const name =
     (path ? fileNameFromPath(path) : undefined) ||
-    image.dataset["camberImageName"]?.trim() ||
+    image.dataset["amberImageName"]?.trim() ||
     image.alt.trim() ||
     fileNameFromSource(src) ||
     "image";

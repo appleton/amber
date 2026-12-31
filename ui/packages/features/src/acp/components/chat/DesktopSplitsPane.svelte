@@ -3,10 +3,10 @@
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { getWorkspaceActions } from "../hosts/workspaceActions.svelte";
   import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
-  import Icon, { type IconName } from "@camber/components/icon";
-  import { getUnknownErrorMessage } from "@camber/lib/errors";
-  import { basename } from "@camber/lib/path";
-  import { InfoMessageType, type AssistantTerminalTab, type AttachedFile } from "@camber/rpc";
+  import Icon, { type IconName } from "@amber/components/icon";
+  import { getUnknownErrorMessage } from "@amber/lib/errors";
+  import { basename } from "@amber/lib/path";
+  import { InfoMessageType, type AssistantTerminalTab, type AttachedFile } from "@amber/rpc";
   import {
     SplitsController,
     SplitsView,
@@ -17,7 +17,7 @@
     type SplitsDelegate,
     type Tab,
     type TabID,
-  } from "@camber/splits";
+  } from "@amber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
   import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
   import { remoteConversationWorkspace } from "../../navTypes";
@@ -140,13 +140,13 @@
   const hostEvents = desktopHostEvents(host);
   const { appState, rpc, hostId } = host;
 
-  const DESKTOP_CLOSE_TAB_EVENT = "camber:desktop-close-tab";
-  const DESKTOP_REOPEN_CLOSED_TAB_EVENT = "camber:desktop-reopen-closed-tab";
-  const DESKTOP_SELECT_PREVIOUS_TAB_EVENT = "camber:desktop-select-previous-tab";
-  const DESKTOP_SELECT_NEXT_TAB_EVENT = "camber:desktop-select-next-tab";
-  const DESKTOP_SPLIT_RIGHT_EVENT = "camber:desktop-split-right";
-  const DESKTOP_SPLIT_DOWN_EVENT = "camber:desktop-split-down";
-  const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "camber:desktop-save-layout-as-default";
+  const DESKTOP_CLOSE_TAB_EVENT = "amber:desktop-close-tab";
+  const DESKTOP_REOPEN_CLOSED_TAB_EVENT = "amber:desktop-reopen-closed-tab";
+  const DESKTOP_SELECT_PREVIOUS_TAB_EVENT = "amber:desktop-select-previous-tab";
+  const DESKTOP_SELECT_NEXT_TAB_EVENT = "amber:desktop-select-next-tab";
+  const DESKTOP_SPLIT_RIGHT_EVENT = "amber:desktop-split-right";
+  const DESKTOP_SPLIT_DOWN_EVENT = "amber:desktop-split-down";
+  const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "amber:desktop-save-layout-as-default";
   const DESKTOP_LAYOUT_PERSIST_DELAY_MS = 150;
 
   interface Props {

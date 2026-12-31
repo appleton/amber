@@ -1,11 +1,11 @@
 import {
-  camberGitCommit,
-  camberGitDiscard,
-  camberGitStage,
-  camberGitStatus,
-  camberGitUnstage,
+  amberGitCommit,
+  amberGitDiscard,
+  amberGitStage,
+  amberGitStatus,
+  amberGitUnstage,
   type GitStatusOutput,
-} from "@camber/helperapi";
+} from "@amber/helperapi";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -19,16 +19,16 @@ import {
   type DesktopOpenDiffTabEventDetail,
 } from "./desktopCommandPicker";
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberGitCommit: vi.fn(),
-  camberGitDiscard: vi.fn(),
-  camberGitStage: vi.fn(),
-  camberGitStatus: vi.fn(),
-  camberGitUnstage: vi.fn(),
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
+  amberGitCommit: vi.fn(),
+  amberGitDiscard: vi.fn(),
+  amberGitStage: vi.fn(),
+  amberGitStatus: vi.fn(),
+  amberGitUnstage: vi.fn(),
 }));
 
-const statusMock = vi.mocked(camberGitStatus);
+const statusMock = vi.mocked(amberGitStatus);
 
 function gitStatus(): GitStatusOutput {
   return {
@@ -63,10 +63,10 @@ afterAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   statusMock.mockResolvedValue(gitStatus());
-  vi.mocked(camberGitCommit).mockResolvedValue(gitStatus());
-  vi.mocked(camberGitDiscard).mockResolvedValue(gitStatus());
-  vi.mocked(camberGitStage).mockResolvedValue(gitStatus());
-  vi.mocked(camberGitUnstage).mockResolvedValue(gitStatus());
+  vi.mocked(amberGitCommit).mockResolvedValue(gitStatus());
+  vi.mocked(amberGitDiscard).mockResolvedValue(gitStatus());
+  vi.mocked(amberGitStage).mockResolvedValue(gitStatus());
+  vi.mocked(amberGitUnstage).mockResolvedValue(gitStatus());
 });
 
 it("coalesces hidden refreshes and keeps the commit draft when returning to Changes", async () => {

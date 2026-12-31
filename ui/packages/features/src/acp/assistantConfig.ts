@@ -20,7 +20,7 @@ export async function openAssistantConfigFile(host = { appState, rpc }): Promise
     if (!state.homeDirectory) {
       throw new Error("Amber could not determine the location of assistant.json");
     }
-    await host.rpc.openFile(`${state.homeDirectory}/.config/camber/assistant.json`);
+    await host.rpc.openFile(`${state.homeDirectory}/.config/amber/assistant.json`);
     return;
   }
 

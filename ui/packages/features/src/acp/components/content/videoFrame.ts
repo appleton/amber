@@ -4,7 +4,7 @@ export type VideoFrame = Promise<string | undefined>;
 
 // Never open paths supplied by the transcript. A path can also be reused,
 // so key each still by its attachment ID or unique clipboard URI.
-export const VIDEO_PREVIEW_ID = "camber.dev/videoPreviewId";
+export const VIDEO_PREVIEW_ID = "amber.dev/videoPreviewId";
 const sentFrames = new Map<string, VideoFrame>();
 
 export function rememberVideoFrame(key: string, frame: VideoFrame) {

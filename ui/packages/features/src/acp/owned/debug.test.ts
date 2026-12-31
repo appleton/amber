@@ -3,7 +3,7 @@ import type {
   ConversationDebugEntry,
   ConversationDebugReadResult,
   ConversationDebugState,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ACPDumpEntry } from "../debugDump";
 import { buildTrajectoryRows, scopeTrajectoryToConversation } from "../trajectory";

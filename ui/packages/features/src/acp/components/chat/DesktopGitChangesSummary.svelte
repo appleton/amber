@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import DiffLineCount from "./DiffLineCount.svelte";
   import GitBranchTrackingLabel from "./GitBranchTrackingLabel.svelte";
 

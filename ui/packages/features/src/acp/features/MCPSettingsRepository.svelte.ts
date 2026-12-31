@@ -2,7 +2,7 @@ import type {
   AgentSettingsOutput,
   ConversationMCPOperation,
   MCPServerInputs,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { extractErrorMessage, isMethodNotFoundError } from "../errors";
 import { getHostScope } from "../hostScope";
 import type { OwnedAgentServices } from "../owned/agentServices";
@@ -12,11 +12,11 @@ import type { PublicSessionRepository } from "./session/public";
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
 const POOLSIDE_AGENT_SERVER = "poolside";
-const ACP_MCP_SETTINGS_CAPABILITY = "camber/mcp_settings";
-// Helper-side global toggle: writes ~/.config/camber/settings.yaml so a pool
+const ACP_MCP_SETTINGS_CAPABILITY = "amber/mcp_settings";
+// Helper-side global toggle: writes ~/.config/amber/settings.yaml so a pool
 // connector is disabled across all workspaces, not just the active one (which is
 // all the agent's own set_server_disabled does).
-const MCP_SET_POOL_SERVER_DISABLED_METHOD = "camber/mcpServers/setPoolServerDisabled";
+const MCP_SET_POOL_SERVER_DISABLED_METHOD = "amber/mcpServers/setPoolServerDisabled";
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
 export type MCPServerStatus = "ready" | "needs_setup";

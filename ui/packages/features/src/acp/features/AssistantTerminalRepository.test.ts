@@ -1,4 +1,4 @@
-import type { AssistantTerminalTab } from "@camber/rpc";
+import type { AssistantTerminalTab } from "@amber/rpc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initializeStatefulModule, type HostMessageSender } from "../hostRpc";
 import * as hostScope from "../hostScope";
@@ -279,9 +279,9 @@ describe("AssistantTerminalRepositoryWriter", () => {
         placement: "splitRight",
       }),
     );
-    expect(command).toContain("CamberCommandDone");
+    expect(command).toContain("AmberCommandDone");
     expect(command).toContain('"$?"');
-    expect(command).not.toContain("__camber_command_status");
+    expect(command).not.toContain("__amber_command_status");
     expect(command).not.toContain("unset");
     expect(sender).not.toHaveBeenCalled();
 
@@ -306,7 +306,7 @@ describe("AssistantTerminalRepositoryWriter", () => {
       expect(repo.tabs.map((candidate) => candidate.id)).toEqual(["terminal-1"]),
     );
     const command = opener.mock.calls[0]?.[1]?.command;
-    const token = command?.match(/CamberCommandDone=([^:]+):%s/)?.[1];
+    const token = command?.match(/AmberCommandDone=([^:]+):%s/)?.[1];
     expect(opener).toHaveBeenCalledWith(
       "/repo",
       expect.objectContaining({
@@ -318,7 +318,7 @@ describe("AssistantTerminalRepositoryWriter", () => {
     expect(command).toContain('exec "${SHELL:-/bin/sh}"');
     expect(token).toBeTruthy();
 
-    repo.terminalDidWrite("terminal-1", `\x1b]1337;CamberCommandDone=${token}:0\x07`);
+    repo.terminalDidWrite("terminal-1", `\x1b]1337;AmberCommandDone=${token}:0\x07`);
 
     await expect(exit).resolves.toBe(0);
     expect(repo.tabs.map((candidate) => candidate.id)).toEqual(["terminal-1"]);
@@ -412,10 +412,10 @@ describe("AssistantTerminalRepositoryWriter", () => {
       expect(repo.tabs.map((candidate) => candidate.id)).toEqual(["terminal-1"]),
     );
     const command = sender.mock.calls[0][1]?.[1] as string;
-    const token = command.match(/CamberCommandDone=([^:]+):%s/)?.[1];
+    const token = command.match(/AmberCommandDone=([^:]+):%s/)?.[1];
     expect(token).toBeTruthy();
 
-    repo.terminalDidWrite("terminal-1", `\x1b]1337;CamberCommandDone=${token}:7\x07`);
+    repo.terminalDidWrite("terminal-1", `\x1b]1337;AmberCommandDone=${token}:7\x07`);
 
     await expect(exit).resolves.toBe(7);
     expect(repo.buffers["terminal-1"]).toBeUndefined();
@@ -433,7 +433,7 @@ describe("AssistantTerminalRepositoryWriter", () => {
       expect(repo.tabs.map((candidate) => candidate.id)).toEqual(["terminal-1"]),
     );
     const command = sender.mock.calls[0][1]?.[1] as string;
-    const token = command.match(/CamberCommandDone=([^:]+):%s/)?.[1];
+    const token = command.match(/AmberCommandDone=([^:]+):%s/)?.[1];
     expect(token).toBeTruthy();
     expect(sender).toHaveBeenCalledWith("createAssistantTerminal", [
       "/repo",
@@ -445,7 +445,7 @@ describe("AssistantTerminalRepositoryWriter", () => {
       undefined,
     ]);
 
-    repo.terminalDidWrite("terminal-1", `hello\n\x1b]1337;CamberCommandDone=${token}:0\x07`);
+    repo.terminalDidWrite("terminal-1", `hello\n\x1b]1337;AmberCommandDone=${token}:0\x07`);
 
     await expect(exit).resolves.toBe(0);
     expect(onOutput).toHaveBeenCalledWith("hello\n");

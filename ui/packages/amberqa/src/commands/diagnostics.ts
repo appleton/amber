@@ -43,9 +43,13 @@ export function defaultGoDebugPort(slot: number): number {
 }
 
 export function parseDebugGoArgs(args: string[]): { port: number; dlvBinary: string } {
-  const slot = Number.parseInt(process.env.CAMBER_WORKTREE_SLOT || "0", 10) || 0;
+  const slot =
+    Number.parseInt(
+      (process.env.AMBER_WORKTREE_SLOT ?? process.env.CAMBER_WORKTREE_SLOT) || "0",
+      10,
+    ) || 0;
   let port = defaultGoDebugPort(slot);
-  let dlvBinary = process.env.CAMBERQA_DLV_BINARY || "dlv";
+  let dlvBinary = (process.env.AMBERQA_DLV_BINARY ?? process.env.CAMBERQA_DLV_BINARY) || "dlv";
 
   for (let i = 0; i < args.length; i++) {
     switch (args[i]) {
@@ -192,7 +196,7 @@ async function handleDebugGo(args: string[], target: AmberQATarget): Promise<str
     dlvBinary,
     `Delve binary not found: ${dlvBinary}. Install Delve or pass --dlv PATH.`,
   );
-  await target.runBridgeCommand("camberqaDebugGo", [String(port), dlvBinary]);
+  await target.runBridgeCommand("amberqaDebugGo", [String(port), dlvBinary]);
   return [
     `amber-helper restarted under Delve on 127.0.0.1:${port}.`,
     "",
@@ -245,7 +249,7 @@ async function handleProfileRust(args: string[], target: AmberQATarget): Promise
   }
 
   const bridgeTarget = requireDesktopBridgeTarget(target);
-  const result = await bridgeTarget.runBridgeCommand("camberqaProfileRustCpu", [
+  const result = await bridgeTarget.runBridgeCommand("amberqaProfileRustCpu", [
     String(seconds),
     output,
     format,
@@ -262,7 +266,7 @@ async function desktopRuntimeInfo(target: AmberQATarget): Promise<DesktopRuntime
     return await target.getDesktopRuntimeInfo();
   }
   const bridgeTarget = requireDesktopBridgeTarget(target);
-  return JSON.parse(await bridgeTarget.runBridgeCommand("camberqaRuntimeInfo", []));
+  return JSON.parse(await bridgeTarget.runBridgeCommand("amberqaRuntimeInfo", []));
 }
 
 function requireDesktopBridgeTarget(target: AmberQATarget): DesktopBridgeTarget {

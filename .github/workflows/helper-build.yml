@@ -52,7 +52,7 @@ on:
         default: true
 
 env:
-  MOBILE_WEBUI_DIST: pkg/camber-helper/internal/handler/remoteaccess/webui/dist
+  MOBILE_WEBUI_DIST: pkg/amber-helper/internal/handler/remoteaccess/webui/dist
 
 jobs:
   mobile-web:
@@ -70,7 +70,7 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/ui-setup
         with:
-          pnpm_install_args: "--filter @camber/mobile-remote..."
+          pnpm_install_args: "--filter @amber/mobile-remote..."
 
       - name: Build and compress mobile UI
         shell: bash
@@ -78,7 +78,7 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
           set -euo pipefail
-          pnpm --filter @camber/mobile-remote embed
+          pnpm --filter @amber/mobile-remote embed
           test -s "${MOBILE_WEBUI_DIST}/index.html.gz"
 
       - name: Upload embedded mobile UI
@@ -331,16 +331,16 @@ jobs:
           node-version-file: .tool-versions
       - name: Build and test the helper
         env:
-          CAMBER_FIXTURE_HELPER_TEST: "1"
+          AMBER_FIXTURE_HELPER_TEST: "1"
         run: |
           node --test ui/packages/amberqa/scripts/owned-parity/cases/suite.test.mjs
-          export CAMBER_HELPER_BIN="$RUNNER_TEMP/amber-helper"
-          scripts/build-helper.sh "$CAMBER_HELPER_BIN" 0.0.0
-          otool -l "$CAMBER_HELPER_BIN" | grep -E 'minos 14\.4(\.0)?$'
-          "$CAMBER_HELPER_BIN" --help 2>&1 | grep -F "0.0.0 ($(git rev-parse HEAD))"
-          go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run '^Test(Owned|DaemonPairedConversation|DesktopUpgrade|Storage|ServePreparesStorage|Initialize(ConfigDirectoryUpgrades|MigratesDefaultPairingStateBeforeRead|StopsBeforeSeedingWhenConfigMigrationFails|AlwaysElectsConversationWriter)|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
-          go test -tags=fts5 -count=1 ./pkg/camber-helper/internal/handler/acpnav -run '^Test(NewWorktreeAlongsideLegacyWorktree|WorktreeStorage|PrepareWorktree|CreateWorktree|WorktreeBranchCustomPrefix)'
-          go test -tags=fts5 -count=1 -v ./pkg/common/userconfig ./pkg/common/secrets ./pkg/camber-helper/internal/mcp ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
+          export AMBER_HELPER_BIN="$RUNNER_TEMP/amber-helper"
+          scripts/build-helper.sh "$AMBER_HELPER_BIN" 0.0.0
+          otool -l "$AMBER_HELPER_BIN" | grep -E 'minos 14\.4(\.0)?$'
+          "$AMBER_HELPER_BIN" --help 2>&1 | grep -F "0.0.0 ($(git rev-parse HEAD))"
+          go test -tags=fts5,integration -count=1 ./pkg/amber-helper/internal/handler/... ./pkg/amber-cli -run '^Test(Owned|DaemonPairedConversation|DesktopUpgrade|Storage|ServePreparesStorage|Initialize(ConfigDirectoryUpgrades|MigratesDefaultPairingStateBeforeRead|StopsBeforeSeedingWhenConfigMigrationFails|AlwaysElectsConversationWriter)|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
+          go test -tags=fts5 -count=1 ./pkg/amber-helper/internal/handler/acpnav -run '^Test(NewWorktreeAlongsideLegacyWorktree|WorktreeStorage|PrepareWorktree|CreateWorktree|WorktreeBranchCustomPrefix)'
+          go test -tags=fts5 -count=1 -v ./pkg/common/userconfig ./pkg/common/secrets ./pkg/amber-helper/internal/mcp ./pkg/amber-helper/internal/handler/ownedwriter ./pkg/amber-cli/testdata/owned-agent
 
   linux-tests:
     runs-on: ${{ matrix.runner }}
@@ -393,12 +393,12 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/ui-setup
         with:
-          pnpm_install_args: "--filter @camber/mobile-remote..."
+          pnpm_install_args: "--filter @amber/mobile-remote..."
 
       - name: Embed mobile UI
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
-        run: pnpm --filter @camber/mobile-remote embed
+        run: pnpm --filter @amber/mobile-remote embed
 
       - name: Build helper and CLI on Bullseye
         env:

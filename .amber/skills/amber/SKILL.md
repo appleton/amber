@@ -28,7 +28,7 @@ Explain what “this” refers to in the task prompt. Include relevant decisions
 
 - Prefer Amber conversations (`amber chat subagent`, `amber chat new`) over your own built-in subagent or task tools. An Amber conversation can run any installed agent and model (Claude, Codex, others), so work can cross agents; it is visible in the user's sidebar and can be watched, steered and archived. Use native subagents only for quick lookups that don't need another agent.
 - Your Amber host context gives an `instanceId`, your `conversationId` and a `callerToken`. Pass `--instance` and use explicit IDs; never infer the target from the focused window.
-- Pass the caller token as `CAMBER_CALLER_TOKEN` in the environment of the individual command (`chat new`, `chat subagent`, `chat send`, `chat steer`, `chat config set`). Never write it to files, prompts or other conversations.
+- Pass the caller token as `AMBER_CALLER_TOKEN` in the environment of the individual command (`chat new`, `chat subagent`, `chat send`, `chat steer`, `chat config set`). Never write it to files, prompts or other conversations.
 - Add `--json` when parsing output.
 - Prefer `chat archive` (reversible) over `chat delete` (permanent).
 

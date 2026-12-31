@@ -1,4 +1,4 @@
-# @camber/dnd
+# @amber/dnd
 
 Framework-agnostic drag-and-drop primitives built on **pointer events** (not
 the native HTML5 drag-and-drop API).
@@ -22,7 +22,7 @@ framework.
 
 ```svelte
 <script lang="ts">
-  import { reorderable, moveItem, type ReorderDropTarget } from "@camber/dnd";
+  import { reorderable, moveItem, type ReorderDropTarget } from "@amber/dnd";
 
   let items = $state([
     { id: "one", label: "One" },
@@ -68,7 +68,7 @@ framework.
 ## Non-Svelte usage
 
 ```ts
-import { createReorderable } from "@camber/dnd";
+import { createReorderable } from "@amber/dnd";
 
 const handle = createReorderable(containerEl, { onReorder });
 // ...later

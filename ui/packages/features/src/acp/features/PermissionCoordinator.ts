@@ -1,5 +1,5 @@
 import type { PermissionOptionId, SessionId } from "@agentclientprotocol/sdk";
-import type { ConversationPendingApproval } from "@camber/helperapi/schemas";
+import type { ConversationPendingApproval } from "@amber/helperapi/schemas";
 import { SvelteMap } from "svelte/reactivity";
 import { normalizeAgentServerName } from "../agentServers";
 import { ownedApprovalId, type OwnedOverview } from "../owned/overview";

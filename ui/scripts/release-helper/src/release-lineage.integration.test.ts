@@ -108,15 +108,15 @@ describe("managed release lineages", () => {
     git(repo, "tag", "desktop/v0.3.0");
     commit(repo, "Fix a desktop crash (#124)");
 
-    const changelog = renderChangelog(repo, "--version", "0.3.2", "--repository", "example/camber");
+    const changelog = renderChangelog(repo, "--version", "0.3.2", "--repository", "example/amber");
 
     expect(changelog).toContain("## 0.3.2 (Preview)");
     expect(changelog).toContain(
-      "- Fix a desktop crash [(PR #124)](https://github.com/example/camber/pull/124)",
+      "- Fix a desktop crash [(PR #124)](https://github.com/example/amber/pull/124)",
     );
     expect(changelog).toContain("## 0.3.0 (Preview)");
     expect(changelog).toContain(
-      "- Add a desktop improvement [(PR #123)](https://github.com/example/camber/pull/123)",
+      "- Add a desktop improvement [(PR #123)](https://github.com/example/amber/pull/123)",
     );
     expect(changelog).toContain("## 0.2.0");
     expect(changelog).toContain("_Initial release._");
@@ -300,11 +300,11 @@ describe("managed release lineages", () => {
 
   it("ignores malformed metadata outside the active lineage", { timeout: 20_000 }, () => {
     const unrelated = JSON.stringify({
-      kind: "camber-release-lineage",
+      kind: "amber-release-lineage",
       schema: 2,
       product: "desktop",
       tagPrefix: "desktop-shadow",
-      destination: "camber/desktop-shadow",
+      destination: "amber/desktop-shadow",
       version: "0.1.0",
       sourceSha: git(repo, "rev-parse", "HEAD"),
     });
@@ -326,7 +326,7 @@ describe("managed release lineages", () => {
 
   it("rejects malformed metadata inside the active lineage", { timeout: 20_000 }, () => {
     const malformed = JSON.stringify({
-      kind: "camber-release-lineage",
+      kind: "amber-release-lineage",
       schema: 2,
       product: "desktop",
       tagPrefix: "desktop-shadow",

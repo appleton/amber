@@ -1,4 +1,4 @@
-import type { ConversationEventV2, ConversationExternalPayload } from "@camber/helperapi/schemas";
+import type { ConversationEventV2, ConversationExternalPayload } from "@amber/helperapi/schemas";
 import { isRecord } from "./wire";
 
 type Inline<E> = E extends { data: infer D }
@@ -126,7 +126,7 @@ function valid(kind: string, d: Record<string, unknown>): boolean {
       return (
         string(d.method) &&
         isRecord(d.params) &&
-        (!choices(d.method, "session/update", "camber/acp/standard_compaction") ||
+        (!choices(d.method, "session/update", "amber/acp/standard_compaction") ||
           validUpdate(d.params.update))
       );
     case "sessionBound":

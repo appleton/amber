@@ -1,11 +1,11 @@
-import { camberGetUserConfig } from "@camber/helperapi";
+import { amberGetUserConfig } from "@amber/helperapi";
 import type {
   GetSecretOutput,
   ListSecretsOutput,
   SecretSummary,
   UpsertSecretParams,
-} from "@camber/helperapi/schemas";
-import type { HostClient } from "@camber/rpc";
+} from "@amber/helperapi/schemas";
+import type { HostClient } from "@amber/rpc";
 import { PersistedState } from "runed";
 
 type SecretsRPCClient = Pick<
@@ -88,7 +88,7 @@ export class SecretsRepository {
   }
 
   private async requiredSecrets(): Promise<string[]> {
-    const config = await camberGetUserConfig({});
+    const config = await amberGetUserConfig({});
     const secrets = config.sandboxConfig?.secrets;
     return Array.isArray(secrets)
       ? secrets.filter((secret): secret is string => typeof secret === "string")

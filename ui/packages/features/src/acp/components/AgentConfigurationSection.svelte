@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { isFailure, isLoading, isSuccess } from "@camber/lib/async-state";
-  import { type ACPAgentServerConfig, type ACPAgentServers } from "@camber/rpc";
+  import { isFailure, isLoading, isSuccess } from "@amber/lib/async-state";
+  import { type ACPAgentServerConfig, type ACPAgentServers } from "@amber/rpc";
   import { ASSISTANT_CONFIG_DISPLAY_PATH, openAssistantConfigFile } from "../assistantConfig";
   import { registryAgentRequirements, registryAgentRuntimeWarning } from "../agentRequirements";
   import { onMount, tick } from "svelte";
@@ -26,7 +26,7 @@
   import { versionFromConfig } from "../agentVersions";
   import { agentPickerIconProps } from "./chat/menus/config/agentConfig";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { catalogCardClass } from "./settings/catalogCardStyles";
   import SearchField from "./sidebar/SearchField.svelte";
   import {
@@ -112,7 +112,7 @@
       ? nativeEnabled
         ? ASSISTANT_CONFIG_DISPLAY_PATH
         : "~/.config/amber/assistant.json"
-      : "~/.config/camber/assistant.json",
+      : "~/.config/amber/assistant.json",
   );
   let configName = $derived(configPath.split("/").at(-1));
   let configuredAgentServers = $derived(
@@ -248,7 +248,7 @@
 
   async function loadAgentRuntimes(): Promise<void> {
     try {
-      const runtimes = await api.camberAcpNavCheckAgentRuntimes({});
+      const runtimes = await api.amberAcpNavCheckAgentRuntimes({});
       npxAvailable = runtimes.npx.available;
     } catch {
       // Leave availability unknown; the install path reports its own errors.
@@ -290,7 +290,7 @@
     onAgentsChanged?.();
   }
 
-  // Disabling runs the helper's camber/app/removeAgentServer (the camber
+  // Disabling runs the helper's amber/app/removeAgentServer (the amber
   // CLI's agents remove runs the same code): it drops the agent under the
   // helper's agent-server lock, so it cannot race the repository's
   // last-used-default writers, then archives the agent's conversations.
@@ -484,7 +484,7 @@
     }
   }
 
-  // Runs the helper's camber/app/installAgentServer (the camber CLI's agents
+  // Runs the helper's amber/app/installAgentServer (the amber CLI's agents
   // install runs the same code): download and record the agent, then add it
   // to the stored map under the helper's agent-server lock. Returns the map
   // that landed.

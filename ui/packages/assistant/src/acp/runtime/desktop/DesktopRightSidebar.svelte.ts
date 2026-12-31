@@ -1,5 +1,6 @@
+import { storedItem } from "@amber/lib/storage";
 // Owns desktop right-sidebar width persistence and resize gesture state.
-const WIDTH_STORAGE_KEY = "camber.desktop.rightSidebarWidth";
+const WIDTH_STORAGE_KEY = "amber.desktop.rightSidebarWidth";
 const DEFAULT_WIDTH = 360;
 const MIN_WIDTH = 280;
 const MAX_WIDTH = 720;
@@ -63,7 +64,7 @@ export class DesktopRightSidebar {
   };
 
   #getSavedWidth(): number {
-    const value = window.localStorage.getItem(WIDTH_STORAGE_KEY);
+    const value = storedItem(window.localStorage, WIDTH_STORAGE_KEY);
     if (!value) return DEFAULT_WIDTH;
 
     const parsed = Number.parseInt(value, 10);

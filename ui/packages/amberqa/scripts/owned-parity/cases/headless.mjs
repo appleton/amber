@@ -10,9 +10,10 @@ import { assertConsumed, caseIds, readCase, runCase } from "./suite.mjs";
 const repo = fileURLToPath(new URL("../../../../../..", import.meta.url));
 
 async function runHeadless(ids) {
-  const root = mkdtempSync("/tmp/camber-fixture-");
+  const root = mkdtempSync("/tmp/amber-fixture-");
   const build = (env, name, pkg) => {
-    if (process.env[env]) return resolve(process.env[env]);
+    const explicit = process.env[env] ?? process.env[env.replace(/^AMBER/, "CAMBER")];
+    if (explicit) return resolve(explicit);
     const path = join(root, name);
     execFileSync("go", ["build", "-tags=fts5", "-o", path, pkg], {
       cwd: repo,
@@ -20,8 +21,8 @@ async function runHeadless(ids) {
     });
     return path;
   };
-  const fixture = build("CAMBER_OWNED_AGENT_BIN", "agent", "./pkg/camber-cli/testdata/owned-agent");
-  const binary = build("CAMBER_HELPER_BIN", "helper", "./cmd/amber-helper");
+  const fixture = build("AMBER_OWNED_AGENT_BIN", "agent", "./pkg/amber-cli/testdata/owned-agent");
+  const binary = build("AMBER_HELPER_BIN", "helper", "./cmd/amber-helper");
   for (const id of ids) {
     try {
       await runFixture(root, binary, fixture, readCase(id));
@@ -63,7 +64,7 @@ async function runFixture(root, binary, fixture, testCase) {
           "--gate-dir",
           state,
         ],
-        env: { CAMBER_FIXTURE_WORKSPACE: workspace },
+        env: { AMBER_FIXTURE_WORKSPACE: workspace },
       },
     },
   };
@@ -77,13 +78,13 @@ async function runFixture(root, binary, fixture, testCase) {
       XDG_CONFIG_HOME: state,
       XDG_CACHE_HOME: state,
       XDG_STATE_HOME: state,
-      CAMBER_FIXTURE_WORKSPACE: workspace,
-      CAMBER_ASSISTANT_CONFIG_PATH: config,
-      CAMBER_ACP_NAV_DB_PATH: file("nav.db"),
-      CAMBER_CONTROL_DIR: file("control"),
-      CAMBER_INSTANCE_ID: randomUUID(),
-      CAMBER_REMOTE_ACCESS_STATE: file("remote.json"),
-      CAMBER_SHELL_ENV_CACHE_PATH: file("shell.json"),
+      AMBER_FIXTURE_WORKSPACE: workspace,
+      AMBER_ASSISTANT_CONFIG_PATH: config,
+      AMBER_ACP_NAV_DB_PATH: file("nav.db"),
+      AMBER_CONTROL_DIR: file("control"),
+      AMBER_INSTANCE_ID: randomUUID(),
+      AMBER_REMOTE_ACCESS_STATE: file("remote.json"),
+      AMBER_SHELL_ENV_CACHE_PATH: file("shell.json"),
     },
     file("helper.log"),
   );
@@ -102,7 +103,7 @@ async function runFixture(root, binary, fixture, testCase) {
       2,
       "conversation capability missing: " + readFileSync(file("helper.log"), "utf8").slice(-1200),
     );
-    await helper.call("camber/primary/attach", { endpoint: "fixture" });
+    await helper.call("amber/primary/attach", { endpoint: "fixture" });
     await runCase(testCase, { helper, workspace, state, counter, storeId: capability.storeId });
     await helper.call("shutdown", null);
     const code = await helper.close(true);

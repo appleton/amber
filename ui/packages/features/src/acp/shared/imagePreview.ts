@@ -2,4 +2,4 @@ export {
   imageFilePathFromUri,
   isPreviewableImagePath,
   isPreviewableImageUrl,
-} from "@camber/components/assistant-ui";
+} from "@amber/components/assistant-ui";

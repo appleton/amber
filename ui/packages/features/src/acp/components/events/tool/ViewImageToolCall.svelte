@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { imageFilePathFromUri } from "@camber/components/assistant-ui";
-  import Icon from "@camber/components/icon";
+  import { imageFilePathFromUri } from "@amber/components/assistant-ui";
+  import Icon from "@amber/components/icon";
   import Tooltip from "../../ui/Tooltip.svelte";
   import ToolFooter from "../../shared/ToolFooter.svelte";
   import ToolRoot from "../../shared/ToolRoot.svelte";
   import { getReadableFileInfo } from "../../../shared/paths";
   import type { ToolCall } from "../../../types";
   import { getViewImagePreview } from "./viewImageTool";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
   import { getHostScope } from "../../../hostScope";
 
   const { appState, rpc } = getHostScope();
@@ -98,8 +98,8 @@
             class="max-h-80 max-w-full object-contain"
             {src}
             alt={`Viewed image ${fileName}`}
-            data-camber-image-path={path}
-            data-camber-image-name={fileName}
+            data-amber-image-path={path}
+            data-amber-image-name={fileName}
           />
         </button>
       {:else if hostLoadFailed}

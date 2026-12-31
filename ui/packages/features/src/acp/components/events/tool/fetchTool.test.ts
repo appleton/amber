@@ -3,7 +3,7 @@ import type { ToolCall } from "../../../types";
 import { formatFetchUrl, getFetchUrl, isFetchToolCall } from "./fetchTool";
 
 describe("fetch ACP tool override", () => {
-  // Shape captured live from the Amber agent via camberqa.
+  // Shape captured live from the Amber agent via amberqa.
   it("matches Amber web_fetch (kind execute, rawInput.url)", () => {
     const tool = {
       eventKind: "tool_call",
@@ -21,7 +21,7 @@ describe("fetch ACP tool override", () => {
     expect(getFetchUrl(tool)).toBe("https://agentclientprotocol.com/llms.txt");
   });
 
-  // Shape captured live from the Codex agent via camberqa (merged tool_call +
+  // Shape captured live from the Codex agent via amberqa (merged tool_call +
   // tool_call_update): kind "fetch", URL nested under action.
   it("matches Codex open_page (kind fetch, rawInput.action.url)", () => {
     const tool = {

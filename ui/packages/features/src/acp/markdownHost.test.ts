@@ -38,7 +38,7 @@ describe("Markdown host file opening", () => {
       expect(rpc.openPathWithOpener).not.toHaveBeenCalled();
       expect(dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
-          type: "camber:desktop-open-file-tab",
+          type: "amber:desktop-open-file-tab",
           detail: expect.objectContaining({ path }),
         }),
       );
@@ -52,7 +52,7 @@ describe("Markdown host file opening", () => {
     const [{ requestId }] = rpc.showDesktopFileTreeContextMenu.mock.calls[0];
     const reveal = (id: string) =>
       window.dispatchEvent(
-        new CustomEvent("camber:desktop-file-tree-context-menu-action", {
+        new CustomEvent("amber:desktop-file-tree-context-menu-action", {
           detail: { requestId: id, action: "revealInFinder" },
         }),
       );
@@ -87,7 +87,7 @@ describe("Markdown host file opening", () => {
     await markdownHost.openFile?.("/tmp/notes.md", 12);
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: "camber:desktop-open-file-tab",
+        type: "amber:desktop-open-file-tab",
         detail: { path: "/tmp/notes.md", line: 12, column: undefined },
       }),
     );

@@ -1,4 +1,5 @@
-import type { AssistantTerminalTab, AssistantTerminalUpdate } from "@camber/rpc";
+import { storedItem } from "@amber/lib/storage";
+import type { AssistantTerminalTab, AssistantTerminalUpdate } from "@amber/rpc";
 import { createContext } from "svelte";
 import { getHostScope } from "../hostScope";
 import { TerminalOutputStream } from "./terminalOutputStream";
@@ -45,10 +46,10 @@ interface RunCommandAndWaitOptions {
 }
 
 const MAX_BUFFER_LENGTH = 200_000;
-const COMMAND_DONE_PREFIX = "\x1b]1337;CamberCommandDone=";
-const COMMAND_DONE_RE = /\x1b]1337;CamberCommandDone=([^:\x07]+):(\d+)\x07/g;
+const COMMAND_DONE_PREFIX = "\x1b]1337;AmberCommandDone=";
+const COMMAND_DONE_RE = /\x1b]1337;AmberCommandDone=([^:\x07]+):(\d+)\x07/g;
 // Reuse the last pane size so a new shell can lay out its first prompt immediately.
-const LAST_MEASURED_SIZE_STORAGE_KEY = "camber.assistantTerminal.lastMeasuredSize";
+const LAST_MEASURED_SIZE_STORAGE_KEY = "amber.assistantTerminal.lastMeasuredSize";
 
 export interface AssistantTerminalSize {
   cols: number;
@@ -68,7 +69,7 @@ function isValidSize(size: Partial<AssistantTerminalSize> | null | undefined): b
 
 function readStoredMeasuredSize(): AssistantTerminalSize | null {
   try {
-    const raw = globalThis.localStorage?.getItem(LAST_MEASURED_SIZE_STORAGE_KEY);
+    const raw = storedItem(globalThis.localStorage, LAST_MEASURED_SIZE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AssistantTerminalSize>;
     if (!isValidSize(parsed)) return null;
@@ -499,7 +500,7 @@ function commandWithDoneMarker(
     "(",
     command.trim(),
     ")",
-    `printf '\\033]1337;CamberCommandDone=${token}:%s\\007' "$?"`,
+    `printf '\\033]1337;AmberCommandDone=${token}:%s\\007' "$?"`,
   ];
   if (keepAliveAfterCommand) {
     lines.push('exec "${SHELL:-/bin/sh}"');
@@ -510,7 +511,7 @@ function commandWithDoneMarker(
 const [getAssistantTerminalContext, setAssistantTerminalRepositoryContext] =
   createContext<AssistantTerminalRepository>();
 
-const ASSISTANT_TERMINAL_REPOSITORY_GLOBAL = Symbol.for("camber.assistantTerminalRepository");
+const ASSISTANT_TERMINAL_REPOSITORY_GLOBAL = Symbol.for("amber.assistantTerminalRepository");
 
 type AssistantTerminalRepositoryGlobal = typeof globalThis & {
   [ASSISTANT_TERMINAL_REPOSITORY_GLOBAL]?: AssistantTerminalRepositoryWriter;

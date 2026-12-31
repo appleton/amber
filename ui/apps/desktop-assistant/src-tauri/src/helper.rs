@@ -32,8 +32,8 @@ use tauri_plugin_shell::{
 
 const HELPER_SIDECAR: &str = "amber-helper";
 const REPO_ROOT_FROM_CARGO_MANIFEST_DIR: usize = 4;
-const HELPER_JSONRPC_REQUEST_EVENT: &str = "camber:helper-jsonrpc-request";
-const HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT: &str = "camber:helper-jsonrpc-notification-batch";
+const HELPER_JSONRPC_REQUEST_EVENT: &str = "amber:helper-jsonrpc-request";
+const HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT: &str = "amber:helper-jsonrpc-notification-batch";
 const HELPER_NOTIFICATION_QUEUE_CAPACITY: usize = 64;
 const HELPER_NOTIFICATION_BATCH_CAPACITY: usize = 64;
 const HELPER_NOTIFICATION_BATCH_MAX_BYTES: usize = 512 * 1024;
@@ -321,8 +321,8 @@ pub async fn helper_jsonrpc(
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
-    if method.starts_with("camber/primary/") {
-        if method == "camber/primary/detach" {
+    if method.starts_with("amber/primary/") {
+        if method == "amber/primary/detach" {
             if let Some(id) = endpoint {
                 helper.detach_window(window.label(), &id).await?;
                 return Ok(Value::Null);
@@ -330,27 +330,27 @@ pub async fn helper_jsonrpc(
         }
         return Err(HelperJsonRpcError::method_not_found());
     }
-    if method.starts_with("camber/conversation/") {
+    if method.starts_with("amber/conversation/") {
         let id = endpoint.unwrap_or_default();
         if !helper.windows.lock().unwrap().matches(window.label(), &id) {
             return Err(HelperJsonRpcError::transport(
                 "Conversation window has expired",
             ));
         }
-        let reading = if method == "camber/conversation/readPayload" {
+        let reading = if method == "amber/conversation/readPayload" {
             helper.windows.lock().unwrap().start_read(&id, &params)
         } else {
             Vec::new()
         };
         let result = helper
             .send_request(
-                "camber/primary/request",
+                "amber/primary/request",
                 json!({"endpoint":id,"method":method,"params":params}),
             )
             .await;
         let mut windows = helper.windows.lock().unwrap();
         windows.finish_read(reading);
-        if result.is_ok() && method == "camber/conversation/unsubscribe" {
+        if result.is_ok() && method == "amber/conversation/unsubscribe" {
             if let Some(subscription) = params["subscriptionId"].as_str() {
                 windows.stop(&id, subscription);
             }
@@ -397,7 +397,7 @@ pub async fn helper_jsonrpc_notify(
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
-    if method.starts_with("camber/primary/") || method.starts_with("camber/conversation/") {
+    if method.starts_with("amber/primary/") || method.starts_with("amber/conversation/") {
         return Err(HelperJsonRpcError::method_not_found());
     }
     helper.send_notification(&method, params).await
@@ -455,11 +455,11 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
             }
         }
         let attach = helper
-            .send_request("camber/primary/attach", json!({"endpoint":id}))
+            .send_request("amber/primary/attach", json!({"endpoint":id}))
             .await;
         if attach.is_err() || !helper.windows.lock().unwrap().matches(window.label(), &id) {
             let _ = helper
-                .send_request("camber/primary/detach", json!({"endpoint":id}))
+                .send_request("amber/primary/detach", json!({"endpoint":id}))
                 .await;
             attach?;
             return Err(HelperJsonRpcError::transport(
@@ -489,7 +489,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
                     if let Some(old) = old {
                         async_runtime::spawn(async move {
                             let _ = helper
-                                .send_request("camber/primary/detach", json!({"endpoint":old}))
+                                .send_request("amber/primary/detach", json!({"endpoint":old}))
                                 .await;
                         });
                     }
@@ -499,7 +499,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     }
     if let Some(old) = old {
         helper
-            .send_request("camber/primary/detach", json!({"endpoint":old}))
+            .send_request("amber/primary/detach", json!({"endpoint":old}))
             .await?;
     }
     Ok(json!({"endpoint":id,"capability":helper.conversation_capability.get()}))
@@ -719,11 +719,11 @@ impl HelperCommandSpec {
 
     /// Dev builds serve the mobile-remote UI live: the helper proxies UI
     /// traffic to its Vite dev server (slot-offset ports, mirroring
-    /// camberqa's portsForSlot) and falls back to the on-disk bundle, so UI
+    /// amberqa's portsForSlot) and falls back to the on-disk bundle, so UI
     /// changes apply without re-embedding or restarting. Explicit env set by
     /// the launcher wins.
     fn remote_access_dev_env(manifest_dir: &Path) -> Vec<(String, String)> {
-        Self::remote_access_dev_env_with(manifest_dir, |name| std::env::var(name).ok())
+        Self::remote_access_dev_env_with(manifest_dir, |name| crate::identity::var(name).ok())
     }
 
     fn remote_access_dev_env_with(
@@ -731,19 +731,19 @@ impl HelperCommandSpec {
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Vec<(String, String)> {
         let mut env = Vec::new();
-        if lookup("CAMBER_REMOTE_DEV_SERVER").is_none() {
-            let slot = lookup("CAMBER_WORKTREE_SLOT")
+        if lookup("AMBER_REMOTE_DEV_SERVER").is_none() {
+            let slot = lookup("AMBER_WORKTREE_SLOT")
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(0);
             env.push((
-                "CAMBER_REMOTE_DEV_SERVER".to_string(),
+                "AMBER_REMOTE_DEV_SERVER".to_string(),
                 format!("http://127.0.0.1:{}", 5179 + slot * 10),
             ));
         }
-        if lookup("CAMBER_REMOTE_STATIC").is_none() {
+        if lookup("AMBER_REMOTE_STATIC").is_none() {
             if let Some(root) = repo_root(manifest_dir) {
                 env.push((
-                    "CAMBER_REMOTE_STATIC".to_string(),
+                    "AMBER_REMOTE_STATIC".to_string(),
                     root.join("ui/apps/mobile-remote/dist")
                         .to_string_lossy()
                         .into_owned(),
@@ -815,10 +815,10 @@ impl HelperCommandSpec {
             .map(|(_, value)| std::ffi::OsString::from(value))
             .or_else(|| std::env::var_os("PATH"));
         if !self.env.is_empty() {
-            command = command.envs(self.env);
+            command = command.envs(crate::identity::environment(self.env));
         }
         if let Some(state) = app.try_state::<crate::control::ControlState>() {
-            command = command.envs(state.helper_env(helper_path));
+            command = command.envs(crate::identity::environment(state.helper_env(helper_path)));
         }
 
         Ok(command)
@@ -833,7 +833,7 @@ fn repo_root(manifest_dir: &Path) -> Option<PathBuf> {
 }
 
 fn helper_log_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("CAMBER_DESKTOP_HELPER_LOG_FILE") {
+    if let Ok(path) = crate::identity::var("AMBER_DESKTOP_HELPER_LOG_FILE") {
         return Ok(PathBuf::from(path));
     }
 
@@ -846,7 +846,7 @@ fn helper_log_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
         // UTC with millisecond precision so names sort chronologically even
         // across DST changes and same-second relaunches get distinct files.
         format!(
-            "camber-helper-{}.log",
+            "amber-helper-{}.log",
             chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S%.3f")
         )
     });
@@ -856,7 +856,7 @@ fn helper_log_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
 fn prune_helper_session_logs(dir: &Path, keep: usize) {
     // The pre-session-split single log file; delete it so it does not linger
     // forever after the format change.
-    let _ = fs::remove_file(dir.join("camber-helper.log"));
+    let _ = fs::remove_file(dir.join("amber-helper.log"));
 
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -867,7 +867,7 @@ fn prune_helper_session_logs(dir: &Path, keep: usize) {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("camber-helper-") && name.ends_with(".log"))
+                .is_some_and(|name| name.starts_with("amber-helper-") && name.ends_with(".log"))
         })
         .collect();
     // Timestamped names sort lexicographically in chronological order.
@@ -1042,14 +1042,14 @@ fn deliver_primary(
     let endpoint = envelope["endpoint"].as_str().unwrap_or_default();
     let valid = matches!(
         method,
-        "camber/conversation/didAppend"
-            | "camber/primary/resync"
-            | "camber/conversation/debug/didChange"
-            | "camber/jsonrpc/notify"
+        "amber/conversation/didAppend"
+            | "amber/primary/resync"
+            | "amber/conversation/debug/didChange"
+            | "amber/jsonrpc/notify"
     );
     let events = params["events"]
         .as_array()
-        .filter(|_| method == "camber/conversation/didAppend");
+        .filter(|_| method == "amber/conversation/didAppend");
     let is_batch = events.is_some();
     let last_seq = events
         .and_then(|rows| rows.last())
@@ -1057,7 +1057,7 @@ fn deliver_primary(
     let reads = events.map(|rows| BatchReads::new(rows));
     let deadline = reads.as_ref().map(|r| r.deadline.subscribe());
     let subscription = params["subscriptionId"].as_str();
-    let reset = subscription.filter(|_| method == "camber/primary/resync");
+    let reset = subscription.filter(|_| method == "amber/primary/resync");
     let pending = if valid {
         let mut windows = windows.lock().unwrap();
         if let Some(subscription) = reset {
@@ -1118,6 +1118,7 @@ fn deliver_primary(
 }
 
 struct HelperProcess {
+    legacy_protocol: AtomicBool,
     windows: PrimaryWindows,
     conversation_capability: OnceLock<Value>,
     app_handle: AppHandle,
@@ -1142,6 +1143,7 @@ impl HelperProcess {
         let (notification_tx, notification_rx) =
             async_runtime::channel(HELPER_NOTIFICATION_QUEUE_CAPACITY);
         let helper = Arc::new(Self {
+            legacy_protocol: AtomicBool::new(false),
             windows: Default::default(),
             conversation_capability: OnceLock::new(),
             app_handle: app.clone(),
@@ -1180,15 +1182,15 @@ impl HelperProcess {
             },
             "initializationOptions": {
                 "agentServers": {},
-                // The desktop app registers the camber:// URL scheme and
+                // The desktop app registers the amber:// URL scheme and
                 // forwards camber://oauth/callback deep links back to the
-                // helper (camber/mcpOAuthCallback), so OAuth flows may use
+                // helper (amber/mcpOAuthCallback), so OAuth flows may use
                 // the deep-link redirect instead of the loopback server.
                 //
                 // Gated to release builds only. macOS Launch Services routes
-                // camber:// to a bundle by identifier and cannot address a
+                // amber:// to a bundle by identifier and cannot address a
                 // specific dev instance; with several same-identity debug
-                // builds (camberqa worktrees) it delivers the callback to
+                // builds (amberqa worktrees) it delivers the callback to
                 // the wrong process, whose helper has no matching flow. Dev
                 // builds therefore fall back to the 127.0.0.1 loopback flow
                 // for connectors whose provider has a loopback redirect
@@ -1226,7 +1228,7 @@ impl HelperProcess {
             }
             windows.remove(label);
         }
-        self.send_request("camber/primary/detach", json!({"endpoint":id}))
+        self.send_request("amber/primary/detach", json!({"endpoint":id}))
             .await?;
         Ok(())
     }
@@ -1236,7 +1238,7 @@ impl HelperProcess {
         if let Some(target) = target {
             let _ = target.send(json!({"closed":true}));
             let _ = self
-                .send_notification("camber/primary/detach", json!({"endpoint":endpoint}))
+                .send_notification("amber/primary/detach", json!({"endpoint":endpoint}))
                 .await;
         }
     }
@@ -1269,6 +1271,35 @@ impl HelperProcess {
     }
 
     async fn send_request(&self, method: &str, params: Value) -> Result<Value, HelperJsonRpcError> {
+        let canonical = crate::identity::method(method);
+        let legacy = self.legacy_protocol.load(Ordering::Acquire);
+        let wire_method = if legacy {
+            crate::identity::legacy_method(&canonical)
+        } else {
+            canonical.clone()
+        };
+        let mut params = params;
+        crate::identity::protocol(&mut params, legacy);
+        let result = self.send_request_once(&wire_method, params).await;
+        if canonical == Initialize::METHOD {
+            if let Ok(response) = &result {
+                self.legacy_protocol.store(
+                    response
+                        .pointer("/capabilities/experimental/rpcNamespace")
+                        .and_then(Value::as_str)
+                        != Some("amber"),
+                    Ordering::Release,
+                );
+            }
+        }
+        result
+    }
+
+    async fn send_request_once(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, HelperJsonRpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, mut rx) = async_runtime::channel(1);
         self.pending.lock().await.insert(
@@ -1277,7 +1308,7 @@ impl HelperProcess {
                 reply: tx,
                 // The owned shell needs the negotiated capability before it can
                 // acknowledge startup notifications queued prior to initialize.
-                window_request: method.starts_with("camber/primary/")
+                window_request: crate::identity::method(method).starts_with("amber/primary/")
                     || method == Initialize::METHOD,
             },
         );
@@ -1312,6 +1343,14 @@ impl HelperProcess {
         method: &str,
         params: Value,
     ) -> Result<(), HelperJsonRpcError> {
+        let legacy = self.legacy_protocol.load(Ordering::Acquire);
+        let method = if legacy {
+            crate::identity::legacy_method(method)
+        } else {
+            crate::identity::method(method)
+        };
+        let mut params = params;
+        crate::identity::protocol(&mut params, legacy);
         self.write_message(json!({
             "jsonrpc": "2.0",
             "method": method,
@@ -1414,8 +1453,8 @@ impl HelperProcess {
             WorkspaceConfiguration::METHOD => Some(json!([])),
             WorkDoneProgressCreate::METHOD => Some(json!(null)),
             "client/registerCapability" => Some(json!(null)),
-            "camber/searchSymbolDefinitions" => Some(json!({ "defs": [] })),
-            "camber/getDiagnostics" => Some(json!({ "diagnostics": [] })),
+            "amber/searchSymbolDefinitions" => Some(json!({ "defs": [] })),
+            "amber/getDiagnostics" => Some(json!({ "diagnostics": [] })),
             _ => None,
         };
 
@@ -1678,19 +1717,19 @@ fn notification_batch_has_capacity(count: usize, bytes: usize, next_bytes: usize
         && (count == 0 || bytes.saturating_add(next_bytes) <= HELPER_NOTIFICATION_BATCH_MAX_BYTES)
 }
 
-// camber/desktopApp/* are helper -> desktop requests (from camber CLI control
+// amber/desktopApp/* are helper -> desktop requests (from amber CLI control
 // actions) that the webview answers with the app's own functions, e.g.
 // selecting a conversation or removing a project.
 fn should_forward_helper_request(method: &str) -> bool {
-    method.starts_with("camber/desktopApp/")
+    method.starts_with("amber/desktopApp/")
 }
 
 // Conversation appends and interactive login progress belong to a private window endpoint.
 fn should_forward_helper_notification(method: &str) -> bool {
-    method.starts_with("camber/")
+    method.starts_with("amber/")
         && !matches!(
             method,
-            "camber/conversation/didAppend" | "camber/jsonrpc/notify"
+            "amber/conversation/didAppend" | "amber/jsonrpc/notify"
         )
 }
 
@@ -1701,7 +1740,8 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
             CommandEvent::Stdout(bytes) => match framer.push(&bytes) {
                 Ok(messages) => {
                     for mut message in messages {
-                        if message["method"] == "camber/primary/deliver" {
+                        crate::identity::protocol(&mut message, false);
+                        if message["method"] == "amber/primary/deliver" {
                             if let Some(id) = message.get("id").cloned() {
                                 let helper = helper.clone();
                                 let batch = helper
@@ -1890,7 +1930,7 @@ mod tests {
         assert_eq!(spec.cwd, Some(PathBuf::from("/repo")));
         assert!(!spec.sidecar);
         // spec.env comes from remote_access_dev_env, which defers to any
-        // CAMBER_REMOTE_* already present in the ambient environment (as in
+        // AMBER_REMOTE_* already present in the ambient environment (as in
         // shells descended from a running desktop's helper), so the full
         // contents are asserted only in the controlled-lookup tests below.
     }
@@ -1900,18 +1940,18 @@ mod tests {
         let manifest_dir = Path::new("/repo/ui/apps/desktop-assistant/src-tauri");
 
         let env = HelperCommandSpec::remote_access_dev_env_with(manifest_dir, |name| match name {
-            "CAMBER_WORKTREE_SLOT" => Some("3".to_string()),
+            "AMBER_WORKTREE_SLOT" => Some("3".to_string()),
             _ => None,
         });
         assert_eq!(
             env,
             vec![
                 (
-                    "CAMBER_REMOTE_DEV_SERVER".to_string(),
+                    "AMBER_REMOTE_DEV_SERVER".to_string(),
                     "http://127.0.0.1:5209".to_string()
                 ),
                 (
-                    "CAMBER_REMOTE_STATIC".to_string(),
+                    "AMBER_REMOTE_STATIC".to_string(),
                     "/repo/ui/apps/mobile-remote/dist".to_string()
                 ),
             ]
@@ -1919,8 +1959,8 @@ mod tests {
 
         // Launcher-provided env wins: nothing is injected on top of it.
         let env = HelperCommandSpec::remote_access_dev_env_with(manifest_dir, |name| match name {
-            "CAMBER_REMOTE_DEV_SERVER" => Some("http://127.0.0.1:9999".to_string()),
-            "CAMBER_REMOTE_STATIC" => Some("/elsewhere".to_string()),
+            "AMBER_REMOTE_DEV_SERVER" => Some("http://127.0.0.1:9999".to_string()),
+            "AMBER_REMOTE_STATIC" => Some("/elsewhere".to_string()),
             _ => None,
         });
         assert!(env.is_empty());
@@ -1981,15 +2021,13 @@ mod tests {
     #[test]
     fn broadcasts_host_notifications_and_preserves_endpoint_isolation() {
         assert!(!should_forward_helper_notification(
-            "camber/conversation/didAppend"
+            "amber/conversation/didAppend"
         ));
-        assert!(!should_forward_helper_notification("camber/jsonrpc/notify"));
+        assert!(!should_forward_helper_notification("amber/jsonrpc/notify"));
         assert!(should_forward_helper_notification(
-            "camber/acp/serverDidExit"
+            "amber/acp/serverDidExit"
         ));
-        assert!(should_forward_helper_notification(
-            "camber/acpNav/didChange"
-        ));
+        assert!(should_forward_helper_notification("amber/acpNav/didChange"));
         assert!(!should_forward_helper_notification("window/logMessage"));
         assert!(!should_forward_helper_notification(""));
     }
@@ -1997,14 +2035,14 @@ mod tests {
     #[test]
     fn forwards_desktop_app_requests_to_the_webview() {
         assert!(should_forward_helper_request(
-            "camber/desktopApp/openConversation"
+            "amber/desktopApp/openConversation"
         ));
         assert!(should_forward_helper_request(
-            "camber/desktopApp/removeProject"
+            "amber/desktopApp/removeProject"
         ));
-        assert!(!should_forward_helper_request("camber/jsonrpc/request"));
+        assert!(!should_forward_helper_request("amber/jsonrpc/request"));
         assert!(!should_forward_helper_request(
-            "camber/app/archiveConversation"
+            "amber/app/archiveConversation"
         ));
         assert!(!should_forward_helper_request("workspace/configuration"));
     }
@@ -2014,13 +2052,13 @@ mod tests {
         let (tx, _rx) = async_runtime::channel(2);
 
         assert!(tx
-            .try_send(notification("camber/jsonrpc/notify", json!({ "seq": 1 })))
+            .try_send(notification("amber/jsonrpc/notify", json!({ "seq": 1 })))
             .is_ok());
         assert!(tx
-            .try_send(notification("camber/jsonrpc/notify", json!({ "seq": 2 })))
+            .try_send(notification("amber/jsonrpc/notify", json!({ "seq": 2 })))
             .is_ok());
         assert!(tx
-            .try_send(notification("camber/jsonrpc/notify", json!({ "seq": 3 })))
+            .try_send(notification("amber/jsonrpc/notify", json!({ "seq": 3 })))
             .is_err());
     }
 
@@ -2209,7 +2247,7 @@ mod tests {
     }
 
     fn batch_envelope(subscription: &str) -> Value {
-        json!({"endpoint":"one","method":"camber/conversation/didAppend","params":{
+        json!({"endpoint":"one","method":"amber/conversation/didAppend","params":{
             "subscriptionId":subscription,"events":[{"conversationId":"chat","seq":2,"data":{"payloadRef":{"size":100}}}]}})
     }
 
@@ -2233,14 +2271,14 @@ mod tests {
             .is_err());
         let notice = deliver(
             99,
-            json!({"endpoint":"one","method":"camber/jsonrpc/notify","params":{}}),
+            json!({"endpoint":"one","method":"amber/jsonrpc/notify","params":{}}),
         );
         assert_eq!(messages.recv().await.unwrap()["id"], 99);
         windows.lock().unwrap().ack("editor", "one", 99, 1);
         assert!(notice.await.unwrap().is_ok());
         let reset = deliver(
             101,
-            json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"overflow"}}),
+            json!({"endpoint":"one","method":"amber/primary/resync","params":{"subscriptionId":"overflow"}}),
         );
         assert_eq!(
             messages.recv().await.unwrap()["notifications"][0]["params"]["subscriptionId"],
@@ -2335,7 +2373,7 @@ mod tests {
         let reset = tokio::spawn(deliver_primary(
             windows.clone(),
             3,
-            json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"stale"}}),
+            json!({"endpoint":"one","method":"amber/primary/resync","params":{"subscriptionId":"stale"}}),
             keep_window,
         ));
         messages.recv().await.unwrap();
@@ -2371,7 +2409,7 @@ mod tests {
                 .is_err()
         );
         assert!(closed.lock().unwrap().start_read("one", &read).is_empty());
-        let reset = json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"s"}});
+        let reset = json!({"endpoint":"one","method":"amber/primary/resync","params":{"subscriptionId":"s"}});
         let (windows, mut messages) = primary_fixture(false);
         let expired = AtomicBool::new(false);
         let delivery = deliver_primary(windows.clone(), 4, reset, async |endpoint| {
@@ -2456,7 +2494,7 @@ mod tests {
         let dir = temp_log_dir("keeps-newest");
         for i in 0..25 {
             fs::write(
-                dir.join(format!("camber-helper-2026-01-01T00-00-{i:02}.000.log")),
+                dir.join(format!("amber-helper-2026-01-01T00-00-{i:02}.000.log")),
                 "",
             )
             .unwrap();
@@ -2466,10 +2504,10 @@ mod tests {
 
         let names = session_log_names(&dir);
         assert_eq!(names.len(), 19);
-        assert_eq!(names[0], "camber-helper-2026-01-01T00-00-06.000.log");
+        assert_eq!(names[0], "amber-helper-2026-01-01T00-00-06.000.log");
         assert_eq!(
             names.last().unwrap(),
-            "camber-helper-2026-01-01T00-00-24.000.log"
+            "amber-helper-2026-01-01T00-00-24.000.log"
         );
 
         fs::remove_dir_all(dir).unwrap();
@@ -2478,7 +2516,7 @@ mod tests {
     #[test]
     fn prune_removes_the_legacy_single_log_file() {
         let dir = temp_log_dir("legacy");
-        fs::write(dir.join("camber-helper.log"), "old").unwrap();
+        fs::write(dir.join("amber-helper.log"), "old").unwrap();
 
         prune_helper_session_logs(&dir, 19);
 
@@ -2491,16 +2529,16 @@ mod tests {
     fn prune_ignores_unrelated_files_and_small_session_counts() {
         let dir = temp_log_dir("unrelated");
         fs::write(dir.join("other.log"), "").unwrap();
-        fs::write(dir.join("camber-helper-2026-01-01T00-00-00.000.log"), "").unwrap();
-        fs::write(dir.join("camber-helper-2026-01-02T00-00-00.000.log"), "").unwrap();
+        fs::write(dir.join("amber-helper-2026-01-01T00-00-00.000.log"), "").unwrap();
+        fs::write(dir.join("amber-helper-2026-01-02T00-00-00.000.log"), "").unwrap();
 
         prune_helper_session_logs(&dir, 19);
 
         assert_eq!(
             session_log_names(&dir),
             vec![
-                "camber-helper-2026-01-01T00-00-00.000.log",
-                "camber-helper-2026-01-02T00-00-00.000.log",
+                "amber-helper-2026-01-01T00-00-00.000.log",
+                "amber-helper-2026-01-02T00-00-00.000.log",
                 "other.log",
             ]
         );

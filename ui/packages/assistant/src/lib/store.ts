@@ -3,9 +3,9 @@
  * @description This module is written in a legacy style. Do not copy it. Instead, use repositories to manage state and persistence. Refer to ui/README.md for more.
  */
 
-import type { ColorTheme, FileIconTheme } from "@camber/components/providers";
-import { normalize } from "@camber/lib/path";
-import type { Configuration, Keybindings, Language, WorkspaceFolder } from "@camber/rpc";
+import type { ColorTheme, FileIconTheme } from "@amber/components/providers";
+import { normalize } from "@amber/lib/path";
+import type { Configuration, Keybindings, Language, WorkspaceFolder } from "@amber/rpc";
 import { type Updater, writable, type Writable } from "svelte/store";
 
 export const DEFAULT_URI = "https://api.poolsi.de";
@@ -39,7 +39,7 @@ export interface DesktopInstanceInfo {
   color?: string;
 }
 
-export interface CamberInitialState {
+export interface AmberInitialState {
   accessToken?: string;
   keybindings?: Keybindings;
   colorTheme?: ColorTheme;
@@ -55,7 +55,7 @@ export interface CamberInitialState {
   isEditorFocused?: boolean;
 }
 
-type AuthManagedInitialState = CamberInitialState & {
+type AuthManagedInitialState = AmberInitialState & {
   identity?: unknown;
   is_tenant_admin?: boolean;
   isAuthenticated?: boolean;
@@ -94,7 +94,7 @@ const initialAppState = {
   isHelperSupported: false,
   isEditorFocused: true,
 
-  ...stripAuthFields(globalThis.CAMBER_INITIAL_STATE),
+  ...stripAuthFields(globalThis.AMBER_INITIAL_STATE),
 };
 
 export type AppState = typeof initialAppState;
@@ -111,7 +111,7 @@ export function resolveSessionCwd(appState: Pick<AppState, "workspaces" | "defau
 
 type AppStoreUpdates = {
   ensureWorkspaceForCwd: (cwd: string | null | undefined) => Updater<AppState>;
-  setInitialState: (initial: CamberInitialState) => Updater<AppState>;
+  setInitialState: (initial: AmberInitialState) => Updater<AppState>;
 };
 
 function workspaceName(path: string): string {
@@ -166,8 +166,8 @@ export const appStateUpdates = {
 // to keep appState's runtime fields matching its types, remove all
 // fields now managed by AuthRepository
 function stripAuthFields(
-  initial: CamberInitialState | undefined,
-): Omit<CamberInitialState, "accessToken"> {
+  initial: AmberInitialState | undefined,
+): Omit<AmberInitialState, "accessToken"> {
   if (!initial) return {};
   const {
     accessToken: _accessToken,
@@ -179,5 +179,5 @@ function stripAuthFields(
     features: _features,
     ...rest
   } = initial as AuthManagedInitialState;
-  return rest as Omit<CamberInitialState, "accessToken">;
+  return rest as Omit<AmberInitialState, "accessToken">;
 }

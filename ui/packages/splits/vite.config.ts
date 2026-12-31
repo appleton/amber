@@ -1,3 +1,3 @@
-import config from "@camber/vite-config";
+import config from "@amber/vite-config";
 
 export default config;

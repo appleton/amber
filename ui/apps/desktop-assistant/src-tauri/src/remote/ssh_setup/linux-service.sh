@@ -33,6 +33,6 @@ else
     fi
 fi
 if [ "$changed" = no ] && [ ! -f "$marker" ]; then
-    printf 'CAMBER_SERVICE_SKIPPED\n'
+    printf 'AMBER_SERVICE_SKIPPED\n'
 fi
 rm -f "$marker"

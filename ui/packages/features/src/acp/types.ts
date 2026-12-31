@@ -5,7 +5,7 @@ import type {
   SessionUpdate,
   ToolCallContent,
 } from "@agentclientprotocol/sdk";
-import type { ExtractUnionMember } from "@camber/lib/types";
+import type { ExtractUnionMember } from "@amber/lib/types";
 
 export type UserMessage = {
   eventKind: "user_message";
@@ -50,7 +50,7 @@ export type SessionHandoff = {
   createdAt: string;
 };
 
-export const STANDARD_COMPACTION_NOTIFICATION = "camber/acp/standard_compaction";
+export const STANDARD_COMPACTION_NOTIFICATION = "amber/acp/standard_compaction";
 
 export type CompactionUpdate = {
   compactionId: string;

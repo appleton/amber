@@ -1,9 +1,9 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Button } from "@camber/components/button";
-  import { Spinner } from "@camber/components/spinner";
-  import { Tooltip } from "@camber/components/tooltip";
-  import type { InputVariable, MCPServerInputs } from "@camber/helperapi/schemas";
+  import Icon from "@amber/components/icon";
+  import { Button } from "@amber/components/button";
+  import { Spinner } from "@amber/components/spinner";
+  import { Tooltip } from "@amber/components/tooltip";
+  import type { InputVariable, MCPServerInputs } from "@amber/helperapi/schemas";
   import { getACPMCPSettingsRepo } from "../../features/MCPSettingsRepository.context";
 
   interface Props {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ContentBlock } from "@agentclientprotocol/sdk";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import Tooltip from "../ui/Tooltip.svelte";
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
 

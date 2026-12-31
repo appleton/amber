@@ -1,8 +1,8 @@
-import * as api from "@camber/helperapi";
+import * as api from "@amber/helperapi";
 import { describe, expect, it, vi } from "vitest";
 import { getInstalledSkills } from "./InstalledSkillsRepository.svelte";
 
-vi.mock("@camber/helperapi", () => ({}));
+vi.mock("@amber/helperapi", () => ({}));
 
 const installedSkills = getInstalledSkills(api);
 

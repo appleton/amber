@@ -1,4 +1,4 @@
-import { generateId } from "@camber/lib/string";
+import { generateId } from "@amber/lib/string";
 import { getContext, onMount, setContext } from "svelte";
 import type { SectionProps } from "../list/Section.svelte";
 import { getList } from "./list.js";

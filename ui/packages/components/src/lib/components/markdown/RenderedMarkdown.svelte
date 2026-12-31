@@ -152,7 +152,7 @@
     matches: FilePathMatch[];
   };
 
-  const PROCESSED_CLASS = "camber-colorized";
+  const PROCESSED_CLASS = "amber-colorized";
 
   function desktopFilePath(path: string): string | undefined {
     if (path.startsWith("/")) return path;
@@ -211,7 +211,7 @@
 
     // Code elements whose entire textContent is a file path.
     const elements = root.querySelectorAll(
-      `code:not(a code):not(.highlightedCode code):not(.${PROCESSED_CLASS})`,
+      `code:not(a code):not(.highlightedCode code):not(.${PROCESSED_CLASS}):not(.camber-colorized):not(.poolside-colorized)`,
     );
     const codeHits = [...elements].map((element): CodeHit => {
       const word = element.textContent ?? "";

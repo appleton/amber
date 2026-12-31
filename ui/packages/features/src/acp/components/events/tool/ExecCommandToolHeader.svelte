@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { CollapsibleTrigger } from "@camber/components/collapsible";
+  import Icon from "@amber/components/icon";
+  import { CollapsibleTrigger } from "@amber/components/collapsible";
   import { getToolContext } from "../../shared/ToolRoot.svelte";
   import { shortenDirectoryPathsInText } from "../../../shared/paths";
 

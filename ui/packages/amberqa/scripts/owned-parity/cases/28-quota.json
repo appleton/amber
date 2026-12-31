@@ -24,7 +24,7 @@
     },
     {
       "action": "call",
-      "method": "camber/acp/quota/read",
+      "method": "amber/acp/quota/read",
       "params": {
         "agentServer": "$agentServer"
       },
@@ -112,7 +112,7 @@
       "method": "initialize",
       "params": {
         "clientInfo": {
-          "name": "camber"
+          "name": "amber"
         }
       }
     },

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
-  import Icon, { type IconName } from "@camber/components/icon";
+  import Icon, { type IconName } from "@amber/components/icon";
   import { appState } from "../../hostAdapter";
   import { supportsNativeMenus } from "../chat/desktopContextMenu";
   import "../chat/desktopEmptyStateControl.css";

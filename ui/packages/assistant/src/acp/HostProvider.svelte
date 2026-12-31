@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { HostViewProps } from "@camber/features/acp";
+  import type { HostViewProps } from "@amber/features/acp";
   import { onMount, tick } from "svelte";
   import { getConnector, type HostConnection } from "./runtime/hostConnection";
   import HostRuntime from "./HostRuntime.svelte";

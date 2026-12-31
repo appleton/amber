@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Button, type ButtonProps } from "@camber/components/button";
-  import { isAppleUser } from "@camber/components";
-  import Icon from "@camber/components/icon";
+  import { Button, type ButtonProps } from "@amber/components/button";
+  import { isAppleUser } from "@amber/components";
+  import Icon from "@amber/components/icon";
   import { get } from "svelte/store";
   import { getMarkdownHost } from "../../markdownHost";
   import { getHostScope } from "../../hostScope";

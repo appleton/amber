@@ -80,7 +80,7 @@ describe("retained viewport", () => {
     async () => {
       const saved = view("memory-read");
       saveViewport(saved);
-      const request = indexedDB.open("camber-transcript-viewports-v1");
+      const request = indexedDB.open("amber-transcript-viewports-v1");
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);

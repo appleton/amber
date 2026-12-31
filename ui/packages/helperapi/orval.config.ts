@@ -9,39 +9,39 @@ import { jsonrpcClientBuilder } from "./src/orval/jsonrpcGenerator";
 // those hosts, but emitting TypeScript call wrappers for them leaves functions
 // that no application code can call.
 const hostOwnedPaths = new Set([
-  "/camber/abort",
-  "/camber/acp/_poolside/mcp/delete_secrets",
-  "/camber/acp/_poolside/mcp/set_input_variable",
-  "/camber/acp/_poolside/mcp/set_server_disabled",
-  "/camber/acp/_poolside/mcp/settings",
-  "/camber/acpNav/exportWorkspace",
-  "/camber/acpNav/getFileOpener",
-  "/camber/acpNav/getKeybindings",
-  "/camber/acpNav/importWorkspace",
-  "/camber/acpNav/prepareGitDestination",
-  "/camber/acpNav/prepareGitSource",
-  "/camber/acpNav/readWorkspaceBundle",
-  "/camber/acpNav/releaseWorkspaceBundle",
-  "/camber/acpNav/setFileOpener",
-  "/camber/acpNav/setKeybindings",
-  "/camber/acpNav/verifyWorkspaceImport",
-  "/camber/acpNav/workspaceBundleBase",
-  "/camber/acpNav/workspaceRevision",
-  "/camber/acpNav/writeWorkspaceBundle",
-  "/camber/deleteMcpSecrets",
-  "/camber/hello",
-  "/camber/mcpOAuthCallback",
-  "/camber/mcpOAuthInitiate",
-  "/camber/mcpServers/setPoolServerDisabled",
-  "/camber/remote/resume",
-  "/camber/remoteTerminal/attach",
-  "/camber/remoteTerminal/clear",
-  "/camber/remoteTerminal/closeForPath",
-  "/camber/remoteTerminal/delete",
-  "/camber/remoteTerminal/list",
-  "/camber/remoteTerminal/resize",
-  "/camber/remoteTerminal/write",
-  "/camber/runtimeFiles",
+  "/amber/abort",
+  "/amber/acp/_poolside/mcp/delete_secrets",
+  "/amber/acp/_poolside/mcp/set_input_variable",
+  "/amber/acp/_poolside/mcp/set_server_disabled",
+  "/amber/acp/_poolside/mcp/settings",
+  "/amber/acpNav/exportWorkspace",
+  "/amber/acpNav/getFileOpener",
+  "/amber/acpNav/getKeybindings",
+  "/amber/acpNav/importWorkspace",
+  "/amber/acpNav/prepareGitDestination",
+  "/amber/acpNav/prepareGitSource",
+  "/amber/acpNav/readWorkspaceBundle",
+  "/amber/acpNav/releaseWorkspaceBundle",
+  "/amber/acpNav/setFileOpener",
+  "/amber/acpNav/setKeybindings",
+  "/amber/acpNav/verifyWorkspaceImport",
+  "/amber/acpNav/workspaceBundleBase",
+  "/amber/acpNav/workspaceRevision",
+  "/amber/acpNav/writeWorkspaceBundle",
+  "/amber/deleteMcpSecrets",
+  "/amber/hello",
+  "/amber/mcpOAuthCallback",
+  "/amber/mcpOAuthInitiate",
+  "/amber/mcpServers/setPoolServerDisabled",
+  "/amber/remote/resume",
+  "/amber/remoteTerminal/attach",
+  "/amber/remoteTerminal/clear",
+  "/amber/remoteTerminal/closeForPath",
+  "/amber/remoteTerminal/delete",
+  "/amber/remoteTerminal/list",
+  "/amber/remoteTerminal/resize",
+  "/amber/remoteTerminal/write",
+  "/amber/runtimeFiles",
   "/textDocument/didChange",
   "/textDocument/didClose",
   "/textDocument/didOpen",
@@ -54,7 +54,7 @@ const hostOwnedPaths = new Set([
 ]);
 
 export default defineConfig({
-  camberHelper: {
+  amberHelper: {
     input: {
       target: process.env.LOCAL_SCHEMA ?? "http://localhost:8080/openapi.yaml",
       override: {
@@ -190,7 +190,7 @@ function pruneUnusedGeneratedSchemas() {
       "**/__tests__/**",
     ],
   })) {
-    collectNamedImports(fs.readFileSync(file, "utf8"), "@camber/helperapi/schemas", neededNames);
+    collectNamedImports(fs.readFileSync(file, "utf8"), "@amber/helperapi/schemas", neededNames);
   }
   for (const file of glob.sync("./src/schemas/*.ts", { ignore: ["**/*.test.ts"] })) {
     collectNamedImports(fs.readFileSync(file, "utf8"), "../gen/schemas", neededNames);

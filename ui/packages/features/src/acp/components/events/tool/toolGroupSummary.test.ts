@@ -122,7 +122,7 @@ describe("summarizeToolRun", () => {
     const run = kindTool("run", "execute", { cmd: "pnpm test" });
     const read = kindTool("read", "read", { path: "/repo/config.ts" });
     const activity = { id: "a", past: "Verified changes" };
-    for (const item of [read, run]) item.event._meta = { "camber/toolActivity": activity };
+    for (const item of [read, run]) item.event._meta = { "amber/toolActivity": activity };
     run.event.status = "in_progress";
     expect(summarizeToolRun([read, run])).toBe("Running pnpm test…");
     for (const status of ["failed", "cancelled"] as const) {
@@ -253,8 +253,8 @@ describe("MCP and skill breakdown", () => {
   it("labels an MCP group and a skill group", () => {
     expect(
       summarizeLiveToolGroup([
-        metaTool("m1", "camber-github__get_me"),
-        metaTool("m2", "camber-github__list_issues"),
+        metaTool("m1", "amber-github__get_me"),
+        metaTool("m2", "amber-github__list_issues"),
       ]),
     ).toBe("Used 2 MCP tools");
     expect(summarizeLiveToolGroup([metaTool("s1", "skill")])).toBe("Used 1 skill");
@@ -262,7 +262,7 @@ describe("MCP and skill breakdown", () => {
 
   it("breaks MCP and skill out of the settled summary instead of counting them as commands", () => {
     const events: SessionEventGroupItem[] = [
-      metaTool("m1", "camber-github__get_me"),
+      metaTool("m1", "amber-github__get_me"),
       metaTool("s1", "skill"),
       kindTool("run-1", "execute", { cmd: "pnpm test" }),
     ];
@@ -272,8 +272,8 @@ describe("MCP and skill breakdown", () => {
   it("breaks MCP tools out of the compact live summary", () => {
     const events: SessionEventGroupItem[] = [
       kindTool("read-1", "read", { path: "/repo/a.ts" }),
-      metaTool("m1", "camber-github__get_me"),
-      metaTool("m2", "camber-github__list_issues"),
+      metaTool("m1", "amber-github__get_me"),
+      metaTool("m2", "amber-github__list_issues"),
     ];
     expect(summarizeLiveToolGroup(events)).toBe("Read 1 file, used 2 MCP tools");
   });

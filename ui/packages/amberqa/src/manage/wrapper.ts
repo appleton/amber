@@ -44,7 +44,12 @@ function parseWrapperArgs(args: string[]): WrapperOptions {
     throw new Error("Usage: amberqa manage run [--name <id>] [--cwd <dir>] <command...>");
   }
 
-  return { name, command, cwd: cwd || process.env.CAMBERQA_CALLER_CWD || process.cwd() };
+  return {
+    name,
+    command,
+    cwd:
+      cwd || (process.env.AMBERQA_CALLER_CWD ?? process.env.CAMBERQA_CALLER_CWD) || process.cwd(),
+  };
 }
 
 function killChild(child: ChildProcess): Promise<void> {

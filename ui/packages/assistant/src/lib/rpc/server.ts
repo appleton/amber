@@ -1,4 +1,4 @@
-import type { ColorTheme, FileIconTheme, ThemeRepository } from "@camber/components/providers";
+import type { ColorTheme, FileIconTheme, ThemeRepository } from "@amber/components/providers";
 import {
   removeProjectFromApp,
   setACPActiveAgentServer,
@@ -7,13 +7,13 @@ import {
   type ACPSession,
   type ACPSessionRepository,
   type ACPWorktreeRepository,
-} from "@camber/features/acp";
-import type { ContextRepository } from "@camber/features/context";
+} from "@amber/features/acp";
+import type { ContextRepository } from "@amber/features/context";
 import {
   type ACPNavDidChangeParams,
   type JSONRPCErrorCode,
   type JSONRPCErrorData,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import type {
   ActiveFileContext,
   AssistantTerminalTab,
@@ -21,9 +21,9 @@ import type {
   Configuration,
   Keybindings,
   Language,
-} from "@camber/rpc";
-import type { Assistant, AssistantMessage } from "@camber/rpc/assistant";
-import type { RPCError } from "@camber/rpc/generics";
+} from "@amber/rpc";
+import type { Assistant, AssistantMessage } from "@amber/rpc/assistant";
+import type { RPCError } from "@amber/rpc/generics";
 import { focusPrompt } from "../../shared/Helpers";
 import { type AppStore } from "../store";
 
@@ -32,7 +32,7 @@ export type WebviewRPCListener = Pick<Window, "addEventListener" | "removeEventL
 // Host-driven conversation navigation (e.g. a clicked desktop notification).
 // The RPC server has no handle on navigation state, so it broadcasts a window
 // event for the runtime that owns activeConversationId (see DesktopRuntime).
-export const SET_CURRENT_CONVERSATION_EVENT = "camber:set-current-conversation";
+export const SET_CURRENT_CONVERSATION_EVENT = "amber:set-current-conversation";
 type RPCMessageEvent = Pick<MessageEvent<AssistantMessage>, "data"> &
   Partial<Pick<MessageEvent, "source">>;
 
@@ -160,7 +160,7 @@ export class WebviewRPCServer implements Assistant {
     );
   };
 
-  // Answers the helper's camber/desktopApp/removeProject (from `amber projects
+  // Answers the helper's amber/desktopApp/removeProject (from `amber projects
   // remove`) with the same function the sidebar and project settings use.
   removeProject = async (path: string): Promise<void> => {
     if (!this.acpProjectRepo || !this.acpConversationRepo || !this.acpWorktreeRepo) {
@@ -181,7 +181,7 @@ export class WebviewRPCServer implements Assistant {
   }
 
   // The agent server store changed — on another surface, or through a
-  // `camber` CLI action. The runtime's agent servers repository re-reads it.
+  // `amber` CLI action. The runtime's agent servers repository re-reads it.
   acpAgentServersDidChange(): void {
     this.settings?.reloadAgentServers();
   }

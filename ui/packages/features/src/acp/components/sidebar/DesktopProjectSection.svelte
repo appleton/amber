@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { type ACPConversationSummary, type ACPNavProject } from "../../navTypes";
   import WorkspaceRow from "./WorkspaceRow.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";

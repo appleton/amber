@@ -1,4 +1,4 @@
-import type { IconName } from "@camber/components/icon";
+import type { IconName } from "@amber/components/icon";
 
 export const GOAL_ICON = "target" satisfies IconName;
 

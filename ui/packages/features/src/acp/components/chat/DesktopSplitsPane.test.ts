@@ -1,4 +1,4 @@
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { get, writable } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,7 +116,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
 
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
+      new CustomEvent("amber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
     );
     await screen.findByText("/workspace/main.ts");
     expect(closeButtons()).toHaveLength(2);
@@ -197,7 +197,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const controller = splitsCache.get("conversation-test")!.mainController;
     const main = controller.allPaneIds[0]!;
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
+      new CustomEvent("amber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
     );
     await screen.findByText("/workspace/main.ts");
     const file = controller.selectedTab(main)!.id;
@@ -299,7 +299,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     await view.rerender({ activeConversationId: "blank" });
     const entry = splitsCache.get("conversation-test")!;
     const [replacement] = entry.mainController.allTabIds;
-    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-reopen-closed-tab"));
     await waitFor(() => expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("saved"));
     expect(entry.mainController.allTabIds).toEqual([replacement]);
     expect(entry.descriptors[replacement!]).toEqual({ kind: "chat", conversationId: "saved" });
@@ -328,7 +328,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     controller.focusPane(main);
     await view.rerender({ activeConversationId: "conversation-test" });
     for (let i = 0; i < 2; i++) {
-      window.dispatchEvent(new CustomEvent("camber:desktop-new-tab", { detail: { kind: "chat" } }));
+      window.dispatchEvent(new CustomEvent("amber:desktop-new-tab", { detail: { kind: "chat" } }));
     }
     await waitFor(() => expect(controller.focusedPaneId).toBe(split));
     expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("draft");
@@ -368,23 +368,23 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(localSend).not.toHaveBeenCalledWith("listDirectoryTree", expect.anything());
     for (const statusView of ["summary", "tree"]) {
       expect(remoteSend).toHaveBeenCalledWith("jsonrpc", [
-        "camber/git/status",
+        "amber/git/status",
         { path: "/workspace", view: statusView },
       ]);
     }
     // Opening Files must not load the hidden Changes list.
     expect(remoteSend).not.toHaveBeenCalledWith("jsonrpc", [
-      "camber/git/status",
+      "amber/git/status",
       { path: "/workspace" },
     ]);
     await fireEvent.click(view.getByRole("radio", { name: "Changes" }));
     await waitFor(() =>
       expect(remoteSend).toHaveBeenCalledWith("jsonrpc", [
-        "camber/git/status",
+        "amber/git/status",
         { path: "/workspace" },
       ]),
     );
-    expect(localCall).not.toHaveBeenCalledWith("camber/git/status", expect.anything());
+    expect(localCall).not.toHaveBeenCalledWith("amber/git/status", expect.anything());
   });
 
   it("updates a remote tab when its conversation is named", async () => {
@@ -426,7 +426,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const splitsCache = new DesktopSplitsCache();
     const view = render(Harness, { props: { events: claudeEvents("in_progress"), splitsCache } });
     const open = (path: string) =>
-      window.dispatchEvent(new CustomEvent("camber:desktop-open-file-tab", { detail: { path } }));
+      window.dispatchEvent(new CustomEvent("amber:desktop-open-file-tab", { detail: { path } }));
     open("/workspace/one.png");
     await screen.findByRole("tab", { name: "one.png" });
     const chat = screen.getByRole("tab", { name: "New conversation" });
@@ -446,7 +446,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       props: { events: [], splitsCache, onActiveConversationIdChange },
     });
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
+      new CustomEvent("amber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
     );
     const image = await screen.findByRole("tab", { name: "image.png" });
     await view.rerender({ activeConversationId: "second" });
@@ -469,7 +469,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const workspace = { layoutKey: "conversation-test" };
     const view = render(Harness, { props: { events: [], splitsCache, workspace } });
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
+      new CustomEvent("amber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
     );
     const image = await screen.findByRole("tab", { name: "image.png" });
     expect(image).toHaveAttribute("aria-selected", "true");
@@ -499,7 +499,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
         props: { events: [], splitsCache: new DesktopSplitsCache() },
       });
       window.dispatchEvent(
-        new CustomEvent("camber:desktop-open-file-tab", {
+        new CustomEvent("amber:desktop-open-file-tab", {
           detail: { path: "/workspace/main.ts" },
         }),
       );
@@ -521,7 +521,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       render(Harness, { props: { events: [], splitsCache, conversationFocusToken } });
     const openFile = async () => {
       window.dispatchEvent(
-        new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
+        new CustomEvent("amber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
       );
       await screen.findByText("/workspace/main.ts");
     };
@@ -545,7 +545,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const splitsCache = new DesktopSplitsCache();
     render(Harness, { props: { events: [], splitsCache } });
     window.dispatchEvent(
-      new CustomEvent("camber:desktop-open-file-tab", {
+      new CustomEvent("amber:desktop-open-file-tab", {
         detail: { path: "/workspace/main.ts" },
       }),
     );
@@ -626,7 +626,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       expect(screen.queryByRole("tab", { name: "Auth researcher" })).not.toBeInTheDocument(),
     );
 
-    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+    window.dispatchEvent(new CustomEvent("amber:desktop-reopen-closed-tab"));
     subagentTab = await screen.findByRole("tab", { name: "Auth researcher" });
     expect(subagentTab).toHaveAttribute("aria-selected", "true");
     expect(

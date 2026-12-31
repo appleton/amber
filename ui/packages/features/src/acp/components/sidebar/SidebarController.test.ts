@@ -1,4 +1,4 @@
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
+import { initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
 import { render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { get } from "svelte/store";

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
-  import type { GitHubLinksOutput } from "@camber/helperapi";
-  import { formatError } from "@camber/lib/errors";
-  import { InfoMessageType } from "@camber/rpc";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
+  import type { GitHubLinksOutput } from "@amber/helperapi";
+  import { formatError } from "@amber/lib/errors";
+  import { InfoMessageType } from "@amber/rpc";
   import { onMount } from "svelte";
   import {
     compareWorktreesByDisplayOrder,
@@ -23,10 +23,10 @@
   import { githubPRActionLabel } from "../github/githubStatus";
   import { formatRelativeTimeWithoutAgo } from "../shared/time";
   import {
-    camberqaSlotForWorktree,
-    camberqaSlotMobileUrl,
-    type MobileCamberQAInstance,
-  } from "../camberqaMobile";
+    amberqaSlotForWorktree,
+    amberqaSlotMobileUrl,
+    type MobileAmberQAInstance,
+  } from "../amberqaMobile";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
@@ -49,10 +49,10 @@
     // AcpSidebarController.openSession.
     onOpenConversation: (session: ACPConversationSummary) => void | Promise<void>;
     onActiveConversationIdChange: (id: string | null) => void;
-    // CamberQA worktree identity of the serving helper (dev only): enables
+    // AmberQA worktree identity of the serving helper (dev only): enables
     // the "Open Worktree's Mobile App" action for worktrees another live
-    // slot on the same machine serves. See camberqaMobile.ts.
-    camberqa?: MobileCamberQAInstance | null;
+    // slot on the same machine serves. See amberqaMobile.ts.
+    amberqa?: MobileAmberQAInstance | null;
   }
 
   let {
@@ -62,7 +62,7 @@
     onNewConversation,
     onOpenConversation,
     onActiveConversationIdChange,
-    camberqa = null,
+    amberqa = null,
   }: Props = $props();
 
   const projects = getACPProjectRepo();
@@ -193,11 +193,11 @@
         callback: () => openGithubUrl(worktree.path, (links) => links.prUrl),
       },
     ];
-    // CamberQA development only: when another live slot serves this
+    // AmberQA development only: when another live slot serves this
     // worktree, offer jumping to its mobile app (same origin, that slot's
     // remote port). A full navigation, not window.open — the phone should
     // land in the other instance, not stack PWA windows.
-    const slot = camberqaSlotForWorktree(worktree, camberqa);
+    const slot = amberqaSlotForWorktree(worktree, amberqa);
     if (slot) {
       actions.push({
         name: "Open Workspace's Mobile App",
@@ -205,10 +205,10 @@
         callback: () => {
           // The handoff hash carries this origin's device token so the
           // target slot (a different origin) signs in without re-pairing.
-          window.location.href = camberqaSlotMobileUrl(
+          window.location.href = amberqaSlotMobileUrl(
             slot,
             window.location,
-            camberqa?.getHandoffHash?.() ?? "",
+            amberqa?.getHandoffHash?.() ?? "",
           );
         },
       });

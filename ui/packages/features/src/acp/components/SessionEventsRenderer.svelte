@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { SessionEvent } from "../types";
-  import { Boundary } from "@camber/components/boundary";
-  import { VirtualList } from "@camber/components/virtual-list";
+  import { Boundary } from "@amber/components/boundary";
+  import { VirtualList } from "@amber/components/virtual-list";
   import {
     SessionEventsState,
     setToolCallExpansionContext,
@@ -20,7 +20,7 @@
   import ToolCall from "./events/ToolCall.svelte";
   import ToolCallGroup from "./events/tool/ToolCallGroup.svelte";
   import { CopyToClipboard } from "./ui";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
   import type { TurnMetadata } from "../TurnMaterializer";
   import {
     VIRTUALIZE_THRESHOLD,

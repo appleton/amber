@@ -1,7 +1,7 @@
-# @camber/remote-client
+# @amber/remote-client
 
 Browser-side client for amber-helper's remote access WebSocket
-(`pkg/camber-helper/internal/handler/remoteaccess`). The mobile remote app
+(`pkg/amber-helper/internal/handler/remoteaccess`). The mobile remote app
 (`ui/apps/mobile-remote`) is a thin composition of this package plus pairing
 and theming UI; nothing in here renders anything.
 
@@ -22,6 +22,6 @@ Remove `ui/apps/mobile-remote`, this package, and the helper's `remoteaccess`
 / `remoteterminal` sub-packages (plus their wiring in
 `internal/handler/remote_access.go`, `remote_terminal.go`,
 `session_events.go`). Shared UI keeps working: the mobile components in
-`@camber/assistant` (`Mobile*`) and `@camber/features`
+`@amber/assistant` (`Mobile*`) and `@amber/features`
 (`MobileSideBar`, sheets) are dedicated files with no tendrils into desktop
 code paths.

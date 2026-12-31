@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { appState } from "../../hostAdapter";
   import { supportsNativeMenus } from "../chat/desktopContextMenu";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";

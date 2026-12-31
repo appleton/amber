@@ -4,9 +4,9 @@ The release planner owns the desktop and helper tag histories. Product ownership
 is defined in `projects.yml`; only the desktop application is shipped.
 
 ```sh
-pnpm -F @camber/release-helper find-version plan desktop --channel nightly --ref HEAD
-pnpm -F @camber/release-helper find-version plan-helper --ref HEAD
-pnpm -F @camber/release-helper test:unit
+pnpm -F @amber/release-helper find-version plan desktop --channel nightly --ref HEAD
+pnpm -F @amber/release-helper find-version plan-helper --ref HEAD
+pnpm -F @amber/release-helper test:unit
 ```
 
 The desktop workflow supplies the destination, tag prefix and `--create-lineage`

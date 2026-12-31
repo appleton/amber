@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { isAppleUser } from "@camber/components";
+  import { isAppleUser } from "@amber/components";
   import Tooltip from "./ui/Tooltip.svelte";
-  import { Switch } from "@camber/components/switch";
-  import { camberEditorNeovimStatus } from "@camber/helperapi";
+  import { Switch } from "@amber/components/switch";
+  import { amberEditorNeovimStatus } from "@amber/helperapi";
   import { onMount } from "svelte";
   import { desktopUpdate } from "../desktopUpdate";
   import { rpc, type RPCClient } from "../hostRpc";
@@ -80,7 +80,7 @@
   };
 
   const desktopRpc = rpc as DesktopSettingsRPC;
-  const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
+  const DESKTOP_SETTINGS_CHANGED_EVENT = "amber:desktop-settings-changed";
   const MIN_CHAT_FONT_SIZE = 10;
   const MAX_CHAT_FONT_SIZE = 24;
   const MIN_CODE_FONT_SIZE = 8;
@@ -201,7 +201,7 @@
 
   onMount(() => {
     void loadSettings();
-    void camberEditorNeovimStatus({})
+    void amberEditorNeovimStatus({})
       .then(({ available, path }) => (neovimPath = available ? path : undefined))
       .catch(() => {});
     void desktopRpc

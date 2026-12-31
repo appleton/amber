@@ -37,7 +37,7 @@
     loginTerminalUnavailable
       ? []
       : agents.authMethodsForAgent(agentServer).filter(({ id }) => {
-          if (id === "camber-claude-account" || id === "camber-codex-device") return true;
+          if (id === "amber-claude-account" || id === "amber-codex-device") return true;
           const identity = agents.getInitializeResponse(agentServer)?.agentInfo?.name;
           const codex =
             identity === "@agentclientprotocol/codex-acp" || agentServer === "codex-acp";
@@ -154,8 +154,8 @@
     <div class="mt-2 h-48 min-w-0 overflow-hidden">
       <AssistantTerminalView
         {terminalId}
-        readOnly={attemptedMethod !== "camber-claude-account"}
-        focusToken={attemptedMethod === "camber-claude-account" ? 1 : 0}
+        readOnly={attemptedMethod !== "amber-claude-account"}
+        focusToken={attemptedMethod === "amber-claude-account" ? 1 : 0}
       />
     </div>
   {:else if authRequired && initialCheckComplete && !methods.length}

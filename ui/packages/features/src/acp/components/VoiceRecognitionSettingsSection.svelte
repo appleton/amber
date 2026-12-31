@@ -1,8 +1,8 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
-  import type { VoiceInputDownloadState, VoiceInputModel } from "@camber/helperapi";
-  import { getUnknownErrorMessage } from "@camber/lib/errors";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
+  import type { VoiceInputDownloadState, VoiceInputModel } from "@amber/helperapi";
+  import { getUnknownErrorMessage } from "@amber/lib/errors";
   import { onMount } from "svelte";
   import { appState } from "../hostAdapter";
   import { rpc } from "../hostRpc";

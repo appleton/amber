@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { modalBackdrop, modalPanel } from "@camber/components";
-  import { Button } from "@camber/components/button";
-  import Icon from "@camber/components/icon";
+  import { modalBackdrop, modalPanel } from "@amber/components";
+  import { Button } from "@amber/components/button";
+  import Icon from "@amber/components/icon";
   import { onMount, tick } from "svelte";
   import AcpChatPane from "./chat/ChatPane.svelte";
   import SidebarIconButton from "./sidebar/SidebarIconButton.svelte";

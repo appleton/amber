@@ -27,7 +27,7 @@ install_link "$CLI_BIN" "$HOME/.local/bin/amberqa"
 
 # Keep existing worktree scripts usable when upgrading this checkout.
 legacy_cli="$HOME/.local/bin/camberqa"
-if [[ -L "$legacy_cli" && "$(readlink "$legacy_cli")" == "$REPO_ROOT/ui/packages/camberqa/camberqa.sh" ]]; then
+if [[ -L "$legacy_cli" ]] && { [[ "$(readlink "$legacy_cli")" == "$REPO_ROOT/ui/packages/amberqa/amberqa.sh" ]] || [[ "$(readlink "$legacy_cli")" == "$REPO_ROOT/ui/packages/camberqa/camberqa.sh" ]]; }; then
   install_link "$CLI_BIN" "$legacy_cli"
 fi
 

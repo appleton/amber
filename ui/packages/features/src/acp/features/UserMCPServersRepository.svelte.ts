@@ -1,4 +1,4 @@
-import type { MCPServerEntry, MCPServersTestConnectionOutput } from "@camber/helperapi/schemas";
+import type { MCPServerEntry, MCPServersTestConnectionOutput } from "@amber/helperapi/schemas";
 import { extractErrorMessage, isMethodNotFoundError } from "../errors";
 import { getHostScope, type HostScope } from "../hostScope";
 
@@ -32,7 +32,7 @@ export class UserMCPServersRepository {
     this.isLoading = true;
     this.error = null;
     try {
-      const result = await this.api.camberMcpServersList({});
+      const result = await this.api.amberMcpServersList({});
       this.isSupported = true;
       const servers = result.servers ?? [];
       const nextOAuthState = { ...this.oauthState };
@@ -59,7 +59,7 @@ export class UserMCPServersRepository {
     this.isSaving = true;
     this.error = null;
     try {
-      await this.api.camberMcpServersUpsert({ server: entry });
+      await this.api.amberMcpServersUpsert({ server: entry });
       await this.load();
       this.notifyChanged();
     } catch (e) {
@@ -74,7 +74,7 @@ export class UserMCPServersRepository {
     this.isSaving = true;
     this.error = null;
     try {
-      await this.api.camberMcpServersDelete({ name });
+      await this.api.amberMcpServersDelete({ name });
       this.servers = this.servers.filter((s) => s.name !== name);
       const next = { ...this.testResults };
       delete next[name];
@@ -97,7 +97,7 @@ export class UserMCPServersRepository {
     this.enabledSaveTokens.set(name, token);
     this.servers = this.servers.map((s) => (s.name === name ? { ...s, enabled } : s));
     const operation = (this.enabledSaveQueues.get(name) ?? Promise.resolve()).then(async () => {
-      await this.api.camberMcpServersSetEnabled({ name, enabled });
+      await this.api.amberMcpServersSetEnabled({ name, enabled });
       this.persistedEnabled.set(name, enabled);
       this.notifyChanged();
     });
@@ -131,7 +131,7 @@ export class UserMCPServersRepository {
     this.isAuthenticating = name;
     this.error = null;
     try {
-      await this.api.camberMcpServersAuthenticate({ name });
+      await this.api.amberMcpServersAuthenticate({ name });
       this.oauthState = { ...this.oauthState, [name]: true };
       this.notifyChanged();
     } catch (e) {
@@ -152,7 +152,7 @@ export class UserMCPServersRepository {
     this.isSaving = true;
     this.error = null;
     try {
-      await this.api.camberMcpServersSignOut({ name });
+      await this.api.amberMcpServersSignOut({ name });
       this.oauthState = { ...this.oauthState, [name]: false };
       this.notifyChanged();
     } catch (e) {
@@ -165,7 +165,7 @@ export class UserMCPServersRepository {
 
   // Probe an unsaved config so the UI can validate a connector before adding.
   async testConfig(entry: MCPServerEntry): Promise<MCPServersTestConnectionOutput> {
-    return await this.api.camberMcpServersTestConfig({ server: entry });
+    return await this.api.amberMcpServersTestConfig({ server: entry });
   }
 
   // Record a probe result (e.g. from the add flow) so a freshly added connector
@@ -178,7 +178,7 @@ export class UserMCPServersRepository {
     this.isTesting = name;
     this.error = null;
     try {
-      const result = await this.api.camberMcpServersTestConnection({ name });
+      const result = await this.api.amberMcpServersTestConnection({ name });
       this.testResults = { ...this.testResults, [name]: result };
     } catch (e) {
       this.testResults = {

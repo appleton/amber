@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Dropdown as SharedDropdown } from "@camber/components/assistant-ui";
-  import type { IconName } from "@camber/components/icon";
+  import { Dropdown as SharedDropdown } from "@amber/components/assistant-ui";
+  import type { IconName } from "@amber/components/icon";
   import type { Snippet } from "svelte";
 
   interface Props {

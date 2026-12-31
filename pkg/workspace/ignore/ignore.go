@@ -15,11 +15,11 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/spf13/afero"
 
-	"github.com/appleton/camber/pkg/common/data"
-	"github.com/appleton/camber/pkg/common/sync/bufferpool"
-	"github.com/appleton/camber/pkg/git"
-	"github.com/appleton/camber/pkg/workspace/afero2billy"
-	"github.com/appleton/camber/pkg/workspace/path"
+	"github.com/appleton/amber/pkg/common/data"
+	"github.com/appleton/amber/pkg/common/sync/bufferpool"
+	"github.com/appleton/amber/pkg/git"
+	"github.com/appleton/amber/pkg/workspace/afero2billy"
+	"github.com/appleton/amber/pkg/workspace/path"
 )
 
 const defaultLRUSize = 100000
@@ -125,11 +125,11 @@ func defaultPatterns() []gitignore.Pattern {
 }
 
 const (
-	commentPrefix    = "#"
-	gitDir           = ".git"
-	gitignoreFile    = ".gitignore"
-	camberignoreFile = ".camberignore"
-	infoExcludeFile  = gitDir + string(filepath.Separator) + "info" + string(filepath.Separator) + "exclude"
+	commentPrefix   = "#"
+	gitDir          = ".git"
+	gitignoreFile   = ".gitignore"
+	amberignoreFile = ".amberignore"
+	infoExcludeFile = gitDir + string(filepath.Separator) + "info" + string(filepath.Separator) + "exclude"
 )
 
 // This was copied from "github.com/go-git/go-git/v5/internal/path_util"
@@ -186,14 +186,17 @@ func readIgnoreFile(
 // recursively traversing through the directory structure. The result is in
 // the ascending order of priority (last higher).
 // This was copied from "github.com/go-git/go-git/v5/plumbing/format/gitignore" and support was
-// added for .camberignore files.
+// added for .amberignore files.
 func readPatterns(fs billy.Filesystem, path []string) (ps []gitignore.Pattern, err error) {
 	ps, _ = readIgnoreFile(fs, path, infoExcludeFile)
 
 	subps, _ := readIgnoreFile(fs, path, gitignoreFile)
 	ps = append(ps, subps...)
 
-	subps, _ = readIgnoreFile(fs, path, camberignoreFile)
+	subps, _ = readIgnoreFile(fs, path, ".camberignore")
+	ps = append(ps, subps...)
+
+	subps, _ = readIgnoreFile(fs, path, amberignoreFile)
 	ps = append(ps, subps...)
 
 	var fis []os.FileInfo

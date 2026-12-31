@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Badge } from "@camber/components/badge";
-  import { Switch } from "@camber/components/switch";
-  import type { MCPServerInputs } from "@camber/helperapi/schemas";
+  import { Badge } from "@amber/components/badge";
+  import { Switch } from "@amber/components/switch";
+  import type { MCPServerInputs } from "@amber/helperapi/schemas";
   import { getACPMCPSettingsRepo } from "../../features/MCPSettingsRepository.context";
   import type { MenuSpecItem } from "../ui/menuSpec";
   import ConnectorServiceIcon from "./ConnectorServiceIcon.svelte";

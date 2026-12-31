@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { isPreviewableImagePath, Tooltip, videoMimeType } from "@camber/components/assistant-ui";
-  import { FileCodeView, type GitGutterDecorations } from "@camber/components/file-diff";
-  import Icon from "@camber/components/icon";
+  import { isPreviewableImagePath, Tooltip, videoMimeType } from "@amber/components/assistant-ui";
+  import { FileCodeView, type GitGutterDecorations } from "@amber/components/file-diff";
+  import Icon from "@amber/components/icon";
   import {
     defaultMarkdownHostState,
     MarkdownBlock,
     type MarkdownHostAdapter,
-  } from "@camber/components/markdown";
+  } from "@amber/components/markdown";
   import {
     IN_APP_FILE_OPENER_ID,
     buildDesktopImageContextMenuItems,
@@ -21,11 +21,11 @@
     type DesktopEditorLineWrap,
     type DesktopFileViewerPanelProps,
     type DesktopOpenDiffTabEventDetail,
-  } from "@camber/features/acp";
-  import type { GitStatusOutput } from "@camber/helperapi";
-  import type { NeovimActionParams, NeovimSnapshot } from "@camber/helperapi/schemas";
-  import { getUnknownErrorMessage } from "@camber/lib/errors";
-  import type { AttachedFile, ImageFileData } from "@camber/rpc";
+  } from "@amber/features/acp";
+  import type { GitStatusOutput } from "@amber/helperapi";
+  import type { NeovimActionParams, NeovimSnapshot } from "@amber/helperapi/schemas";
+  import { getUnknownErrorMessage } from "@amber/lib/errors";
+  import type { AttachedFile, ImageFileData } from "@amber/rpc";
   import { onMount, tick, untrack } from "svelte";
   import { derived, get } from "svelte/store";
   import { htmlFilePreview } from "./htmlFilePreview";
@@ -293,7 +293,7 @@
         if (!id || session.expired || session.closingWindow) return false;
         const { state } = await editorWithTimeout(
           Promise.resolve(pending).then(() =>
-            api.camberEditorWatch({ id, revision: 0, textVersion: 0 }),
+            api.amberEditorWatch({ id, revision: 0, textVersion: 0 }),
           ),
         );
         if (
@@ -518,7 +518,7 @@
 
   async function checkNeovim(): Promise<boolean> {
     try {
-      return (await api.camberEditorNeovimStatus({})).available;
+      return (await api.amberEditorNeovimStatus({})).available;
     } catch {
       return false;
     }
@@ -553,20 +553,20 @@
         ({ state } = await editorWithTimeout(
           // A disabled Vim preference can close a clean editor immediately.
           // Only accept a cached snapshot if the backend will stay attached.
-          api.camberEditorWatch({ id, revision: 0, textVersion: 0, reattach: useNeovim }),
+          api.amberEditorWatch({ id, revision: 0, textVersion: 0, reattach: useNeovim }),
         ));
         if (!state) throw new Error("Unable to reconnect to the editor.");
       } else {
         const available = await (remoteNeovimStatus ?? checkNeovim());
         if (!available || version !== loadVersion || !useNeovim || session.closingWindow) return;
-        const opened = await api.camberEditorOpen({
+        const opened = await api.amberEditorOpen({
           path: target,
           root,
           line: line ? Math.max(1, Math.round(line)) : undefined,
         });
         id = opened.id;
         if (version !== loadVersion || !useNeovim || session.closingWindow) {
-          await api.camberEditorClose({ id });
+          await api.amberEditorClose({ id });
           return;
         }
         session.neovimID = id;
@@ -574,7 +574,7 @@
           if (session.neovimID !== opened.id) return;
           delete session.neovimID;
           delete session.closeBackend;
-          await editorWithTimeout(api.camberEditorClose({ id: opened.id })).catch(() => {});
+          await editorWithTimeout(api.amberEditorClose({ id: opened.id })).catch(() => {});
         };
         state = opened.state;
       }
@@ -618,7 +618,7 @@
     let failures = 0;
     while (version === loadVersion && editSession.neovimID === id && neovim) {
       try {
-        const { state } = await api.camberEditorWatch({
+        const { state } = await api.amberEditorWatch({
           id,
           revision: neovim.revision,
           textVersion: neovim.textVersion,
@@ -687,7 +687,7 @@
     const id = session.neovimID;
     if (!id) return Promise.resolve();
     const pending = (session.pendingInput ?? Promise.resolve()).then(async () => {
-      if (session.neovimID === id) await api.camberEditorAction({ id, ...action });
+      if (session.neovimID === id) await api.amberEditorAction({ id, ...action });
     });
     session.pendingInput = pending.catch(() => {});
     return pending;
@@ -714,7 +714,7 @@
     if (!id || !neovim) return true;
     const pending = editSession.pendingInput;
     await pending;
-    const { state } = await api.camberEditorWatch({ id, revision: 0, textVersion: 0 });
+    const { state } = await api.amberEditorWatch({ id, revision: 0, textVersion: 0 });
     if (!state || id !== editSession.neovimID || pending !== editSession.pendingInput) return false;
     applyNeovimState(state);
     return true;
@@ -734,7 +734,7 @@
       if (editSession.confirmClose !== confirmClose) return false;
       if (editSession.expired) return await recoverRemoteDraft(path, editSession, true);
       if (editSession.neovimID) {
-        const state = await checkEditorForClose(path, editSession, api.camberEditorWatch);
+        const state = await checkEditorForClose(path, editSession, api.amberEditorWatch);
         if (editSession.confirmClose !== confirmClose) return false;
         if (typeof state === "boolean") return state;
         applyNeovimState(state);
@@ -784,7 +784,7 @@
       const save = sendNeovimAction({ action: "save" });
       const pending = editSession.pendingInput;
       await save;
-      const { state } = await api.camberEditorWatch({ id, revision: 0, textVersion: 0 });
+      const { state } = await api.amberEditorWatch({ id, revision: 0, textVersion: 0 });
       if (editSession.pendingInput !== pending || editSession.neovimID !== id) return false;
       if (version === loadVersion && state) applyNeovimState(state);
       return state !== undefined && !state.modified && !state.error;
@@ -818,7 +818,7 @@
       const expectedSha256 = Array.from(new Uint8Array(digest), (byte) =>
         byte.toString(16).padStart(2, "0"),
       ).join("");
-      await api.camberWorkspaceFilesWrite({
+      await api.amberWorkspaceFilesWrite({
         root: directory,
         path: target.slice(directory === "/" ? 1 : directory.length + 1),
         content,
@@ -886,7 +886,7 @@
 
     let status: GitStatusOutput;
     try {
-      status = await api.camberGitStatus({ path: worktree });
+      status = await api.amberGitStatus({ path: worktree });
     } catch {
       if (token !== gitDecorationsToken || path !== currentPath) return;
       gitDecorations = emptyGitDecorations();
@@ -912,7 +912,7 @@
     }
 
     try {
-      const diff = await api.camberGitDiffFile({
+      const diff = await api.amberGitDiffFile({
         path: worktree,
         file: relative,
         head: !isUntracked,

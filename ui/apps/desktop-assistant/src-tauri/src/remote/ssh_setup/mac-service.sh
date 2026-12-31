@@ -39,6 +39,6 @@ elif [ -f "$marker" ]; then
 elif ! printf '%s\n' "$current" | grep -Eq '^[[:space:]]*pid = [0-9]+'; then
     launchctl kickstart "$label"
 else
-    printf 'CAMBER_SERVICE_SKIPPED\n'
+    printf 'AMBER_SERVICE_SKIPPED\n'
 fi
 rm -f "$marker"

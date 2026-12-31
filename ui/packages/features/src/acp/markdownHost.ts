@@ -1,7 +1,7 @@
-import { isLocalVisualizationPath, type MarkdownHostAdapter } from "@camber/components/markdown";
-import * as api from "@camber/helperapi";
-import { normalize, relative } from "@camber/lib/path";
-import { InfoMessageType } from "@camber/rpc";
+import { isLocalVisualizationPath, type MarkdownHostAdapter } from "@amber/components/markdown";
+import * as api from "@amber/helperapi";
+import { normalize, relative } from "@amber/lib/path";
+import { InfoMessageType } from "@amber/rpc";
 import { get } from "svelte/store";
 import { requestDesktopFilePromptChip } from "./components/chat/desktopFilePromptChip";
 import {
@@ -43,8 +43,8 @@ type DesktopMarkdownRPC = RPCClient & {
   trashPath(path: string): Promise<void>;
 } & DesktopFilesTreeActionRPC;
 
-const DESKTOP_OPEN_FILE_TAB_EVENT = "camber:desktop-open-file-tab";
-const DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT = "camber:desktop-file-tree-context-menu-action";
+const DESKTOP_OPEN_FILE_TAB_EVENT = "amber:desktop-open-file-tab";
+const DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT = "amber:desktop-file-tree-context-menu-action";
 
 export const markdownHost = createMarkdownHost({ appState, rpc, api, hostId: "local" });
 

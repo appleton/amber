@@ -8,12 +8,12 @@ vi.mock("@tauri-apps/api/core", async (original) => ({
     constructor(readonly onmessage: (value: unknown) => void) {}
   },
 }));
-vi.mock("@camber/features/acp", () => ({}));
+vi.mock("@amber/features/acp", () => ({}));
 
 const state = { userSettings: { uri: "" }, environment: {}, workspaces: [], keybindings: {} };
 const ready = "helper_jsonrpc_notification_bridge_ready";
-const subscribe = "camber/conversation/subscribeV2";
-const activate = "camber/conversation/activateSubscription";
+const subscribe = "amber/conversation/subscribeV2";
+const activate = "amber/conversation/activateSubscription";
 
 beforeEach(() => {
   vi.resetModules();
@@ -30,10 +30,10 @@ it("rejects an incompatible native bridge before any conversation request", asyn
   await expect(host.jsonrpc(subscribe, {})).rejects.toMatchObject({
     message: "Owned conversation transport is unavailable",
   });
-  await host.jsonrpc("camber/acpNav/list", {});
+  await host.jsonrpc("amber/acpNav/list", {});
   expect(invoke.mock.calls).toEqual([
     [ready],
-    ["helper_jsonrpc", { method: "camber/acpNav/list", params: {} }],
+    ["helper_jsonrpc", { method: "amber/acpNav/list", params: {} }],
   ]);
 });
 
@@ -65,7 +65,7 @@ it("scopes activation and prefix acknowledgements to the document and preserves 
     }
     if (args?.method === subscribe)
       return { events: [], headSeq: 0, storeId: cap.storeId, subscriptionId: "sub" };
-    if (args?.method === "camber/conversation/sendBlocks") throw domainError;
+    if (args?.method === "amber/conversation/sendBlocks") throw domainError;
     return {};
   });
   host.ready();
@@ -88,7 +88,7 @@ it("scopes activation and prefix acknowledgements to the document and preserves 
   deliver({
     id: 52,
     notifications: ["ok", "bad", "unreached"].map((params) => ({
-      method: "camber/conversation/didAppend",
+      method: "amber/conversation/didAppend",
       params,
     })),
   });
@@ -99,11 +99,11 @@ it("scopes activation and prefix acknowledgements to the document and preserves 
       applied: 1,
     }),
   );
-  await expect(host.jsonrpc("camber/conversation/sendBlocks", {})).rejects.toEqual(domainError);
+  await expect(host.jsonrpc("amber/conversation/sendBlocks", {})).rejects.toEqual(domainError);
   window.dispatchEvent(new Event("pagehide"));
   expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
     endpoint,
-    method: "camber/primary/detach",
+    method: "amber/primary/detach",
     params: {},
   });
   deliver({ id: 53, notifications: [] });
@@ -112,7 +112,7 @@ it("scopes activation and prefix acknowledgements to the document and preserves 
 
 it.each([
   [subscribe, { afterSeq: 8 }],
-  ["camber/conversation/agent/state", { agentServer: "fixture" }],
+  ["amber/conversation/agent/state", { agentServer: "fixture" }],
 ] as const)(
   "reattaches before %s after helper restart without retrying an old command",
   async (method, params) => {
@@ -143,11 +143,11 @@ it.each([
     await markHelperNotificationBridgeReady();
     const retired = deliver;
     retired({ closed: true });
-    await expect(host.jsonrpc("camber/conversation/sendBlocks", {})).rejects.toMatchObject({
+    await expect(host.jsonrpc("amber/conversation/sendBlocks", {})).rejects.toMatchObject({
       message: "Conversation helper disconnected",
     });
     expect(
-      invoke.mock.calls.some(([, args]) => args?.method === "camber/conversation/sendBlocks"),
+      invoke.mock.calls.some(([, args]) => args?.method === "amber/conversation/sendBlocks"),
     ).toBe(false);
     await host.jsonrpc(method, params);
     expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
@@ -162,7 +162,7 @@ it.each([
 );
 
 it("delivers to concurrent desktop and phone views and fences the old desktop channel on cold reload", async () => {
-  const { RemoteHost } = await import("@camber/remote-client");
+  const { RemoteHost } = await import("@amber/remote-client");
   const cap = {
     protocolVersion: 2,
     mode: "owned",
@@ -218,7 +218,7 @@ it("delivers to concurrent desktop and phone views and fences the old desktop ch
       return { host, deliveries };
     }
     const desktop = await loadDesktop();
-    const method = "camber/conversation/didAppend";
+    const method = "amber/conversation/didAppend";
     const event = {
       conversationId: "chat",
       seq: 1,
@@ -289,7 +289,7 @@ it("reconnects an idle native endpoint and wakes overview even without a session
     expect(commands).toEqual(["conversationDisconnected", "conversationResyncRequired"]);
     expect(generation).toBe(2);
     expect(
-      invoke.mock.calls.filter(([, args]) => args?.method?.startsWith("camber/conversation/")),
+      invoke.mock.calls.filter(([, args]) => args?.method?.startsWith("amber/conversation/")),
     ).toEqual([]);
     deliver({ closed: true });
     window.dispatchEvent(new Event("pagehide"));
@@ -321,7 +321,7 @@ it("selects the owned shell before attach while fencing requests until the endpo
   const selected = vi.fn();
   const attached = markHelperNotificationBridgeReady(selected);
   await vi.waitFor(() => expect(selected).toHaveBeenCalledWith(mode.capability));
-  const read = host.jsonrpc("camber/conversation/overview", {});
+  const read = host.jsonrpc("amber/conversation/overview", {});
   expect(invoke.mock.calls.filter(([command]) => command === "helper_jsonrpc")).toHaveLength(0);
   complete(mode);
   await attached;
@@ -332,7 +332,7 @@ it("selects the owned shell before attach while fencing requests until the endpo
     applied: 0,
   });
   expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
-    method: "camber/conversation/overview",
+    method: "amber/conversation/overview",
     params: {},
     endpoint: "7",
   });
@@ -366,7 +366,7 @@ it("shows each message once across duplicate delivery, a gap and late delivery t
     f.message("3", "third");
     const result = await host.handleHelperNotifications(
       [rows[0], rows[1], rows[1], rows[3], rows[2]].map((params) => ({
-        method: "camber/conversation/didAppend",
+        method: "amber/conversation/didAppend",
         params,
       })),
       () => true,
@@ -401,7 +401,7 @@ it("routes viewer imports and drops to the selected helper and keeps exports on 
     if (command === "take_dropped_file_contents")
       return [{ name: "test.txt", mimeType: "text/plain", data: "aGk=" }];
     if (command === "save_remote_text_export") return "/client/export.txt";
-    if (command === "helper_jsonrpc" && args.method === "camber/workspaceFiles/read")
+    if (command === "helper_jsonrpc" && args.method === "amber/workspaceFiles/read")
       return { path: "/identical/file.txt", content: "server copy" };
     throw new Error("Unexpected native access");
   });
@@ -415,12 +415,12 @@ it("routes viewer imports and drops to the selected helper and keeps exports on 
     });
     await call("getFileContents", ["/project/.config/nvim/init.lua", "/project"]);
     expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
-      method: "camber/workspaceFiles/read",
+      method: "amber/workspaceFiles/read",
       params: { root: "/project", path: ".config/nvim/init.lua" },
       remoteSession,
     });
     const event = vi.fn();
-    remote.webviewRpcListener.addEventListener("camber:desktop-open-file-tab", event);
+    remote.webviewRpcListener.addEventListener("amber:desktop-open-file-tab", event);
     await expect(call("openPathWithOpener", ["/identical/file.txt", "default"])).rejects.toThrow(
       "unavailable",
     );
@@ -433,13 +433,13 @@ it("routes viewer imports and drops to the selected helper and keeps exports on 
       remoteSession,
     });
     const dropped = vi.fn((event: Event) => event.preventDefault());
-    remote.webviewRpcListener.addEventListener("camber:desktop-client-files", dropped);
+    remote.webviewRpcListener.addEventListener("amber:desktop-client-files", dropped);
     remote.dropFiles();
     await vi.waitFor(() => expect(dropped).toHaveBeenCalledOnce());
     expect(invoke).toHaveBeenCalledWith("take_dropped_file_contents", { remoteSession });
     channel({
       id: 1,
-      notifications: [{ method: "camber/mcpOAuthURL", params: { url: "https://example.invalid" } }],
+      notifications: [{ method: "amber/mcpOAuthURL", params: { url: "https://example.invalid" } }],
     });
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith(
@@ -485,7 +485,7 @@ it.each(["remote", "local"])(
       id,
       notifications: [
         {
-          method: "camber/conversation/didAppend",
+          method: "amber/conversation/didAppend",
           params: {
             subscriptionId: conversationId,
             events: [{ seq: 1, conversationId, kind: "acp", data: { payloadRef: ref } }],
@@ -495,7 +495,7 @@ it.each(["remote", "local"])(
     });
     const readPayload = vi.fn<typeof sessionMethods.readPayload>(
       async (params) =>
-        (await host.request("camber/conversation/readPayload", params)) as Awaited<
+        (await host.request("amber/conversation/readPayload", params)) as Awaited<
           ReturnType<typeof sessionMethods.readPayload>
         >,
     );
@@ -526,7 +526,7 @@ it.each(["remote", "local"])(
         args?.channel?.onmessage(batch(2, "stalled"));
         return { endpoint, capability: { storeId: "store" } };
       }
-      if (args?.method === "camber/conversation/readPayload") {
+      if (args?.method === "amber/conversation/readPayload") {
         await new Promise((resolve) => setTimeout(resolve, 16_000));
         const { offset, length } = args.params;
         return {
@@ -546,7 +546,7 @@ it.each(["remote", "local"])(
       expect(invoke.mock.calls.filter(([command]) => command === ack)).toHaveLength(0);
       // Native owns expiry and requests a reset for the stalled subscription.
       const reset = host.applyNotifications(
-        [{ method: "camber/primary/resync", params: { subscriptionId: "stalled" } }],
+        [{ method: "amber/primary/resync", params: { subscriptionId: "stalled" } }],
         () => true,
       );
       await vi.advanceTimersByTimeAsync(0);
@@ -604,7 +604,7 @@ it("isolates local and remote helpers, including two sessions for the same remot
         capability: { storeId: key, protocolVersion: 2, mode: "owned" },
       };
     }
-    if (args?.method === "camber/workspaceFiles/watch") return { partial: false };
+    if (args?.method === "amber/workspaceFiles/watch") return { partial: false };
     return {};
   });
   vi.useFakeTimers();
@@ -639,7 +639,7 @@ it("isolates local and remote helpers, including two sessions for the same remot
     const batch = (id: number) => ({
       id,
       notifications: [
-        { method: "camber/conversation/didAppend", params: { subscriptionId: "shared" } },
+        { method: "amber/conversation/didAppend", params: { subscriptionId: "shared" } },
       ],
     });
 
@@ -655,9 +655,9 @@ it("isolates local and remote helpers, including two sessions for the same remot
       remoteSession: firstSession,
     });
 
-    await first.rpcHostRequestHandler("jsonrpcNotify", ["camber/fixture", { value: 1 }]);
+    await first.rpcHostRequestHandler("jsonrpcNotify", ["amber/fixture", { value: 1 }]);
     expect(invoke).toHaveBeenCalledWith("helper_jsonrpc_notify", {
-      method: "camber/fixture",
+      method: "amber/fixture",
       params: { value: 1 },
       remoteSession: firstSession,
     });
@@ -666,20 +666,17 @@ it("isolates local and remote helpers, including two sessions for the same remot
     expect(localMessages).not.toHaveBeenCalled();
 
     const firstFileEvents = vi.fn();
-    first.webviewRpcListener.addEventListener("camber:desktop-file-tree-changed", firstFileEvents);
+    first.webviewRpcListener.addEventListener("amber:desktop-file-tree-changed", firstFileEvents);
     const secondFileEvents = vi.fn();
-    second.webviewRpcListener.addEventListener(
-      "camber:desktop-file-tree-changed",
-      secondFileEvents,
-    );
+    second.webviewRpcListener.addEventListener("amber:desktop-file-tree-changed", secondFileEvents);
     const localFileEvents = vi.fn();
-    window.addEventListener("camber:desktop-file-tree-changed", localFileEvents, { once: true });
+    window.addEventListener("amber:desktop-file-tree-changed", localFileEvents, { once: true });
     const release = first.composite.retain("/remote/home/project");
     await vi.advanceTimersByTimeAsync(0);
 
     firstChannel({ closed: true });
     await expect(
-      first.rpcHostRequestHandler("jsonrpc", ["camber/conversation/sendBlocks", {}]),
+      first.rpcHostRequestHandler("jsonrpc", ["amber/conversation/sendBlocks", {}]),
     ).rejects.toMatchObject({ message: "Conversation helper disconnected" });
     await first.rpcHostRequestHandler("jsonrpc", [subscribe, {}]);
     await second.rpcHostRequestHandler("jsonrpc", [subscribe, {}]);
@@ -704,12 +701,12 @@ it("isolates local and remote helpers, including two sessions for the same remot
     ]);
     expect(firstFileEvents).toHaveBeenCalledOnce();
     expect(
-      invoke.mock.calls.filter(([, args]) => args?.method === "camber/workspaceFiles/watch"),
+      invoke.mock.calls.filter(([, args]) => args?.method === "amber/workspaceFiles/watch"),
     ).toEqual(
       Array.from({ length: 2 }, () => [
         "helper_jsonrpc",
         {
-          method: "camber/workspaceFiles/watch",
+          method: "amber/workspaceFiles/watch",
           params: { root: "/remote/home/project" },
           remoteSession: firstSession,
         },
@@ -717,7 +714,7 @@ it("isolates local and remote helpers, including two sessions for the same remot
     );
     expect(secondFileEvents).not.toHaveBeenCalled();
     expect(localFileEvents).not.toHaveBeenCalled();
-    window.removeEventListener("camber:desktop-file-tree-changed", localFileEvents);
+    window.removeEventListener("amber:desktop-file-tree-changed", localFileEvents);
     expect(secondMessages).toEqual([]);
     expect(localMessages).not.toHaveBeenCalled();
 
@@ -750,11 +747,11 @@ it("isolates local and remote helpers, including two sessions for the same remot
     expect(invoke.mock.calls.filter(([command]) => command === "close_remote_session")).toEqual([
       ["close_remote_session", firstSession],
     ]);
+    await expect(first.rpcHostRequestHandler("jsonrpc", ["amber/acpNav/list", {}])).rejects.toThrow(
+      "Conversation window has expired",
+    );
     await expect(
-      first.rpcHostRequestHandler("jsonrpc", ["camber/acpNav/list", {}]),
-    ).rejects.toThrow("Conversation window has expired");
-    await expect(
-      second.rpcHostRequestHandler("jsonrpc", ["camber/acpNav/list", {}]),
+      second.rpcHostRequestHandler("jsonrpc", ["amber/acpNav/list", {}]),
     ).resolves.toEqual({});
   } finally {
     window.dispatchEvent(new Event("pagehide"));

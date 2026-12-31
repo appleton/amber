@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { modalBackdrop, modalPanel } from "@camber/components";
-  import Icon from "@camber/components/icon";
-  import type { IconName } from "@camber/components/icon";
-  import Kbd from "@camber/components/kbd";
-  import type { SearchFile } from "@camber/helperapi/schemas";
-  import { joinPath } from "@camber/lib/path-query";
-  import { InfoMessageType } from "@camber/rpc";
+  import { modalBackdrop, modalPanel } from "@amber/components";
+  import Icon from "@amber/components/icon";
+  import type { IconName } from "@amber/components/icon";
+  import Kbd from "@amber/components/kbd";
+  import type { SearchFile } from "@amber/helperapi/schemas";
+  import { joinPath } from "@amber/lib/path-query";
+  import { InfoMessageType } from "@amber/rpc";
   import { Command, defaultFilter } from "cmdk-sv";
   import { onMount, tick, untrack } from "svelte";
   import {
@@ -144,7 +144,7 @@
 
   const sidebar = getAcpSidebarController();
   const desktopRpc = rpc as DesktopOpenRPC;
-  const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
+  const DESKTOP_SETTINGS_CHANGED_EVENT = "amber:desktop-settings-changed";
   const SEARCH_INPUT_ID = "desktop-conversation-search-input";
   const CONVERSATION_RESULT_LIMIT = 50;
   const FILE_RESULT_LIMIT = 50;
@@ -499,7 +499,7 @@
       result = await searchProjectFiles({
         query,
         appState: state,
-        ...(fileHost && { searchFiles: fileHost.api.camberSearchFiles }),
+        ...(fileHost && { searchFiles: fileHost.api.amberSearchFiles }),
         activeWorkspaceCwd,
         projects,
         desktopWorkspaceScope: "cwd",

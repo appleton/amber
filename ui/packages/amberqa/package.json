@@ -1,5 +1,5 @@
 {
-  "name": "@camber/amberqa",
+  "name": "@amber/amberqa",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,15 +14,15 @@
     "test:unit": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@camber/assistant": "workspace:*",
+    "@amber/assistant": "workspace:*",
     "diff": "^7.0.0",
     "jsonc-parser": "^3.3.1",
     "playwright": "catalog:",
     "tsx": "catalog:"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
     "@types/diff": "^7.0.2",
     "@types/node": "catalog:",
     "eslint": "catalog:",

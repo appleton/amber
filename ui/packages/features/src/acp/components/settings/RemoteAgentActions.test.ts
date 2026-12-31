@@ -53,7 +53,7 @@ afterEach(() => {
 it("opens and verifies a private login using the bound host and configured agent name", async () => {
   agents.authMethodsForAgent.mockReturnValue([
     {
-      id: "camber-claude-account",
+      id: "amber-claude-account",
       name: "Sign in to Claude",
       type: "terminal",
       command: "provider-controlled-command",
@@ -101,7 +101,7 @@ it("offers manual verification for an unrecognized provider sign-in", async () =
 it("acknowledges the composer only after the selected host verifies the completed login", async () => {
   const complete = vi.fn().mockResolvedValue(undefined);
   agents.authMethodsForAgent.mockReturnValue([
-    { id: "camber-codex-device", name: "Sign in with device code", type: "terminal" },
+    { id: "amber-codex-device", name: "Sign in with device code", type: "terminal" },
   ]);
   render(RemoteAgentActions, { agentServer: "codex-acp", onSignedIn: complete });
   const signIn = await screen.findByRole("button", { name: "Sign in with device code" });

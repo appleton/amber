@@ -1,5 +1,5 @@
 {
-  "extends": "@camber/tsconfig/base",
+  "extends": "@amber/tsconfig/base",
   "compilerOptions": {
     "module": "nodenext",
     "moduleResolution": "nodenext",

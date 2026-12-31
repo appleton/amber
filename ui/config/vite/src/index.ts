@@ -115,7 +115,8 @@ export default defineConfig((env) => {
   }
 
   if (
-    process.env["CAMBER_SKIP_STORYBOOK_VITE"] !== "1" &&
+    (process.env["AMBER_SKIP_STORYBOOK_VITE"] ?? process.env["CAMBER_SKIP_STORYBOOK_VITE"]) !==
+      "1" &&
     Object.hasOwn(devDependencies, "storybook")
   ) {
     config = mergeConfigs(config, storybook(env));

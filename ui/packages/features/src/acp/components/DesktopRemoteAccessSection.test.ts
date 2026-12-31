@@ -14,18 +14,17 @@ function deferred<T>() {
 
 // The component uses the hand-written helperapi bindings; funnel them all
 // through one method-keyed mock so scenarios keep dispatching on the method.
-vi.mock("@camber/helperapi", () => ({
-  camberRemoteAccessStatus: () => jsonrpcCall("camber/remoteAccess/status", {}),
-  camberRemoteAccessEnable: (params: object) => jsonrpcCall("camber/remoteAccess/enable", params),
-  camberRemoteAccessDisable: () => jsonrpcCall("camber/remoteAccess/disable", {}),
-  camberRemoteAccessSetAutoStart: (params: object) =>
-    jsonrpcCall("camber/remoteAccess/setAutoStart", params),
-  camberRemoteAccessCreatePairingCode: () =>
-    jsonrpcCall("camber/remoteAccess/createPairingCode", {}),
-  camberRemoteAccessConfirmPairing: (params: object) =>
-    jsonrpcCall("camber/remoteAccess/confirmPairing", params),
-  camberRemoteAccessRevokeDevice: (params: object) =>
-    jsonrpcCall("camber/remoteAccess/revokeDevice", params),
+vi.mock("@amber/helperapi", () => ({
+  amberRemoteAccessStatus: () => jsonrpcCall("amber/remoteAccess/status", {}),
+  amberRemoteAccessEnable: (params: object) => jsonrpcCall("amber/remoteAccess/enable", params),
+  amberRemoteAccessDisable: () => jsonrpcCall("amber/remoteAccess/disable", {}),
+  amberRemoteAccessSetAutoStart: (params: object) =>
+    jsonrpcCall("amber/remoteAccess/setAutoStart", params),
+  amberRemoteAccessCreatePairingCode: () => jsonrpcCall("amber/remoteAccess/createPairingCode", {}),
+  amberRemoteAccessConfirmPairing: (params: object) =>
+    jsonrpcCall("amber/remoteAccess/confirmPairing", params),
+  amberRemoteAccessRevokeDevice: (params: object) =>
+    jsonrpcCall("amber/remoteAccess/revokeDevice", params),
 }));
 
 interface StatusOverrides {
@@ -49,7 +48,7 @@ interface StatusOverrides {
 
 function mockStatus(overrides: StatusOverrides = {}) {
   jsonrpcCall.mockImplementation(async (method: string) => {
-    if (method === "camber/remoteAccess/status") {
+    if (method === "amber/remoteAccess/status") {
       return {
         enabled: false,
         devices: [],
@@ -198,8 +197,8 @@ describe("DesktopRemoteAccessSection", () => {
     };
     const save = deferred<typeof base & { autoStart: boolean; autoStartBind?: string }>();
     jsonrpcCall.mockImplementation(async (method: string, _params?: object) => {
-      if (method === "camber/remoteAccess/status") return { ...base };
-      if (method === "camber/remoteAccess/setAutoStart") {
+      if (method === "amber/remoteAccess/status") return { ...base };
+      if (method === "amber/remoteAccess/setAutoStart") {
         return await save.promise;
       }
       throw new Error(`unexpected call: ${method}`);
@@ -217,7 +216,7 @@ describe("DesktopRemoteAccessSection", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true");
 
     await waitFor(() => {
-      expect(jsonrpcCall).toHaveBeenCalledWith("camber/remoteAccess/setAutoStart", {
+      expect(jsonrpcCall).toHaveBeenCalledWith("amber/remoteAccess/setAutoStart", {
         autoStart: true,
         // The bind the server is currently running on becomes the auto-start bind.
         bind: "all",

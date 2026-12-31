@@ -1,5 +1,5 @@
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import type { ConversationEventV2 } from "@camber/helperapi/schemas";
+import type { ConversationEventV2 } from "@amber/helperapi/schemas";
 import { vi } from "vitest";
 import { ownedAgentServices } from "../../owned/agentServices";
 import {

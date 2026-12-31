@@ -46,7 +46,7 @@
     class="block max-h-96 max-w-full rounded-md object-contain"
     src={url}
     alt={label}
-    data-camber-image-path={path}
+    data-amber-image-path={path}
     onerror={() => (src = null)}
   />
 {/snippet}

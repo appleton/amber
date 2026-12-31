@@ -1,4 +1,4 @@
-# `@camber/helperapi`
+# `@amber/helperapi`
 
 Generated TypeScript bindings for the `amber-helper` JSON-RPC API.
 
@@ -10,12 +10,12 @@ metadata so clients can generate typed bindings.
 From the repository root:
 
 ```sh
-pnpm -F @camber/helperapi codegen
+pnpm -F @amber/helperapi codegen
 ```
 
 Generated files live under `src/gen`. Do not edit generated files directly.
 
 ## Related
 
-- Helper implementation: `../../../pkg/camber-helper/README.md`
+- Helper implementation: `../../../pkg/amber-helper/README.md`
 - RPC contracts: `../rpc/README.md`

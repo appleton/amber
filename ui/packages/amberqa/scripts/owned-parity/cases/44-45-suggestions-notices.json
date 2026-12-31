@@ -61,7 +61,7 @@
     },
     {
       "action": "call",
-      "method": "camber/listSecrets",
+      "method": "amber/listSecrets",
       "params": {
         "requiredSecrets": ["FIXTURE_SECRET"]
       },

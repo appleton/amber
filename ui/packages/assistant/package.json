@@ -1,5 +1,5 @@
 {
-  "name": "@camber/assistant",
+  "name": "@amber/assistant",
   "version": "2.3.53",
   "private": true,
   "repository": {
@@ -65,8 +65,8 @@
     "test": "vitest run",
     "test:storybook": "vitest run --project storybook",
     "test:storybook:watch": "vitest --project storybook",
-    "test:unit": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
-    "test:unit:watch": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
+    "test:unit": "AMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
+    "test:unit:watch": "AMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
     "test:watch": "vitest"
   },
   "lint-staged": {
@@ -75,11 +75,11 @@
     ]
   },
   "dependencies": {
-    "@camber/components": "workspace:*",
-    "@camber/features": "workspace:*",
-    "@camber/helperapi": "workspace:*",
-    "@camber/lib": "workspace:*",
-    "@camber/rpc": "workspace:*",
+    "@amber/components": "workspace:*",
+    "@amber/features": "workspace:*",
+    "@amber/helperapi": "workspace:*",
+    "@amber/lib": "workspace:*",
+    "@amber/rpc": "workspace:*",
     "@melt-ui/svelte": "catalog:",
     "@rive-app/canvas-lite": "^2.25.7",
     "@vscode/webview-ui-toolkit": "^1.4.0",
@@ -92,13 +92,13 @@
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "^0.28.1",
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/storybook-config": "workspace:*",
-    "@camber/svelte-config": "workspace:*",
-    "@camber/tailwind-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/storybook-config": "workspace:*",
+    "@amber/svelte-config": "workspace:*",
+    "@amber/tailwind-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@chromatic-com/storybook": "catalog:",
     "@storybook/addon-a11y": "catalog:",
     "@storybook/addon-svelte-csf": "catalog:",

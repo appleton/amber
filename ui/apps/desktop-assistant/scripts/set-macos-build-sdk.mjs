@@ -14,7 +14,10 @@ const appDir = fileURLToPath(new URL("..", import.meta.url));
 const tauriDir = path.join(appDir, "src-tauri");
 const tauriConfig = JSON.parse(readFileSync(path.join(tauriDir, "tauri.conf.json"), "utf8"));
 const appBinaryNames = [...new Set([tauriConfig.mainBinaryName, APP_BINARY_NAME].filter(Boolean))];
-const targetDir = process.env.CAMBER_DESKTOP_TAURI_TARGET_DIR ?? path.join(tauriDir, "target");
+const targetDir =
+  process.env.AMBER_DESKTOP_TAURI_TARGET_DIR ??
+  process.env.CAMBER_DESKTOP_TAURI_TARGET_DIR ??
+  path.join(tauriDir, "target");
 const vtool = execFileSync("xcrun", ["-f", "vtool"], { encoding: "utf8" }).trim();
 const binaryPath = findNewestReleaseBinary(targetDir, appBinaryNames);
 const build = readBuildVersion(binaryPath);

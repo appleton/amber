@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createPopover, melt } from "@melt-ui/svelte";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { onDestroy, tick, untrack } from "svelte";
   import { get } from "svelte/store";
   import { nativeProvider } from "../../nativeProviders";
@@ -34,7 +34,7 @@
     "codex-acp": "https://chatgpt.com/settings/usage?tab=overview",
   };
   const usagePage = $derived(usagePages[nativeProvider(agentServer)?.registryId ?? agentServer]);
-  const quota = $derived(getAccountQuota(agentServer, connectionPool, api.camberAcpQuotaRead));
+  const quota = $derived(getAccountQuota(agentServer, connectionPool, api.amberAcpQuotaRead));
 
   const {
     elements: { trigger, content },

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import type { ACPNavProjectIcon } from "@camber/helperapi/schemas";
+  import Icon from "@amber/components/icon";
+  import type { ACPNavProjectIcon } from "@amber/helperapi/schemas";
   import { onMount, tick } from "svelte";
   import { extractErrorMessage, isMethodNotFoundError } from "../../errors";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";

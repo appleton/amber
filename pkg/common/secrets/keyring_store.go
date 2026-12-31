@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/appleton/amber/pkg/common/identity"
 )
 
 // KeyringStore persists JSON-encoded values in OS keychains through go-keyring.
@@ -21,10 +22,10 @@ type KeyringStore[K ~string, T any] struct {
 
 // The headless daemon explicitly supplies a private directory. Avoid switching
 // stores on transient keychain failures, which would hide existing credentials.
-const fileStoreDirEnv = "CAMBER_SECRET_STORE_DIR"
+const fileStoreDirEnv = "AMBER_SECRET_STORE_DIR"
 
 func configuredFiles() *encryptedFiles {
-	if dir := os.Getenv(fileStoreDirEnv); dir != "" {
+	if dir := identity.Getenv(fileStoreDirEnv); dir != "" {
 		return &encryptedFiles{dir: dir}
 	}
 	return nil

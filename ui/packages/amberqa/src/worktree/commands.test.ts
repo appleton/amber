@@ -9,7 +9,7 @@ describe("servicePatternsForTargets", () => {
     expect(matches(["desktop"], "desktop-vite-s2")).toBe(true);
     expect(matches(["desktop"], "desktop-s2")).toBe(true);
     expect(matches(["desktop"], "vite-s2")).toBe(false);
-    expect(matches(["desktop"], "camberqa-s2")).toBe(false);
+    expect(matches(["desktop"], "amberqa-s2")).toBe(false);
   });
 
   test("both targets cover every slot service but not unrelated processes", () => {

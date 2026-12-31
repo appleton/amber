@@ -1,4 +1,4 @@
-import { withTimeout } from "@camber/components/assistant-ui";
+import { withTimeout } from "@amber/components/assistant-ui";
 import { describe, expect, it } from "vitest";
 
 describe("withTimeout", () => {

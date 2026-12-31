@@ -8,7 +8,7 @@ linters:
   enable: [govet, staticcheck, ineffassign]
   exclusions:
     paths:
-      - ^pkg/camber-helper/(internal/)?gopls/
+      - ^pkg/amber-helper/(internal/)?gopls/
     rules:
       - linters: [staticcheck]
         text: '^QF1003:' # Allow if/else chains instead of tagged switches.

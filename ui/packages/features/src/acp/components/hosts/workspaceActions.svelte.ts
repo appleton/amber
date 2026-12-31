@@ -1,5 +1,5 @@
-import { formatError } from "@camber/lib/errors";
-import { InfoMessageType } from "@camber/rpc";
+import { formatError } from "@amber/lib/errors";
+import { InfoMessageType } from "@amber/rpc";
 import { getContext, setContext } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { DESKTOP_GIT_CHANGED_EVENT } from "../../features/DesktopGitChangesState.svelte";
@@ -101,7 +101,7 @@ export function setWorkspaceActions(
 
   function renameBranch(path: string, branch: string, newBranch: string, hostId?: string) {
     return changeBranch(path, newBranch, hostId, (host) =>
-      host.api.camberGitRenameBranch({ path, branch, newBranch }),
+      host.api.amberGitRenameBranch({ path, branch, newBranch }),
     );
   }
 

@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { storedItem } from "@amber/lib/storage";
   import { onMount } from "svelte";
-  import Icon from "@camber/components/icon";
-  import { FileCodeView } from "@camber/components/file-diff";
-  import { Switch } from "@camber/components/switch";
+  import Icon from "@amber/components/icon";
+  import { FileCodeView } from "@amber/components/file-diff";
+  import { Switch } from "@amber/components/switch";
   import { normalizeAgentServerName } from "../../agentServers";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
@@ -56,14 +57,14 @@
     capture.setConversationCollecting(agentServer, conversationId, chatSession.sessionId, enabled);
   }
 
-  const SIDEBAR_WIDTH_STORAGE_KEY = "camber.acp.trajectorySidebarWidth";
+  const SIDEBAR_WIDTH_STORAGE_KEY = "amber.acp.trajectorySidebarWidth";
   const SIDEBAR_DEFAULT_WIDTH = 320;
   const SIDEBAR_MIN_WIDTH = 200;
   // Keep at least this much room for the JSON detail pane while resizing.
   const DETAIL_MIN_WIDTH = 280;
 
   function getSavedSidebarWidth(): number {
-    const value = globalThis.localStorage?.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    const value = storedItem(globalThis.localStorage, SIDEBAR_WIDTH_STORAGE_KEY);
     const parsed = value ? Number.parseInt(value, 10) : Number.NaN;
     if (Number.isNaN(parsed)) return SIDEBAR_DEFAULT_WIDTH;
     return Math.max(parsed, SIDEBAR_MIN_WIDTH);

@@ -7,7 +7,7 @@ import type {
   SessionId,
   SessionModeState,
 } from "@agentclientprotocol/sdk";
-import type { AsyncState } from "@camber/lib/async-state";
+import type { AsyncState } from "@amber/lib/async-state";
 import type { ACPPromptSuggestion } from "../../claudePromptSuggestions";
 import type { ACPRequestError } from "../../errors";
 import type { ACPGoalState } from "../../goals";

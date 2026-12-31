@@ -3,14 +3,14 @@
     DiffCodeView,
     type DiffCodeViewItem,
     type FileDiffMetadata,
-  } from "@camber/components/file-diff";
+  } from "@amber/components/file-diff";
   import type {
     GitDiffFileStats,
     GitDiffFileSummary,
     GitDiffScope,
     GitDiffStats,
     GitStatusOutput,
-  } from "@camber/helperapi";
+  } from "@amber/helperapi";
   import { getAllContexts, mount, tick, unmount, untrack } from "svelte";
   import DesktopDiffEmptyState from "./DesktopDiffEmptyState.svelte";
   import DiffFileHeader from "./DiffFileHeader.svelte";
@@ -243,7 +243,7 @@
     const order = new Map<string, number>(initialFiles.map((file, index) => [file.path, index]));
     try {
       for (;;) {
-        const page = await api.camberGitDiffList({ sessionId, cursor });
+        const page = await api.amberGitDiffList({ sessionId, cursor });
         if (gen !== generation) return;
         addFiles(page.files);
         for (const file of page.files) {
@@ -312,7 +312,7 @@
     let cursor = "";
     try {
       for (;;) {
-        const page = await api.camberGitDiffRead({ sessionId, file: file.path, cursor });
+        const page = await api.amberGitDiffRead({ sessionId, file: file.path, cursor });
         if (gen !== generation) return;
         if (page.chunk) {
           parts.push(page.chunk.patch);
@@ -387,7 +387,7 @@
     file.contentsState = "loading";
     void (async () => {
       try {
-        const result = await api.camberGitDiffContents({ sessionId, file: file.path });
+        const result = await api.amberGitDiffContents({ sessionId, file: file.path });
         if (gen !== generation) return;
         if (
           !result.hasContents ||
@@ -449,7 +449,7 @@
     let cursor = "";
     try {
       for (;;) {
-        const page = await api.camberGitDiffList({ sessionId, cursor });
+        const page = await api.amberGitDiffList({ sessionId, cursor });
         if (gen !== generation) return;
         addFiles(page.files);
         for (const file of page.files) {
@@ -480,7 +480,7 @@
     let cursor = "";
     try {
       for (;;) {
-        const page = await api.camberGitDiffRead({ sessionId, file: file.path, cursor });
+        const page = await api.amberGitDiffRead({ sessionId, file: file.path, cursor });
         if (gen !== generation) return;
         if (page.chunk) {
           parts.push(page.chunk.patch);

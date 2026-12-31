@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
-  import Icon from "@camber/components/icon";
-  import Kbd from "@camber/components/kbd";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import Kbd from "@amber/components/kbd";
+  import { Spinner } from "@amber/components/spinner";
   import { worktreeBusyLabel, type ACPNavProject } from "../../navTypes";
   import { HOST_DEFAULT_ICON, hostIconSymbol } from "../hosts/remoteHosts";
   import SystemSymbol from "../ui/SystemSymbol.svelte";

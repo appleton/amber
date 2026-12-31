@@ -163,7 +163,7 @@
               "outcome": "selected",
               "optionId": "allow",
               "_meta": {
-                "camber/permission_override_rules": [
+                "amber/permission_override_rules": [
                   "fixture:allow",
                   "fixture command *"
                 ]

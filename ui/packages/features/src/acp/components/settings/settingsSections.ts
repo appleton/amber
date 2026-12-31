@@ -1,4 +1,4 @@
-import type { IconName } from "@camber/components/icon";
+import type { IconName } from "@amber/components/icon";
 
 export type DesktopSettingsSection =
   | "preferences"

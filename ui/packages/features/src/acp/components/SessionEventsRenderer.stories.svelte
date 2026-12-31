@@ -129,7 +129,7 @@
             summary: "Updating and testing token expiry",
             past: "Updated and tested token expiry",
           };
-    return { ...event, _meta: { "camber/toolActivity": activity } };
+    return { ...event, _meta: { "amber/toolActivity": activity } };
   });
 
   // MCP tools, skills and shell commands all arrive as kind "execute".
@@ -143,18 +143,18 @@
     {
       eventKind: "tool_call",
       toolCallId: "mcp-1",
-      title: "camber-github__get_me",
+      title: "amber-github__get_me",
       kind: "execute",
       status: "completed",
-      _meta: { tool_name: "camber-github__get_me" },
+      _meta: { tool_name: "amber-github__get_me" },
     },
     {
       eventKind: "tool_call",
       toolCallId: "mcp-2",
-      title: "camber-github__list_issues",
+      title: "amber-github__list_issues",
       kind: "execute",
       status: "completed",
-      _meta: { tool_name: "camber-github__list_issues" },
+      _meta: { tool_name: "amber-github__list_issues" },
     },
     {
       eventKind: "tool_call",
@@ -195,10 +195,10 @@
     {
       eventKind: "tool_call",
       toolCallId: "mcp-live",
-      title: "camber-github__get_me",
+      title: "amber-github__get_me",
       kind: "execute",
       status: "in_progress",
-      _meta: { tool_name: "camber-github__get_me" },
+      _meta: { tool_name: "amber-github__get_me" },
     },
   ];
 

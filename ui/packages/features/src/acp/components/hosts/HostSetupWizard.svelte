@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
   import { onDestroy, onMount, tick } from "svelte";
   import { extractErrorMessage } from "../../errors";
   import { primaryPillButtonClass, secondaryPillButtonClass } from "../settings/pillButtonStyles";

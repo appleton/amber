@@ -1,5 +1,5 @@
-import type { AssistantTerminalTab } from "@camber/rpc";
-import type { PaneID, PixelRect, SplitsController, Tab, TabID } from "@camber/splits";
+import type { AssistantTerminalTab } from "@amber/rpc";
+import type { PaneID, PixelRect, SplitsController, Tab, TabID } from "@amber/splits";
 import type {
   AssistantTerminalCommandMode,
   AssistantTerminalPlacement,

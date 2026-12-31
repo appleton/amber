@@ -1,6 +1,6 @@
 import { RemoteRpcError } from "./wsRpc";
 
-export const OWNED_DELIVERY_METHOD = "camber/conversation/didAppend";
+export const OWNED_DELIVERY_METHOD = "amber/conversation/didAppend";
 
 export interface OwnedConversationCapability {
   protocolVersion: 2;

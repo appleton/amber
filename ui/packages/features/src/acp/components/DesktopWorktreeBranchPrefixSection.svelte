@@ -1,9 +1,9 @@
 <script lang="ts">
   import {
-    camberAcpNavGetWorktreeBranchPrefix,
-    camberAcpNavSetWorktreeBranchPrefix,
-  } from "@camber/helperapi";
-  import { formatError } from "@camber/lib/errors";
+    amberAcpNavGetWorktreeBranchPrefix,
+    amberAcpNavSetWorktreeBranchPrefix,
+  } from "@amber/helperapi";
+  import { formatError } from "@amber/lib/errors";
   import { onMount } from "svelte";
   import SettingsSection from "./settings/SettingsSection.svelte";
 
@@ -22,7 +22,7 @@
 
   async function load() {
     try {
-      const result = await camberAcpNavGetWorktreeBranchPrefix();
+      const result = await amberAcpNavGetWorktreeBranchPrefix();
       prefix = result.prefix;
       savedPrefix = result.prefix;
       status = "idle";
@@ -55,7 +55,7 @@
       // An error belongs to the value that failed, not to a newer one.
       error = null;
       try {
-        const result = await camberAcpNavSetWorktreeBranchPrefix({ prefix: next });
+        const result = await amberAcpNavSetWorktreeBranchPrefix({ prefix: next });
         savedPrefix = result.prefix;
         // Never replace what the user typed after this save started.
         if (prefix.trim() === next) prefix = result.prefix;

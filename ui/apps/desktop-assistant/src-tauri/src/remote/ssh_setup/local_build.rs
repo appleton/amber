@@ -43,7 +43,8 @@ fn build_command(platform: Platform, arch: &str, out: &Path) -> Result<Command, 
         "arm64" => "aarch64",
         _ => return Err(StepResult::failed("Unsupported server architecture")),
     };
-    let mut cmd = Command::new(std::env::var_os("CAMBER_GO_BINARY").unwrap_or_else(|| "go".into()));
+    let mut cmd =
+        Command::new(crate::identity::var_os("AMBER_GO_BINARY").unwrap_or_else(|| "go".into()));
     cmd.env("GOOS", platform.asset_os())
         .env("GOARCH", arch)
         .env("CGO_ENABLED", "1")

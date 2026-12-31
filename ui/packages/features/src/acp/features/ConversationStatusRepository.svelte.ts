@@ -3,7 +3,7 @@ import type {
   ConversationBinding,
   ConversationOverviewResult,
   ConversationPendingApproval,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { createContext } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";

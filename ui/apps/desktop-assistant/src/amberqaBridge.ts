@@ -1,4 +1,4 @@
-import { appState, type ACPDebugAPI } from "@camber/features/acp";
+import { appState, type ACPDebugAPI } from "@amber/features/acp";
 import { invoke } from "@tauri-apps/api/core";
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { toPng } from "html-to-image";
@@ -82,11 +82,17 @@ export function startAmberQABridge() {
   };
   const params = new URLSearchParams(window.location.search);
   const bridgeUrl =
+    params.get("amberqaBridgeUrl") ??
     params.get("camberqaBridgeUrl") ??
-    (import.meta.env.VITE_CAMBERQA_BRIDGE_URL as string | undefined);
+    ((import.meta.env.VITE_AMBERQA_BRIDGE_URL ?? import.meta.env.VITE_CAMBERQA_BRIDGE_URL) as
+      | string
+      | undefined);
   const token =
+    params.get("amberqaBridgeToken") ??
     params.get("camberqaBridgeToken") ??
-    (import.meta.env.VITE_CAMBERQA_BRIDGE_TOKEN as string | undefined);
+    ((import.meta.env.VITE_AMBERQA_BRIDGE_TOKEN ?? import.meta.env.VITE_CAMBERQA_BRIDGE_TOKEN) as
+      | string
+      | undefined);
   if (bridgeUrl && token) {
     startWebIssueCapture();
     void poll(bridgeUrl, token);
@@ -160,6 +166,7 @@ async function executeAndReport(bridgeUrl: string, token: string, item: BridgeCo
 }
 
 async function executeCommand(command: string, args: string[]): Promise<string> {
+  command = command === "focusCamber" ? "focusAmber" : command.replace(/^camberqa/, "amberqa");
   switch (command) {
     case "snapshot":
       return snapshot(args);
@@ -255,8 +262,8 @@ async function executeCommand(command: string, args: string[]): Promise<string> 
       return getACPDump();
     case "loadACPDump":
       return loadACPDump(args);
-    case "camberqaDebugGo":
-      return camberqaDebugGo(args);
+    case "amberqaDebugGo":
+      return amberqaDebugGo(args);
     default:
       throw new Error(`Desktop bridge command not supported yet: ${command}`);
   }
@@ -1413,7 +1420,7 @@ async function restartHelper(): Promise<string> {
   return "amber-helper restarted";
 }
 
-async function camberqaDebugGo(args: string[]): Promise<string> {
+async function amberqaDebugGo(args: string[]): Promise<string> {
   const port = Number.parseInt(args[0] || "", 10);
   const dlvBinary = args[1] || "dlv";
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
@@ -1694,7 +1701,9 @@ function getCurrentWindowIdentity(): CurrentWindowIdentity {
   const params = new URLSearchParams(window.location.search);
   return {
     title: document.title.trim(),
-    worktreeName: params.get("camberqaWorktreeName")?.trim() || undefined,
+    worktreeName:
+      (params.get("amberqaWorktreeName") ?? params.get("camberqaWorktreeName"))?.trim() ||
+      undefined,
   };
 }
 
@@ -1703,15 +1712,15 @@ export function resolveCurrentWindow(
   identity: CurrentWindowIdentity,
 ): ScreenshotableWindow | undefined {
   const title = identity.title.trim();
-  const camberWindows = windows.filter((window) =>
+  const amberWindows = windows.filter((window) =>
     [window.appName, window.title, window.name].some((value) =>
-      /^camber(?: assistant|\s+s\d+\b)/i.test(value.trim()),
+      /^amber(?: assistant|\s+s\d+\b)/i.test(value.trim()),
     ),
   );
 
   if (identity.worktreeName) {
     const worktreeName = identity.worktreeName.toLowerCase();
-    const worktreeWindow = camberWindows.find((window) =>
+    const worktreeWindow = amberWindows.find((window) =>
       [window.appName, window.title, window.name].some((value) =>
         value.toLowerCase().includes(worktreeName),
       ),
@@ -1721,8 +1730,8 @@ export function resolveCurrentWindow(
 
   return (
     windows.find((window) => window.title === title) ??
-    camberWindows.find((window) => window.title.includes(title) || title.includes(window.title)) ??
-    camberWindows[0]
+    amberWindows.find((window) => window.title.includes(title) || title.includes(window.title)) ??
+    amberWindows[0]
   );
 }
 

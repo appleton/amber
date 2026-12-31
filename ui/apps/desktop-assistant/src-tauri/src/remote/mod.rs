@@ -24,9 +24,9 @@ use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 use tunnel::{Tunnel, Tunnels};
 use uuid::Uuid;
 
-pub const MENU_ID: &str = "camber-manage-hosts";
+pub const MENU_ID: &str = "amber-manage-hosts";
 /// Sent to the main window by File > Manage Hosts…; it shows the Hosts page.
-pub const OPEN_HOSTS_EVENT: &str = "camber:desktop-open-hosts";
+pub const OPEN_HOSTS_EVENT: &str = "amber:desktop-open-hosts";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -729,17 +729,16 @@ pub async fn request(
                 {
                     return Err(expired());
                 }
-                if method.starts_with("camber/primary/")
-                    || method.starts_with("camber/conversation/")
+                if method.starts_with("amber/primary/") || method.starts_with("amber/conversation/")
                 {
                     if notify || Some(&bridge.endpoint) != endpoint.as_ref() {
                         return Err(expired());
                     }
-                    if method == "camber/primary/detach" {
+                    if method == "amber/primary/detach" {
                         state.bridge = None;
                         return Ok(json!(null));
                     }
-                    if method.starts_with("camber/primary/") {
+                    if method.starts_with("amber/primary/") {
                         return Err(Error::method_not_found());
                     }
                 }

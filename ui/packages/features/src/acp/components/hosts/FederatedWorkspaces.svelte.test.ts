@@ -462,7 +462,7 @@ it("persists only the project and conversation fields needed by offline rows", a
   await model.refresh();
   await waitFor(() => expect(model.catalogs.every(({ online }) => online)).toBe(true));
 
-  const raw = localStorage.getItem("camber:federated-workspaces:v2")!;
+  const raw = localStorage.getItem("amber:federated-workspaces:v2")!;
   expect(JSON.parse(raw).first).toEqual({
     projects: [
       {

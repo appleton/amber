@@ -7,9 +7,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/appleton/camber/pkg/camber-helper/logging"
-	"github.com/appleton/camber/pkg/camber-helper/native"
-	"github.com/appleton/camber/pkg/common/version"
+	"github.com/appleton/amber/pkg/amber-helper/logging"
+	"github.com/appleton/amber/pkg/amber-helper/native"
+	"github.com/appleton/amber/pkg/common/version"
 )
 
 func main() {

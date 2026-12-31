@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import {
     AcpChatPane,
     AssistantTerminalView,
@@ -7,7 +7,7 @@
     MobileConversationActions,
     MobileSideBar,
     type ACPConversationSummary,
-  } from "@camber/features/acp";
+  } from "@amber/features/acp";
   import { tick } from "svelte";
 
   import ACPAgentUpdateBanner from "./AgentUpdateBanner.svelte";
@@ -78,13 +78,13 @@
     return summary?.title || "New conversation";
   });
 
-  // CamberQA worktree instance (dev only): the list top bar shows the
+  // AmberQA worktree instance (dev only): the list top bar shows the
   // worktree's name — preferring its sidebar nickname, like the desktop's
   // title chip — on the slot colour, instead of the host name.
-  const camberqaWorktreeLabel = $derived.by(() => {
-    const worktreeName = hostStatus?.camberqa?.worktreeName?.trim();
+  const amberqaWorktreeLabel = $derived.by(() => {
+    const worktreeName = hostStatus?.amberqa?.worktreeName?.trim();
     if (!worktreeName) return null;
-    // The longest-path match mirrors DesktopSideBar.camberqaWorktreeProject:
+    // The longest-path match mirrors DesktopSideBar.amberqaWorktreeProject:
     // several projects can share a worktree name; the deepest is the newest.
     let match: { nickname?: string; path: string } | null = null;
     for (const project of core.acpProjectRepo.projects) {
@@ -93,8 +93,8 @@
     }
     return match?.nickname || worktreeName;
   });
-  const camberqaWorktreeColor = $derived(
-    camberqaWorktreeLabel ? hostStatus?.camberqa?.color?.trim() || undefined : undefined,
+  const amberqaWorktreeColor = $derived(
+    amberqaWorktreeLabel ? hostStatus?.amberqa?.color?.trim() || undefined : undefined,
   );
 
   function showList() {
@@ -378,8 +378,8 @@
     {#snippet children(page)}
       {#if page === "list"}
         <MobileTopBar
-          title={camberqaWorktreeLabel || hostStatus?.name || "Conversations"}
-          titleColor={camberqaWorktreeColor}
+          title={amberqaWorktreeLabel || hostStatus?.name || "Conversations"}
+          titleColor={amberqaWorktreeColor}
           showLogo
           tone="panel"
           connected={hostStatus ? hostStatus.connected : undefined}
@@ -407,7 +407,7 @@
           <MobileSideBar
             activeConversationId={core.activeConversationId}
             {activeSession}
-            camberqa={hostStatus?.camberqa ?? null}
+            amberqa={hostStatus?.amberqa ?? null}
             onShowChat={() => {
               view = "chat";
             }}

@@ -1,28 +1,28 @@
 import {
-  camberGitDiffContents,
-  camberGitDiffList,
-  camberGitDiffRead,
+  amberGitDiffContents,
+  amberGitDiffList,
+  amberGitDiffRead,
   type GitDiffChunk,
-} from "@camber/helperapi";
+} from "@amber/helperapi";
 import { render, waitFor } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { diffCodeViewMock } from "../shared/DiffCodeView.mock.svelte";
 import DesktopDiffDocument from "./DesktopDiffDocument.svelte";
 
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberGitDiffList: vi.fn(),
-  camberGitDiffRead: vi.fn(),
-  camberGitDiffContents: vi.fn(),
+vi.mock("@amber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@amber/helperapi")>()),
+  amberGitDiffList: vi.fn(),
+  amberGitDiffRead: vi.fn(),
+  amberGitDiffContents: vi.fn(),
 }));
 
-vi.mock("@camber/components/file-diff", async () => ({
+vi.mock("@amber/components/file-diff", async () => ({
   DiffCodeView: (await import("../shared/DiffCodeView.mock.svelte")).default,
 }));
 
-const readMock = vi.mocked(camberGitDiffRead);
-const listMock = vi.mocked(camberGitDiffList);
-const contentsMock = vi.mocked(camberGitDiffContents);
+const readMock = vi.mocked(amberGitDiffRead);
+const listMock = vi.mocked(amberGitDiffList);
+const contentsMock = vi.mocked(amberGitDiffContents);
 
 function patchFor(path: string, marker = "new"): string {
   return `diff --git a/${path} b/${path}

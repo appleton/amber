@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { onDestroy, untrack } from "svelte";
   import { extractErrorMessage } from "../errors";
   import { getACPProjectRepo } from "../features/ProjectRepository.svelte";

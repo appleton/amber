@@ -79,7 +79,7 @@ Default storage roots migrate from `poolside` with compatibility aliases. See
 [storage migration](../amber-rebrand.md#state-and-caches) for active-writer
 checks, structural path updates, and explicit overrides.
 
-With `CAMBER_ACP_NAV_DB_PATH` set, the variable names the original database
+With `AMBER_ACP_NAV_DB_PATH` set, the variable names the original database
 and the active path is `<original>.owned-v2/nav.db`. Keep the entire
 `.owned-v2` directory, including its SQLite sidecars and key material.
 Conversation and project changes diverge after copying. Desktop settings,
@@ -115,15 +115,15 @@ permission to bind loopback and Unix sockets. These tests start private helper
 and fixture processes.
 
 ```sh
-export GOCACHE=/tmp/camber-gocache
+export GOCACHE=/tmp/amber-gocache
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
-camber_test_dir=$(mktemp -d /tmp/camber-process-tests.XXXXXX)
-trap 'rm -rf "$camber_test_dir"' EXIT
-export CAMBER_HELPER_BIN="$camber_test_dir/amber-helper"
-go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/amber-helper
-go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli \
+amber_test_dir=$(mktemp -d /tmp/amber-process-tests.XXXXXX)
+trap 'rm -rf "$amber_test_dir"' EXIT
+export AMBER_HELPER_BIN="$amber_test_dir/amber-helper"
+go build -tags=fts5 -o "$AMBER_HELPER_BIN" ./cmd/amber-helper
+go test -tags=fts5,integration -count=1 ./pkg/amber-helper/internal/handler/... ./pkg/amber-cli \
   -run '^Test(Owned|DesktopUpgrade|InitializeAlwaysElectsConversationWriter|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
-CAMBER_FIXTURE_HELPER_TEST=1 go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
+AMBER_FIXTURE_HELPER_TEST=1 go test -tags=fts5 -count=1 -v ./pkg/amber-helper/internal/handler/ownedwriter ./pkg/amber-cli/testdata/owned-agent
 ```
 
 The [AmberQA README](../../ui/packages/amberqa/README.md#headless-conversation-checks)

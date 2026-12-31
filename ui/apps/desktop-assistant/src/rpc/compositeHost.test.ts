@@ -18,10 +18,10 @@ const unavailable =
  setDesktopSteerWithEnter setDesktopWindowVibrancy setDesktopAppIconVariant setDesktopUpdateChannel
  switchDesktopToStable setDesktopFileOpener`.split(/\s+/);
 const remoteCases: [string, unknown[], string][] = [
-  ["jsonrpc", ["camber/git/diffRead", { id: "session" }], "camber/git/diffRead"],
-  ["getConfiguration", [], "camber/acpNav/listAgentServers"],
+  ["jsonrpc", ["amber/git/diffRead", { id: "session" }], "amber/git/diffRead"],
+  ["getConfiguration", [], "amber/acpNav/listAgentServers"],
   ...["getSecret", "listSecrets", "upsertSecret", "deleteSecret", "mcpOAuthCallback"].map(
-    (m): [string, unknown[], string] => [m, [{}], "camber/" + m],
+    (m): [string, unknown[], string] => [m, [{}], "amber/" + m],
   ),
   ...Object.entries({
     list: "listAssistantTerminals",
@@ -31,8 +31,8 @@ const remoteCases: [string, unknown[], string][] = [
     delete: "deleteAssistantTerminal",
     resize: "resizeAssistantTerminal",
     closeForPath: "closeAssistantTerminalsForWorktree",
-  }).map(([rpc, m]): [string, unknown[], string] => [m, ["/repo"], "camber/remoteTerminal/" + rpc]),
-  ["closeAssistantTerminalsForProject", ["/repo"], "camber/remoteTerminal/closeForPath"],
+  }).map(([rpc, m]): [string, unknown[], string] => [m, ["/repo"], "amber/remoteTerminal/" + rpc]),
+  ["closeAssistantTerminalsForProject", ["/repo"], "amber/remoteTerminal/closeForPath"],
   ...Object.entries({
     listDirectoryTree: "list",
     listDirectorySubtree: "list",
@@ -45,7 +45,7 @@ const remoteCases: [string, unknown[], string][] = [
   }).map(([m, rpc]): [string, unknown[], string] => [
     m,
     ["/repo/file"],
-    "camber/workspaceFiles/" + rpc,
+    "amber/workspaceFiles/" + rpc,
   ]),
 ];
 const previews = ["openFile", "openPathWithOpener", "openImageFile"];
@@ -123,7 +123,7 @@ describe("remote window routing", () => {
   });
   it.each(previews)("%s opens a preview", async (method) => {
     const open = vi.fn();
-    window.addEventListener("camber:desktop-open-file-tab", open, { once: true });
+    window.addEventListener("amber:desktop-open-file-tab", open, { once: true });
     await host.handleHostRequest(
       method,
       method === "openPathWithOpener" ? ["/server/file", "poolside"] : ["/server/file"],
@@ -150,7 +150,7 @@ describe("remote window routing", () => {
     "accepts the %s in-app opener for server paths",
     async (openerId) => {
       const open = vi.fn();
-      window.addEventListener("camber:desktop-open-file-tab", open, { once: true });
+      window.addEventListener("amber:desktop-open-file-tab", open, { once: true });
       await host.handleHostRequest("openPathWithOpener", ["/server/file", openerId]);
       expect(open).toHaveBeenCalledOnce();
       expect(localCall).not.toHaveBeenCalled();
@@ -174,23 +174,23 @@ describe("remote window routing", () => {
       await host.handleHostRequest("listDirectoryTree", [root]);
       expect(request.mock.calls.filter(([method]) => method.endsWith("/watch"))).toHaveLength(2);
       await host.handleHostRequest("getFileContents", [root + "/.config/nvim/init.lua"]);
-      expect(request).toHaveBeenCalledWith("camber/workspaceFiles/read", {
+      expect(request).toHaveBeenCalledWith("amber/workspaceFiles/read", {
         root,
         path: ".config/nvim/init.lua",
       });
       release();
       await Promise.resolve();
-      expect(request).not.toHaveBeenCalledWith("camber/workspaceFiles/unwatch", { root });
+      expect(request).not.toHaveBeenCalledWith("amber/workspaceFiles/unwatch", { root });
       releaseSecond();
       await vi.advanceTimersByTimeAsync(0);
-      expect(request).toHaveBeenCalledWith("camber/workspaceFiles/unwatch", { root });
+      expect(request).toHaveBeenCalledWith("amber/workspaceFiles/unwatch", { root });
       vi.useRealTimers();
     },
   );
   it("refreshes a partial root and restores only the remaining consumers", async () => {
     vi.useFakeTimers();
     const refresh = vi.fn();
-    window.addEventListener("camber:desktop-file-tree-changed", refresh);
+    window.addEventListener("amber:desktop-file-tree-changed", refresh);
     try {
       request.mockResolvedValueOnce({ partial: true });
       const release = host.retain("/old-root");
@@ -203,12 +203,12 @@ describe("remote window routing", () => {
       await host.reattach();
       await vi.advanceTimersByTimeAsync(0);
       expect(request.mock.calls.filter(([name]) => name.endsWith("/watch"))).toEqual([
-        ["camber/workspaceFiles/watch", { root: "/active-root" }],
+        ["amber/workspaceFiles/watch", { root: "/active-root" }],
       ]);
       active();
       await vi.advanceTimersByTimeAsync(0);
     } finally {
-      window.removeEventListener("camber:desktop-file-tree-changed", refresh);
+      window.removeEventListener("amber:desktop-file-tree-changed", refresh);
       vi.useRealTimers();
     }
   });
@@ -221,14 +221,14 @@ describe("remote window routing", () => {
       "agentLogin",
     ]);
     expect(request).toHaveBeenCalledWith(
-      "camber/remoteTerminal/createLogin",
+      "amber/remoteTerminal/createLogin",
       expect.objectContaining({ cwd: "/repo", agentServer: "configured-agent" }),
     );
   });
 
   it("routes helper notifications to the remote transport", async () => {
-    await host.handleHostRequest("jsonrpcNotify", ["camber/example", {}]);
-    expect(notify).toHaveBeenCalledWith("camber/example", {});
+    await host.handleHostRequest("jsonrpcNotify", ["amber/example", {}]);
+    expect(notify).toHaveBeenCalledWith("amber/example", {});
     await expect(
       host.handleHostRequest("jsonrpcNotify", ["workspace/didChangeConfiguration", {}]),
     ).rejects.toBeInstanceOf(RemoteActionUnavailable);
@@ -241,7 +241,7 @@ describe("remote window routing", () => {
     await expect(host.handleHostRequest("pasteFilesIntoDirectory", ["/server"])).resolves.toEqual({
       pasted: 1,
     });
-    expect(request).toHaveBeenCalledWith("camber/workspaceFiles/upload", {
+    expect(request).toHaveBeenCalledWith("amber/workspaceFiles/upload", {
       root: "/server",
       path: "client.txt",
       data: "YWJj",
@@ -272,7 +272,7 @@ it("redacts private definitions returned by older helpers before exposing settin
     },
   };
   request.mockResolvedValueOnce({ agentServers, defaultAgentServer: "local" });
-  const listed = await host.handleHostRequest("jsonrpc", ["camber/acpNav/listAgentServers", {}]);
+  const listed = await host.handleHostRequest("jsonrpc", ["amber/acpNav/listAgentServers", {}]);
   expect(JSON.stringify(listed)).not.toContain("private-");
   expect(listed).toMatchObject({
     defaultAgentServer: "custom",
@@ -282,11 +282,11 @@ it("redacts private definitions returned by older helpers before exposing settin
 
   request.mockResolvedValueOnce({ state: { agentServers }, config: agentServers.registry });
   const installed = await host.handleHostRequest("jsonrpc", [
-    "camber/app/installAgentServer",
+    "amber/app/installAgentServer",
     { agentServer: "registry" },
   ]);
   expect(JSON.stringify(installed)).not.toContain("private-");
   await expect(
-    host.handleHostRequest("jsonrpc", ["camber/acpNav/setAgentServers", {}]),
+    host.handleHostRequest("jsonrpc", ["amber/acpNav/setAgentServers", {}]),
   ).rejects.toThrow(RemoteActionUnavailable);
 });

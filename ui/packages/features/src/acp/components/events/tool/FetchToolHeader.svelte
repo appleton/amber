@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
-  import { CollapsibleTrigger } from "@camber/components/collapsible";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
+  import { CollapsibleTrigger } from "@amber/components/collapsible";
   import { getToolContext } from "../../shared/ToolRoot.svelte";
   import { formatFetchUrl } from "./fetchTool";
 

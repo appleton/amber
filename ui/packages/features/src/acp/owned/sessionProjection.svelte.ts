@@ -10,7 +10,7 @@ import type {
   ConversationBinding,
   ConversationLegacyLeg,
   ConversationSessionState,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { parseClaudePromptSuggestion, type ACPPromptSuggestion } from "../claudePromptSuggestions";
 import { codexResumeWarningModel, handoffSnapshotEvent, isCodexServer } from "../codexNotice";
@@ -92,11 +92,11 @@ export class SessionProjection {
   readonly extension = new AmberSessionExtensions();
   private standardCompacting = $state(false);
   get compacting() {
-    return this.standardCompacting || (this.camberAgent() && this.extension.compacting);
+    return this.standardCompacting || (this.amberAgent() && this.extension.compacting);
   }
   // Like the legacy session, apply Amber's own extensions only to the
   // default Poolside agent. Other agents' _poolside frames stay in history.
-  private camberAgent() {
+  private amberAgent() {
     return normalizeAgentServerName(this.binding?.agentServer ?? "") === DEFAULT_AGENT_SERVER;
   }
   get usage() {
@@ -585,8 +585,8 @@ export class SessionProjection {
           if (hint && live) this.promptSuggestion = hint;
           return;
         }
-        if (method === "_poolside/compaction_update" || method === "camber/acp/compaction_update") {
-          if (this.camberAgent())
+        if (method === "_poolside/compaction_update" || method === "amber/acp/compaction_update") {
+          if (this.amberAgent())
             this.extension.handleCompactionUpdate(params as unknown as ACPCompactionNotification);
           return;
         }

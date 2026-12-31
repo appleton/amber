@@ -56,7 +56,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@camber/components/prompt", async () => ({
+vi.mock("@amber/components/prompt", async () => ({
   Root: (await import("./PromptSubmit.test.svelte")).default,
 }));
 vi.mock("../../features/ChatSessionScope.svelte", async (original) => ({

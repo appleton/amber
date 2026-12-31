@@ -85,11 +85,11 @@ describe("groupSessionsByProject", () => {
 
   it("does not match text from appended host context", () => {
     const titleWithContext = [
-      "Visible conversation titlecamber://host-context.md",
-      '<context ref="camber://host-context.md">',
-      "<camber-system-instructions>",
+      "Visible conversation titleamber://host-context.md",
+      '<context ref="amber://host-context.md">',
+      "<amber-system-instructions>",
       "Secret context phrase",
-      "</camber-system-instructions>",
+      "</amber-system-instructions>",
       "</context>",
     ].join("\n");
     const sessions = [

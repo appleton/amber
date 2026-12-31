@@ -1,5 +1,5 @@
 {
-  "name": "@camber/remote-client",
+  "name": "@amber/remote-client",
   "version": "0.1.0",
   "private": true,
   "description": "Browser-side client for amber-helper's remote access WebSocket: JSON-RPC transport, resumable conversation subscriptions, device-token auth recovery, and the webview host adapter used by the mobile remote (and by any future surface that talks to a remote helper).",
@@ -29,15 +29,16 @@
     "test:unit": "vitest run --project unit",
     "test:unit:watch": "vitest --project unit"
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
-    "@camber/rpc": "workspace:*"
+    "@amber/lib": "workspace:*",
+    "@amber/rpc": "workspace:*"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "eslint": "catalog:",
     "prettier": "catalog:",
     "typescript": "catalog:",

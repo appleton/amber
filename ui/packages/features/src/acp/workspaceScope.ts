@@ -1,5 +1,5 @@
-import { basename } from "@camber/lib/path";
-import type { WorkspaceFolder } from "@camber/rpc";
+import { basename } from "@amber/lib/path";
+import type { WorkspaceFolder } from "@amber/rpc";
 import type { AppState } from "./hostAdapter";
 import type { ACPNavProject } from "./navTypes";
 import { workspacePathFitsWorkspaceFolders } from "./workspacePaths";

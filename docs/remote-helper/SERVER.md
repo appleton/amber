@@ -29,7 +29,7 @@ gh release download "$tag" -R appleton/amber \
 To download the same files over HTTPS using `curl`, set `tag` and `arch` as above.
 
 ```sh
-base_url="https://github.com/appleton/camber/releases/download/$tag"
+base_url="https://github.com/appleton/amber/releases/download/$tag"
 for binary in amber-helper amber-cli; do
   curl -fLO "$base_url/$binary-linux-$arch.tar.gz" || exit 1
   curl -fLO "$base_url/$binary-linux-$arch.checksum" || exit 1
@@ -71,7 +71,7 @@ ssh server 'mkdir -p "$HOME/.local/bin"'
 scp "/Applications/Amber.app/Contents/MacOS/amber-helper" "/Applications/Amber.app/Contents/MacOS/amber" server:.local/bin/
 ```
 
-Modern scp uses SFTP. Quote the whole remote argument in your local shell if it contains spaces, for example `'server:Library/Application Support/Camber Helper Daemon/assistant.json'`. SFTP takes the path literally, including any backslashes.
+Modern scp uses SFTP. Quote the whole remote argument in your local shell if it contains spaces, for example `'server:Library/Application Support/Amber Helper Daemon/assistant.json'`. SFTP takes the path literally, including any backslashes.
 
 ### Prepare the service account
 
@@ -105,9 +105,9 @@ profile's same-user Unix socket.
 
 ## Profile and agents
 
-Linux defaults to `$XDG_STATE_HOME/camber-helper-daemon`, falling back to
-`~/.local/state/camber-helper-daemon`. macOS uses
-`~/Library/Application Support/Camber Helper Daemon`. Use
+Linux defaults to `$XDG_STATE_HOME/amber-helper-daemon`, falling back to
+`~/.local/state/amber-helper-daemon`. macOS uses
+`~/Library/Application Support/Amber Helper Daemon`. Use
 `--state-dir /absolute/private/path` on the daemon **and** its operator
 commands to select a different profile. An existing directory must belong
 to the service account and have permissions 0700. Use a local filesystem
@@ -122,7 +122,7 @@ the lowercase hexadecimal hash is derived from its conversation ID. Archive
 keeps the directory. Deleting the chat removes its managed directory. Older
 chats rooted at the service account’s home or `/` keep their original cwd.
 Store tests and production in separate profiles.
-For the server-local CLI, set `CAMBER_CONTROL_DIR` to `<profile>/control`.
+For the server-local CLI, set `AMBER_CONTROL_DIR` to `<profile>/control`.
 Provider processes inherit it. The local dispatcher verifies the caller's
 live conversation proof for permission-bypass operations.
 
@@ -159,7 +159,7 @@ Codex uses the server account's configured credential store and CODEX_HOME. For 
 To check agent discovery on the server:
 
 ```sh
-export CAMBER_CONTROL_DIR="$profile/control"  # profile is the daemon's absolute state directory
+export AMBER_CONTROL_DIR="$profile/control"  # profile is the daemon's absolute state directory
 amber agents runtimes
 amber agents list --json
 ```
@@ -227,7 +227,7 @@ Interactive terminals start the server account's login shell in the selected wor
 
 ## Secret storage
 
-The daemon sets `CAMBER_SECRET_STORE_DIR` to its profile’s `secrets` directory before loading handlers. Connector credentials and named secrets use an AES-256-GCM encrypted file, `credentials.enc`, and an adjacent random key, `store.key`. The directory is mode 0700 and the files are mode 0600. Back up both together and protect the backup as a credential. Access to both permits decryption. Revocable device credentials use a separate server-side hash store. Desktop sidecars keep their existing OS keyring. Provider CLIs can also maintain their own authentication files under the service account’s home.
+The daemon sets `AMBER_SECRET_STORE_DIR` to its profile’s `secrets` directory before loading handlers. Connector credentials and named secrets use an AES-256-GCM encrypted file, `credentials.enc`, and an adjacent random key, `store.key`. The directory is mode 0700 and the files are mode 0600. Back up both together and protect the backup as a credential. Access to both permits decryption. Revocable device credentials use a separate server-side hash store. Desktop sidecars keep their existing OS keyring. Provider CLIs can also maintain their own authentication files under the service account’s home.
 
 ## Upgrading from camber-helper
 

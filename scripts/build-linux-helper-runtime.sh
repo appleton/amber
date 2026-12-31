@@ -12,7 +12,7 @@ output="${3:?$usage}"
 root=$(git rev-parse --show-toplevel)
 source_sha=$(git -C "$root" rev-parse HEAD)
 build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-test -s "$root/pkg/camber-helper/internal/handler/remoteaccess/webui/dist/index.html.gz"
+test -s "$root/pkg/amber-helper/internal/handler/remoteaccess/webui/dist/index.html.gz"
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
 
@@ -43,7 +43,7 @@ go version
 helper="amber-helper-linux-$arch"
 cli="amber-cli-linux-$arch"
 build_dir=$(mktemp -d)
-version_package=github.com/appleton/camber/pkg/common/version
+version_package=github.com/appleton/amber/pkg/common/version
 go build -buildvcs=false -tags=fts5 -trimpath \
   -ldflags "-s -w -X $version_package.Tag=$version -X $version_package.Commit=$source_sha -X $version_package.BuildTime=$build_time" \
   -o "$build_dir/$helper" ./cmd/amber-helper

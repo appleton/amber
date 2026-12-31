@@ -45,7 +45,7 @@ get_ldflags() {
     local commit="$3"
     local date="$4"
 
-    local base_ldflags="-s -w -X github.com/appleton/camber/pkg/common/version.Tag=${tag} -X github.com/appleton/camber/pkg/common/version.Commit=${commit} -X github.com/appleton/camber/pkg/common/version.BuildTime=${date}"
+    local base_ldflags="-s -w -X github.com/appleton/amber/pkg/common/version.Tag=${tag} -X github.com/appleton/amber/pkg/common/version.Commit=${commit} -X github.com/appleton/amber/pkg/common/version.BuildTime=${date}"
 
     echo "$base_ldflags"
 }

@@ -34,15 +34,15 @@ import {
   type ACPSessionRepository,
   type Notifier,
   type WindowBindingPort,
-} from "@camber/features/acp";
-import { setContextRepoContext } from "@camber/features/context";
-import { setElicitationContext } from "@camber/features/elicitation";
-import { setSecretsContext } from "@camber/features/secrets";
-import { bindMethods, initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
+} from "@amber/features/acp";
+import { setContextRepoContext } from "@amber/features/context";
+import { setElicitationContext } from "@amber/features/elicitation";
+import { setSecretsContext } from "@amber/features/secrets";
+import { bindMethods, initializeStatefulModule as initializeHelperApi } from "@amber/helperapi";
 import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
-import { OwnedSessionRepository, sessionMethods } from "@camber/features/acp/owned";
+import { OwnedSessionRepository, sessionMethods } from "@amber/features/acp/owned";
 import { acpDebugRPCHandlers } from "../../../lib/rpc/acpDebugRPC";
 import { createHelperApiClient, rpc as localRpc } from "../../../lib/rpc/client";
 import { installDebugRPC } from "../../../lib/rpc/debugRPC";
@@ -114,9 +114,9 @@ export class Repositories {
     );
     const overview = (this.overview = new OwnedOverview(
       host && {
-        read: host.api.camberConversationOverview,
-        markRead: host.api.camberConversationMarkRead,
-        respond: host.api.camberConversationRespond,
+        read: host.api.amberConversationOverview,
+        markRead: host.api.amberConversationMarkRead,
+        respond: host.api.amberConversationRespond,
       },
     ));
     this.acpConversationStatusRepo = setACPConversationStatusContext(
@@ -237,7 +237,7 @@ export class Repositories {
       sessionRepo: this.acpRepo,
     });
     // The helper broadcasts every agent server store change, including ones
-    // made by another surface or a `camber` CLI action: re-read the store and
+    // made by another surface or a `amber` CLI action: re-read the store and
     // the update badges derived from it.
     onDestroy(this.acpAgentServers.onDidChange(() => this.acpAgentUpdates.refresh()));
   }

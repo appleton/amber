@@ -40,11 +40,11 @@ export function launch(binary, env, log) {
         const frame = JSON.parse(bytes.subarray(end + 4, next));
         bytes = bytes.subarray(next);
         if (frame.method) {
-          const delivered = frame.method === "camber/primary/deliver" ? frame.params : frame;
-          if (frame.id == null || frame.method === "camber/primary/deliver")
+          const delivered = frame.method === "amber/primary/deliver" ? frame.params : frame;
+          if (frame.id == null || frame.method === "amber/primary/deliver")
             notifications.push(delivered);
           if (frame.id != null) {
-            if (frame.method === "camber/primary/deliver") send({ id: frame.id, result: {} });
+            if (frame.method === "amber/primary/deliver") send({ id: frame.id, result: {} });
             else
               send({
                 id: frame.id,

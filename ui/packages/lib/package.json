@@ -1,5 +1,5 @@
 {
-  "name": "@camber/lib",
+  "name": "@amber/lib",
   "version": "2.3.53",
   "private": true,
   "description": "Reusable library functions",
@@ -45,7 +45,15 @@
       "development": "./src/types/index.ts",
       "default": "./dist/types/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./identity": {
+      "development": "./src/identity/index.ts",
+      "default": "./dist/identity/index.js"
+    },
+    "./storage": {
+      "development": "./src/storage/index.ts",
+      "default": "./dist/storage/index.js"
+    }
   },
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
@@ -66,16 +74,16 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
     "nanoid": "^5.1.6",
     "pathe": "^2.0.3"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "eslint": "catalog:",
     "prettier": "catalog:",
     "type-fest": "catalog:",

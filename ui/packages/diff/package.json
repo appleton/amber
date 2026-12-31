@@ -1,5 +1,5 @@
 {
-  "name": "@camber/diff",
+  "name": "@amber/diff",
   "version": "2.3.53",
   "private": true,
   "type": "module",
@@ -30,17 +30,17 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
-    "@camber/lib": "workspace:*",
+    "@amber/lib": "workspace:*",
     "diff": "^8.0.4",
     "fastest-levenshtein": "^1.0.16"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
-    "@camber/vite-config": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
+    "@amber/vite-config": "workspace:*",
     "@vitest/ui": "catalog:",
     "eslint": "catalog:",
     "prettier": "catalog:",

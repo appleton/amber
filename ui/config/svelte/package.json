@@ -1,5 +1,5 @@
 {
-  "name": "@camber/svelte-config",
+  "name": "@amber/svelte-config",
   "version": "2.3.53",
   "private": true,
   "description": "Common svelte configuration",
@@ -21,15 +21,15 @@
       "prettier --ignore-unknown --write"
     ]
   },
-  "prettier": "@camber/prettier-config",
+  "prettier": "@amber/prettier-config",
   "dependencies": {
     "@melt-ui/pp": "catalog:",
     "@sveltejs/vite-plugin-svelte": "catalog:"
   },
   "devDependencies": {
-    "@camber/eslint-config": "workspace:*",
-    "@camber/prettier-config": "workspace:*",
-    "@camber/tsconfig": "workspace:*",
+    "@amber/eslint-config": "workspace:*",
+    "@amber/prettier-config": "workspace:*",
+    "@amber/tsconfig": "workspace:*",
     "eslint": "catalog:",
     "prettier": "catalog:",
     "typescript": "catalog:"

@@ -6,15 +6,16 @@ import {
   resolveSessionCwd,
   type ACPNavProject,
   type AppState,
-} from "@camber/features/acp";
+} from "@amber/features/acp";
+import { storedItem } from "@amber/lib/storage";
 
-const LAST_CONVERSATION_CWD_STORAGE_KEY = "camber.desktop.lastConversationCwd";
+const LAST_CONVERSATION_CWD_STORAGE_KEY = "amber.desktop.lastConversationCwd";
 
 // Remembers the last project/worktree a conversation was opened in so a fresh
 // "New conversation" can reopen there across restarts.
 export function readStoredLastConversationCwd(): string | null {
   try {
-    return window.localStorage.getItem(LAST_CONVERSATION_CWD_STORAGE_KEY);
+    return storedItem(window.localStorage, LAST_CONVERSATION_CWD_STORAGE_KEY);
   } catch {
     return null;
   }

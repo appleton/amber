@@ -1,13 +1,13 @@
-import { camberSearchFiles } from "@camber/helperapi";
-import type { SearchFilesOutput } from "@camber/helperapi/schemas";
-import { classifyQuery, type ClassifiedQuery } from "@camber/lib/path-query";
+import { amberSearchFiles } from "@amber/helperapi";
+import type { SearchFilesOutput } from "@amber/helperapi/schemas";
+import { classifyQuery, type ClassifiedQuery } from "@amber/lib/path-query";
 import type { AppState } from "../../../hostAdapter";
 import { acpWorkspaceFolders } from "../../../workspaceScope";
 import { isWindowsOperatingSystem } from "./pathRewrites";
 
 export interface SearchProjectFilesOptions {
   query: string;
-  searchFiles?: typeof camberSearchFiles;
+  searchFiles?: typeof amberSearchFiles;
   appState: Pick<AppState, "environment" | "isHelperSupported" | "workspaces">;
   activeWorkspaceCwd?: string | null;
   projects?: Array<{ path: string }>;
@@ -27,7 +27,7 @@ export function classifyFileSearchQuery(query: string, operatingSystem?: string)
 
 export async function searchProjectFiles({
   query,
-  searchFiles = camberSearchFiles,
+  searchFiles = amberSearchFiles,
   appState,
   activeWorkspaceCwd = null,
   projects = [],

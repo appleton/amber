@@ -18,7 +18,8 @@ import (
 	"time"
 
 	"github.com/adrg/xdg"
-	"github.com/appleton/camber/pkg/camber-helper/server"
+	"github.com/appleton/amber/pkg/amber-helper/server"
+	"github.com/appleton/amber/pkg/common/identity"
 	"github.com/spf13/cobra"
 )
 
@@ -44,7 +45,7 @@ func daemonCommand() *cobra.Command {
 			}
 			opts.TerminalXDG = map[string]string{}
 			for key, sub := range map[string]string{"XDG_STATE_HOME": "state", "XDG_CONFIG_HOME": "config", "XDG_CACHE_HOME": "cache", "XDG_DATA_HOME": "data"} {
-				opts.TerminalXDG[key] = os.Getenv(key)
+				opts.TerminalXDG[key] = identity.Getenv(key)
 				if err := os.Setenv(key, filepath.Join(dir, sub)); err != nil {
 					return err
 				}
@@ -142,11 +143,11 @@ func runOperator(cmd *cobra.Command, args []string, dir string) error {
 func daemonStateDir() string {
 	home, _ := os.UserHomeDir()
 	if runtime.GOOS == "darwin" {
-		return filepath.Join(home, "Library", "Application Support", "Camber Helper Daemon")
+		return identity.ExistingPath(filepath.Join(home, "Library", "Application Support", "Amber Helper Daemon"), filepath.Join(home, "Library", "Application Support", "Camber Helper Daemon"))
 	}
-	state := os.Getenv("XDG_STATE_HOME")
+	state := identity.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(state) {
 		state = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(state, "camber-helper-daemon")
+	return identity.ExistingPath(filepath.Join(state, "amber-helper-daemon"), filepath.Join(state, "camber-helper-daemon"))
 }

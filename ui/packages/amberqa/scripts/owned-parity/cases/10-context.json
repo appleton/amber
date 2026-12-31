@@ -3,7 +3,7 @@
   "input": [
     {
       "action": "call",
-      "method": "camber/acpNav/upsertProject",
+      "method": "amber/acpNav/upsertProject",
       "params": {
         "path": "$workspace",
         "name": "fixture-workspace",
@@ -12,7 +12,7 @@
     },
     {
       "action": "call",
-      "method": "camber/acpNav/setProjectSettings",
+      "method": "amber/acpNav/setProjectSettings",
       "params": {
         "path": "$workspace",
         "userPrompt": "Fixture project instructions"
@@ -31,7 +31,7 @@
         },
         {
           "type": "text",
-          "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
+          "text": "<amber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</amber-system-instructions>"
         }
       ],
       "owned": {
@@ -61,7 +61,7 @@
         },
         {
           "type": "text",
-          "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
+          "text": "<amber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</amber-system-instructions>"
         }
       ]
     }
@@ -121,12 +121,12 @@
           },
           {
             "type": "text",
-            "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
+            "text": "<amber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</amber-system-instructions>"
           },
           {
             "type": "resource",
             "resource": {
-              "uri": "camber://host-context.md",
+              "uri": "amber://host-context.md",
               "text": {
                 "$containsOnce": "Amber CLI origin (the conversation running this agent"
               }

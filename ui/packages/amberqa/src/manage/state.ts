@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { sharedDirectory } from "../compat.js";
 
-export const STATE_DIR = "/tmp/camberqa-managed";
+export const STATE_DIR = sharedDirectory("/tmp/amberqa-managed", "/tmp/camberqa-managed");
 
 export interface ManagedProcessState {
   id: string;

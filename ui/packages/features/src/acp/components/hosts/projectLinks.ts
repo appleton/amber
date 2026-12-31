@@ -1,12 +1,13 @@
+import { storedItem } from "@amber/lib/storage";
 import type { FederatedProject, HostedWorkspace } from "./federatedProjects";
 
 export type ProjectLink = readonly [string, string];
 
-export const PROJECT_LINKS_KEY = "camber:federated-project-links:v1";
+export const PROJECT_LINKS_KEY = "amber:federated-project-links:v1";
 
 export function readProjectLinks(): ProjectLink[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(PROJECT_LINKS_KEY) ?? "[]");
+    const stored: unknown = JSON.parse(storedItem(localStorage, PROJECT_LINKS_KEY) ?? "[]");
     if (!Array.isArray(stored)) return [];
     return stored.filter(
       (link): link is ProjectLink =>

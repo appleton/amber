@@ -78,7 +78,7 @@ describe("SessionEventsRenderer", () => {
         title: toolCallId,
         kind: "execute",
         status: toolCallId === "a" ? "completed" : "in_progress",
-        _meta: { "camber/toolActivity": activity },
+        _meta: { "amber/toolActivity": activity },
       });
     }
     const { rerender } = render(SessionEventsRendererHarness, {
@@ -104,7 +104,7 @@ describe("SessionEventsRenderer", () => {
       transcript.apply({
         sessionUpdate: "tool_call_update",
         toolCallId,
-        _meta: { "camber/toolActivity": { id: "c", past: "Ran auth tests" } },
+        _meta: { "amber/toolActivity": { id: "c", past: "Ran auth tests" } },
       });
     }
     await rerender({ events: [...transcript.events] });

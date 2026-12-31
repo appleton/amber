@@ -1,22 +1,22 @@
 import {
-  camberConversationMarkRead,
-  camberConversationOverview,
-  camberConversationRespond,
-} from "@camber/helperapi";
+  amberConversationMarkRead,
+  amberConversationOverview,
+  amberConversationRespond,
+} from "@amber/helperapi";
 import type {
   ACPApprovalsRespondParams,
   ConversationOverviewResult,
   ConversationPendingApproval,
-} from "@camber/helperapi/schemas";
+} from "@amber/helperapi/schemas";
 import { createSubscriber, SvelteSet } from "svelte/reactivity";
 import { ownedErrorReason } from "./wire";
 
-export const OWNED_OVERVIEW_DID_CHANGE = "camber/conversation/overviewDidChange";
+export const OWNED_OVERVIEW_DID_CHANGE = "amber/conversation/overviewDidChange";
 
 type OverviewRPC = {
-  read: typeof camberConversationOverview;
-  markRead: typeof camberConversationMarkRead;
-  respond: typeof camberConversationRespond;
+  read: typeof amberConversationOverview;
+  markRead: typeof amberConversationMarkRead;
+  respond: typeof amberConversationRespond;
 };
 
 type Subscribe = (listener: (change: { revision: number }) => void) => () => void;
@@ -43,9 +43,9 @@ export class OwnedOverview {
 
   constructor(
     private readonly rpc: OverviewRPC = {
-      read: camberConversationOverview,
-      markRead: camberConversationMarkRead,
-      respond: camberConversationRespond,
+      read: amberConversationOverview,
+      markRead: amberConversationMarkRead,
+      respond: amberConversationRespond,
     },
   ) {}
 

@@ -1,4 +1,4 @@
-import type { HostClient } from "@camber/rpc";
+import type { HostClient } from "@amber/rpc";
 
 export type HostMessageSender = (method: string, args: any[]) => Promise<any>;
 type RawJsonRPC = Pick<HostClient, "jsonrpc" | "jsonrpcNotify">;

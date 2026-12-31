@@ -1,5 +1,5 @@
-import { isAppleUser } from "@camber/components";
-import { createHelperApiClient } from "@camber/features/acp";
+import { isAppleUser } from "@amber/components";
+import { createHelperApiClient } from "@amber/features/acp";
 import {
   type HydratableOverrideStore,
   type KeybindingService,
@@ -9,7 +9,7 @@ import {
   createDesktopKeybindingService,
   getKeybindingService,
   setKeybindingService,
-} from "@camber/features/keybindings";
+} from "@amber/features/keybindings";
 import {
   provideVSCodeDesignSystem,
   vsCodeButton,
@@ -61,7 +61,7 @@ export class CoreRuntime implements Runtime {
   #keybindingStore?: HydratableOverrideStore;
 
   constructor(props: RuntimeProps) {
-    const initialState = props.initialState ?? window.CAMBER_INITIAL_STATE;
+    const initialState = props.initialState ?? window.AMBER_INITIAL_STATE;
     if (!props.host) appState.update(appStateUpdates.setInitialState(initialState));
 
     this.target = props.target;

@@ -1,11 +1,12 @@
-import type { RemoteHostsApi, WorkspaceProgressEvent } from "@camber/features/acp";
+import type { RemoteHostsApi, WorkspaceProgressEvent } from "@amber/features/acp";
+import { removeStoredItem, storedItem } from "@amber/lib/storage";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 type WorkspaceApi = NonNullable<RemoteHostsApi["workspaces"]>;
 type Catalog = Awaited<ReturnType<WorkspaceApi["list"]>>;
 
 function call<T>(hostId: string, operation: string, params: Record<string, unknown>): Promise<T> {
-  return invoke<T>("project_host_call", { hostId, method: `camber/acpNav/${operation}`, params });
+  return invoke<T>("project_host_call", { hostId, method: `amber/acpNav/${operation}`, params });
 }
 
 async function list(
@@ -14,7 +15,7 @@ async function list(
 ): Promise<Catalog> {
   const state = await invoke<Catalog>("project_host_call", {
     hostId,
-    method: "camber/acpNav/list",
+    method: "amber/acpNav/list",
     params: {},
     ...(options?.requestKeychainAccess && { requestKeychainAccess: true }),
   });
@@ -46,7 +47,7 @@ export const projectWorkspaces: WorkspaceApi = {
       entries: { kind: string; path: string; relativePath: string }[];
     }>("project_host_call", {
       hostId,
-      method: "camber/workspaceFiles/list",
+      method: "amber/workspaceFiles/list",
       params: { root, path: ".", includeGitIgnored: true },
     });
     return entries
@@ -56,19 +57,19 @@ export const projectWorkspaces: WorkspaceApi = {
   worktreeStatuses(hostId, paths) {
     return invoke("project_host_call", {
       hostId,
-      method: "camber/github/worktreeStatuses",
+      method: "amber/github/worktreeStatuses",
       params: { paths },
     });
   },
   prDetail(hostId, path) {
     return invoke("project_host_call", {
       hostId,
-      method: "camber/github/prDetail",
+      method: "amber/github/prDetail",
       params: { path },
     });
   },
   prUrl(hostId, path) {
-    return invoke("project_host_call", { hostId, method: "camber/github/prUrl", params: { path } });
+    return invoke("project_host_call", { hostId, method: "amber/github/prUrl", params: { path } });
   },
   async renameProject(hostId, path, name) {
     await call(hostId, "renameProject", { path, name });
@@ -139,7 +140,7 @@ export const projectWorkspaces: WorkspaceApi = {
           destinationHostId,
           checkoutPath,
         ]);
-      requestId = localStorage.getItem(receipt) ?? crypto.randomUUID();
+      requestId = storedItem(localStorage, receipt) ?? crypto.randomUUID();
       localStorage.setItem(receipt, requestId);
     }
 
@@ -197,7 +198,7 @@ export const projectWorkspaces: WorkspaceApi = {
         ...result,
         verify,
         acknowledge() {
-          if (localStorage.getItem(key) === requestId) localStorage.removeItem(key);
+          if (storedItem(localStorage, key) === requestId) removeStoredItem(localStorage, key);
         },
       };
     } catch (error) {
@@ -210,9 +211,9 @@ export const projectWorkspaces: WorkspaceApi = {
         typeof data === "object" &&
         "reason" in data &&
         data.reason === "staleImport" &&
-        localStorage.getItem(receipt) === requestId
+        storedItem(localStorage, receipt) === requestId
       ) {
-        localStorage.removeItem(receipt);
+        removeStoredItem(localStorage, receipt);
       }
       throw error;
     } finally {

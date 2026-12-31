@@ -6,7 +6,7 @@ on:
     types: [ opened, reopened, synchronize ]
     paths:
       - 'cmd/amber-helper/**'
-      - 'pkg/camber-helper/**'
+      - 'pkg/amber-helper/**'
       - '.github/workflows/product-binaries-smoke-test.yml'
 
 jobs:

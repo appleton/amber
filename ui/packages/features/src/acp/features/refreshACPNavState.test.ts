@@ -1,12 +1,12 @@
-import { camberAcpNavList } from "@camber/helperapi";
+import { amberAcpNavList } from "@amber/helperapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as hostScope from "../hostScope";
 import { ACPConversationRepositoryWriter } from "./ConversationRepository.svelte";
 import { ACPProjectRepositoryWriter } from "./ProjectRepository.svelte";
 import { refreshACPNavState } from "./refreshACPNavState";
 
-vi.mock("@camber/helperapi", () => ({
-  camberAcpNavList: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberAcpNavList: vi.fn(),
 }));
 
 describe("refreshACPNavState", () => {
@@ -18,16 +18,16 @@ describe("refreshACPNavState", () => {
   it("refreshes each workspace from the host captured by its repository", async () => {
     const local = hostScope.getHostScope();
     const emptyNav = { projects: [], conversations: [] };
-    const remoteList = vi.fn<typeof camberAcpNavList>().mockResolvedValue(emptyNav);
-    const localList = vi.fn<typeof camberAcpNavList>().mockResolvedValue(emptyNav);
+    const remoteList = vi.fn<typeof amberAcpNavList>().mockResolvedValue(emptyNav);
+    const localList = vi.fn<typeof amberAcpNavList>().mockResolvedValue(emptyNav);
     const getHostScope = vi.spyOn(hostScope, "getHostScope");
-    getHostScope.mockReturnValue({ ...local, api: { ...local.api, camberAcpNavList: localList } });
+    getHostScope.mockReturnValue({ ...local, api: { ...local.api, amberAcpNavList: localList } });
     const localProjects = new ACPProjectRepositoryWriter();
     const localConversations = new ACPConversationRepositoryWriter();
     getHostScope.mockReturnValue({
       ...local,
       hostId: "remote",
-      api: { ...local.api, camberAcpNavList: remoteList },
+      api: { ...local.api, amberAcpNavList: remoteList },
     });
     const remoteProjects = new ACPProjectRepositoryWriter();
     const remoteConversations = new ACPConversationRepositoryWriter();
@@ -44,11 +44,11 @@ describe("refreshACPNavState", () => {
     expect(getHostScope).not.toHaveBeenCalled();
     expect(remoteList).toHaveBeenCalledExactlyOnceWith({});
     expect(localList).toHaveBeenCalledExactlyOnceWith({});
-    expect(camberAcpNavList).not.toHaveBeenCalled();
+    expect(amberAcpNavList).not.toHaveBeenCalled();
   });
 
   it("refreshes projects and conversations with one acpNav/list request", async () => {
-    vi.mocked(camberAcpNavList).mockResolvedValue({
+    vi.mocked(amberAcpNavList).mockResolvedValue({
       projects: [
         {
           path: "/repo",
@@ -80,15 +80,15 @@ describe("refreshACPNavState", () => {
 
     await refreshACPNavState(projects, conversations);
 
-    expect(camberAcpNavList).toHaveBeenCalledOnce();
+    expect(amberAcpNavList).toHaveBeenCalledOnce();
     expect(projects.projects).toEqual([expect.objectContaining({ path: "/repo" })]);
     expect(conversations.sessions).toEqual([expect.objectContaining({ id: "conv-1" })]);
   });
 
   it("falls back to repository refresh error handling when acpNav/list fails", async () => {
-    vi.mocked(camberAcpNavList).mockRejectedValue(new Error("boom"));
+    vi.mocked(amberAcpNavList).mockRejectedValue(new Error("boom"));
     const projects = {
-      readNavState: () => camberAcpNavList({}),
+      readNavState: () => amberAcpNavList({}),
       applyNavState: vi.fn(),
       refresh: vi.fn().mockResolvedValue(undefined),
     };
@@ -99,7 +99,7 @@ describe("refreshACPNavState", () => {
 
     await refreshACPNavState(projects, conversations);
 
-    expect(camberAcpNavList).toHaveBeenCalledOnce();
+    expect(amberAcpNavList).toHaveBeenCalledOnce();
     expect(projects.applyNavState).not.toHaveBeenCalled();
     expect(conversations.applyNavState).not.toHaveBeenCalled();
     expect(projects.refresh).toHaveBeenCalledWith({ showLoading: false });

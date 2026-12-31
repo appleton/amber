@@ -9,6 +9,7 @@ mod dock;
 mod file_tree_context_menu;
 mod file_watcher;
 mod helper;
+mod identity;
 mod main_events;
 mod native_dialog;
 mod native_menu;
@@ -332,7 +333,7 @@ pub fn run() {
         tauri::RunEvent::ExitRequested { code, api, .. } => {
             app_exit::on_exit_requested(app_handle, code, api);
         }
-        // macOS open-URL events (e.g. camber:// deep links). Tauri v2 delivers
+        // macOS open-URL events (e.g. amber:// deep links). Tauri v2 delivers
         // these via RunEvent::Opened when the app is already running or at launch.
         // We focus the main window and forward the URLs to the webview so the
         // frontend can react (auth callbacks, navigation targets, etc.).

@@ -2,19 +2,19 @@ import { relative } from "./relative.js";
 
 describe("unix", () => {
   it("should calculate relative path between directories", () => {
-    expect(relative("/Users/poolie/camber", "/Users/poolie/projects")).toBe("../projects");
+    expect(relative("/Users/poolie/amber", "/Users/poolie/projects")).toBe("../projects");
   });
 
   it("should calculate relative path from parent to child", () => {
-    expect(relative("/Users/poolie", "/Users/poolie/camber/file.ts")).toBe("camber/file.ts");
+    expect(relative("/Users/poolie", "/Users/poolie/amber/file.ts")).toBe("amber/file.ts");
   });
 
   it("should calculate relative path from child to parent", () => {
-    expect(relative("/Users/poolie/camber/src", "/Users/poolie")).toBe("../..");
+    expect(relative("/Users/poolie/amber/src", "/Users/poolie")).toBe("../..");
   });
 
   it("should return empty string for same paths", () => {
-    expect(relative("/Users/poolie/camber", "/Users/poolie/camber")).toBe("");
+    expect(relative("/Users/poolie/amber", "/Users/poolie/amber")).toBe("");
   });
 
   it("should calculate relative path between deeply nested paths", () => {
@@ -30,39 +30,35 @@ describe("unix", () => {
   });
 
   it("should handle trailing slashes in from", () => {
-    expect(relative("/Users/poolie/camber/", "/Users/poolie/projects")).toBe("../projects");
+    expect(relative("/Users/poolie/amber/", "/Users/poolie/projects")).toBe("../projects");
   });
 
   it("should handle trailing slashes in to", () => {
-    expect(relative("/Users/poolie/camber", "/Users/poolie/projects/")).toBe("../projects");
+    expect(relative("/Users/poolie/amber", "/Users/poolie/projects/")).toBe("../projects");
   });
 
   it("should handle paths with dots", () => {
-    expect(relative("/Users/poolie/../poolie/camber", "/Users/poolie/projects")).toBe(
-      "../projects",
-    );
+    expect(relative("/Users/poolie/../poolie/amber", "/Users/poolie/projects")).toBe("../projects");
   });
 });
 
 describe("windows", () => {
   it("should calculate relative path between directories", () => {
-    expect(relative("C:\\Users\\poolie\\camber", "C:\\Users\\poolie\\projects")).toBe(
-      "../projects",
-    );
+    expect(relative("C:\\Users\\poolie\\amber", "C:\\Users\\poolie\\projects")).toBe("../projects");
   });
 
   it("should calculate relative path from parent to child", () => {
-    expect(relative("C:\\Users\\poolie", "C:\\Users\\poolie\\camber\\file.ts")).toBe(
-      "camber/file.ts",
+    expect(relative("C:\\Users\\poolie", "C:\\Users\\poolie\\amber\\file.ts")).toBe(
+      "amber/file.ts",
     );
   });
 
   it("should calculate relative path from child to parent", () => {
-    expect(relative("C:\\Users\\poolie\\camber\\src", "C:\\Users\\poolie")).toBe("../..");
+    expect(relative("C:\\Users\\poolie\\amber\\src", "C:\\Users\\poolie")).toBe("../..");
   });
 
   it("should return empty string for same paths", () => {
-    expect(relative("C:\\Users\\poolie\\camber", "C:\\Users\\poolie\\camber")).toBe("");
+    expect(relative("C:\\Users\\poolie\\amber", "C:\\Users\\poolie\\amber")).toBe("");
   });
 
   it("should return absolute path for different drives", () => {

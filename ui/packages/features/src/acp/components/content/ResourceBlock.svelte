@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { EmbeddedResource } from "@agentclientprotocol/sdk";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
 
   type Props = EmbeddedResource & {
     type: "resource";

@@ -3,7 +3,7 @@ export LC_ALL=C
 
 field() { printf '%s\000%s\000' "$1" "$2"; }
 os=$(uname -s)
-printf 'CAMBER_SSH_INSPECT_V1\000'
+printf 'AMBER_SSH_INSPECT_V1\000'
 field os "$os"
 field arch "$(uname -m)"
 field home "$HOME"
@@ -32,16 +32,25 @@ case "$os" in
         # directories. SSH and the user manager can have different values.
         if environment=$(systemctl --user show-environment 2>/dev/null); then
             field systemd yes
-            field state_home "$(printf '%s\n' "$environment" | sed -n 's/^XDG_STATE_HOME=//p')"
+            state_home=$(printf '%s\n' "$environment" | sed -n 's/^XDG_STATE_HOME=//p')
+            field state_home "$state_home"
             field config_home "$(printf '%s\n' "$environment" | sed -n 's/^XDG_CONFIG_HOME=//p')"
         else
-            field state_home "${XDG_STATE_HOME:-}"
+            state_home=${XDG_STATE_HOME:-}
+            field state_home "$state_home"
+        fi
+        state_root=${state_home:-$HOME/.local/state}
+        if [ ! -e "$state_root/amber-helper-daemon" ] && [ -d "$state_root/camber-helper-daemon" ]; then
+            field legacy_state_dir "$state_root/camber-helper-daemon"
         fi
         # The system service manager, which runs tailscaled.
         [ ! -d /run/systemd/system ] || field init_systemd yes
         field linger "$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null || :)"
         ;;
     Darwin)
+        if [ ! -e "$HOME/Library/Application Support/Amber Helper Daemon" ] && [ -d "$HOME/Library/Application Support/Camber Helper Daemon" ]; then
+            field legacy_state_dir "$HOME/Library/Application Support/Camber Helper Daemon"
+        fi
         field mac_version "$(sw_vers -productVersion 2>/dev/null || :)"
         field model "$(sysctl -n hw.model 2>/dev/null || :)"
         ;;
@@ -64,4 +73,4 @@ fi
 for agent in claude claude-agent-acp claude-code-acp codex codex-acp gemini opencode goose agy copilot auggie; do
     ! command -v "$agent" >/dev/null 2>&1 || field agent "$agent"
 done
-printf 'CAMBER_SSH_INSPECT_END\000'
+printf 'AMBER_SSH_INSPECT_END\000'

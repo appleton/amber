@@ -4,8 +4,8 @@ helperRuntimePaths:
   - cmd/amber
   - cmd/amber-helper
   - pkg/acp
-  - pkg/camber-cli
-  - pkg/camber-helper
+  - pkg/amber-cli
+  - pkg/amber-helper
   - pkg/common
   - pkg/git
   - pkg/humautil

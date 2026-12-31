@@ -179,7 +179,7 @@ pub async fn select_project_icon_file(
     }
     let remote = remote_session.is_some();
     if crate::bundle_guard::bundle_replaced() {
-        return Err("Restart Camber to open the file picker".into());
+        return Err("Restart Amber to open the file picker".into());
     }
 
     let mut dialog = window

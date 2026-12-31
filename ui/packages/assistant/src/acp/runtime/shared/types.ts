@@ -7,11 +7,11 @@ import type {
   provideHostScope,
   setACPAgentRegistryContext,
   setACPAgentServersContext,
-} from "@camber/features/acp";
-import type { KeybindingService } from "@camber/features/keybindings";
+} from "@amber/features/acp";
+import type { KeybindingService } from "@amber/features/keybindings";
 import type { HostMessageSender } from "../../../lib/rpc/client";
 import type { WebviewRPCListener, WebViewRPCResponseSender } from "../../../lib/rpc/server";
-import type { CamberInitialState } from "../../../lib/store";
+import type { AmberInitialState } from "../../../lib/store";
 import type { Repositories } from "./Repositories.svelte";
 
 export type Target = "sidebar-only" | "chat-only" | "desktop";
@@ -22,7 +22,7 @@ export interface RuntimeProps {
   rpcWebViewResponseHandler: WebViewRPCResponseSender;
   rpcHostRequestHandler: HostMessageSender;
   webviewRpcListener?: WebviewRPCListener;
-  initialState?: CamberInitialState;
+  initialState?: AmberInitialState;
   conversationCapability?: {
     batchDelivery?: boolean;
     turnPaging?: boolean;

@@ -1,4 +1,4 @@
-import { SplitsController, type SplitNode, type TabID } from "@camber/splits";
+import { SplitsController, type SplitNode, type TabID } from "@amber/splits";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   captureDesktopSplitsLayout,
@@ -24,6 +24,25 @@ import { desktopWorkspaceLayoutKey, type DesktopSplitsEntry } from "./desktopSpl
 describe("desktop layout persistence", () => {
   beforeEach(() => {
     window.localStorage.clear();
+  });
+
+  it("reads saved workspace layouts from the previous identity and writes only the current one", () => {
+    const key = desktopWorkspaceLayoutKey("local", "/repo", null);
+    const layout = captureDesktopSplitsLayout(createEntry(key), {
+      rightSidebarVisible: true,
+      bottomPanelVisible: false,
+    })!;
+    const legacy = JSON.stringify({
+      version: 1,
+      conversations: { [key]: layout },
+      applyDefaultLayoutToChats: false,
+    });
+    window.localStorage.setItem("camber.desktop.layouts.v1", legacy);
+    expect(readStoredDesktopLayout(key)).toMatchObject({ rightSidebarVisible: true });
+    writeStoredDesktopLayout(key, { ...layout, rightSidebarVisible: false });
+    expect(readStoredDesktopLayout(key)).toMatchObject({ rightSidebarVisible: false });
+    expect(window.localStorage.getItem("camber.desktop.layouts.v1")).toBe(legacy);
+    expect(window.localStorage.getItem("amber.desktop.layouts.v1")).not.toBeNull();
   });
 
   it("restores standalone layouts only for the same host and chat", () => {
@@ -235,7 +254,7 @@ describe("desktop layout persistence", () => {
 
   it("captures the files tree subview so changes mode round-trips", () => {
     window.localStorage.setItem(
-      "camber.desktop.filesTreePrefs.v1",
+      "amber.desktop.filesTreePrefs.v1",
       JSON.stringify({
         version: 1,
         worktrees: { "/repo": { viewMode: "changes", expandedDirectoryPaths: ["src"] } },
@@ -269,10 +288,10 @@ describe("desktop layout persistence", () => {
       bottomPanelVisible: true,
     })!;
 
-    writeStoredDesktopLayout("new:camber:/repo", layout);
-    renameStoredDesktopLayout("new:camber:/repo", "conversation-1");
+    writeStoredDesktopLayout("new:amber:/repo", layout);
+    renameStoredDesktopLayout("new:amber:/repo", "conversation-1");
 
-    expect(readStoredDesktopLayout("new:camber:/repo")).toBeUndefined();
+    expect(readStoredDesktopLayout("new:amber:/repo")).toBeUndefined();
     expect(readStoredDesktopLayout("conversation-1")).toEqual(layout);
   });
 
@@ -423,7 +442,7 @@ describe("desktop layout persistence", () => {
     writeStoredWorktreeSetupSurface("mainTab");
     expect(readStoredWorktreeSetupSurface()).toBe("mainTab");
 
-    window.localStorage.setItem("camber.desktop.worktreeSetupSurface.v1", "garbage");
+    window.localStorage.setItem("amber.desktop.worktreeSetupSurface.v1", "garbage");
     expect(readStoredWorktreeSetupSurface()).toBe("sidebar");
   });
 

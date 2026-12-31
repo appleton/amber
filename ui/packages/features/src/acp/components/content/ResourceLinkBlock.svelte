@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ResourceLink } from "@agentclientprotocol/sdk";
-  import Icon from "@camber/components/icon";
+  import Icon from "@amber/components/icon";
   import { getReadableFileInfo, shortenDirectoryPathsInText } from "../../shared/paths";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
   import { isPreviewableImagePath, isPreviewableImageUrl } from "./imagePreview";
   import { getHostScope } from "../../hostScope";
 

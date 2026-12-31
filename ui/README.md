@@ -7,19 +7,19 @@ shared chat shell.
 
 | App           | Package                         | What it is                             |
 | ------------- | ------------------------------- | -------------------------------------- |
-| Desktop       | `@camber/desktop-assistant` | Tauri v2 standalone client             |
-| Mobile remote | `@camber/mobile-remote`     | Remote-control PWA for the desktop app |
+| Desktop       | `@amber/desktop-assistant` | Tauri v2 standalone client             |
+| Mobile remote | `@amber/mobile-remote`     | Remote-control PWA for the desktop app |
 
 ## The shared packages
 
 | Package                  | What it owns                                            |
 | ------------------------ | ------------------------------------------------------- |
-| `@camber/assistant`  | The chat shell every host renders                       |
-| `@camber/features`   | Cross-cutting features, including ACP UI/state and auth |
-| `@camber/components` | Pure UI components, no state                            |
-| `@camber/helperapi`  | Generated bindings for the local helper                 |
-| `@camber/rpc`        | Host ↔ webview RPC contracts                           |
-| `@camber/amberqa`  | Playwright-driven UI automation                         |
+| `@amber/assistant`  | The chat shell every host renders                       |
+| `@amber/features`   | Cross-cutting features, including ACP UI/state and auth |
+| `@amber/components` | Pure UI components, no state                            |
+| `@amber/helperapi`  | Generated bindings for the local helper                 |
+| `@amber/rpc`        | Host ↔ webview RPC contracts                           |
+| `@amber/amberqa`  | Playwright-driven UI automation                         |
 
 ## Setup
 
@@ -42,10 +42,10 @@ pnpm check:lint
 While iterating, scope commands to one package:
 
 ```sh
-pnpm -F @camber/desktop-assistant test:unit
-pnpm -F @camber/assistant test:unit
-pnpm -F @camber/desktop-assistant dev
-pnpm -F @camber/amberqa start
+pnpm -F @amber/desktop-assistant test:unit
+pnpm -F @amber/assistant test:unit
+pnpm -F @amber/desktop-assistant dev
+pnpm -F @amber/amberqa start
 ```
 
 ## Generated code
@@ -53,7 +53,7 @@ pnpm -F @camber/amberqa start
 Anything under a `src/gen/` directory is generated. Do not hand-edit these
 files; rerun the generator:
 
-- Helper API bindings: `pnpm -F @camber/helperapi codegen`
+- Helper API bindings: `pnpm -F @amber/helperapi codegen`
 
 ## Going deeper
 

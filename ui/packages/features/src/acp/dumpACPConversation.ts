@@ -1,4 +1,4 @@
-import { InfoMessageType } from "@camber/rpc";
+import { InfoMessageType } from "@amber/rpc";
 import type { ACPDumpEntry } from "./debugDump";
 import { rpc } from "./hostRpc";
 

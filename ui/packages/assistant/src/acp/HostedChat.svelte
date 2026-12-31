@@ -11,7 +11,7 @@
     extractErrorMessage,
     type FederatedWorkspaces,
     type FederatedConversationTarget,
-  } from "@camber/features/acp";
+  } from "@amber/features/acp";
   import { getHostRuntime } from "./runtime/hostConnection";
   import { DesktopRuntime, type DesktopWorkspaceTarget } from "./runtime/DesktopRuntime.svelte";
   let {
@@ -125,7 +125,7 @@
         const root =
           cwd ??
           (existing?.isChat ? existing.pendingCwd : undefined) ??
-          (await createACPChatWorkingDirectory(id, host.api.camberAcpNavCreateChat));
+          (await createACPChatWorkingDirectory(id, host.api.amberAcpNavCreateChat));
         if (cancelled) return;
         const session =
           existing?.pendingCwd === root && !!existing.isChat === isChat

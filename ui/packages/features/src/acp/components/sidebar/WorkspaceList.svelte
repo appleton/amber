@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { reorderable } from "@camber/dnd";
+  import { reorderable } from "@amber/dnd";
   import { workspaceTitle, type SidebarWorkspace } from "./workspaceOrder";
   import ReorderDragPreview from "./ReorderDragPreview.svelte";
   import { ReorderMotion } from "./ReorderMotion.svelte";

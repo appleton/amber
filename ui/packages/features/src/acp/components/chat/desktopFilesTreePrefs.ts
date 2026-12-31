@@ -1,3 +1,4 @@
+import { storedItem } from "@amber/lib/storage";
 /**
  * Durable per-worktree preferences for the desktop files sidebar: which
  * subview is showing (tree or changes) and which directories are expanded.
@@ -15,7 +16,7 @@ export interface DesktopFilesTreePrefs {
   expandedDirectoryPaths: string[];
 }
 
-const STORAGE_KEY = "camber.desktop.filesTreePrefs.v1";
+const STORAGE_KEY = "amber.desktop.filesTreePrefs.v1";
 const MAX_WORKTREES = 30;
 const MAX_EXPANDED_PATHS = 500;
 
@@ -63,7 +64,7 @@ function worktreeKey(rootPath: string, hostId: string): string {
 
 function readStore(): PrefsStore {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const raw = storedItem(globalThis.localStorage, STORAGE_KEY);
     if (!raw) return emptyStore();
     return normalizeStore(JSON.parse(raw));
   } catch {

@@ -6,7 +6,7 @@ export async function inspectProviderHistory(
   sessionId: string,
   workspace: string,
   cwd: string | undefined,
-  open: HostScope["api"]["camberConversationOpen"],
+  open: HostScope["api"]["amberConversationOpen"],
 ) {
   const conversationId =
     "history:" + encodeURIComponent(agentServer) + ":" + encodeURIComponent(sessionId);

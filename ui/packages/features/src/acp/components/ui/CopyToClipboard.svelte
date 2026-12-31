@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { CopyToClipboard as SharedCopyToClipboard } from "@camber/components/assistant-ui";
-  import { InfoMessageType } from "@camber/rpc";
+  import { CopyToClipboard as SharedCopyToClipboard } from "@amber/components/assistant-ui";
+  import { InfoMessageType } from "@amber/rpc";
   import { trackClick } from "../../hostAdapter";
   import { getHostScope } from "../../hostScope";
 

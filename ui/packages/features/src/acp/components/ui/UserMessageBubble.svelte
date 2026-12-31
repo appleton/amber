@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UserMessageBubble as SharedUserMessageBubble } from "@camber/components/assistant-ui";
+  import { UserMessageBubble as SharedUserMessageBubble } from "@amber/components/assistant-ui";
   import type { ContentBlock, TextContent } from "@agentclientprotocol/sdk";
   import ImageBlock from "../content/ImageBlock.svelte";
   import MediaThumbnail from "../content/MediaThumbnail.svelte";

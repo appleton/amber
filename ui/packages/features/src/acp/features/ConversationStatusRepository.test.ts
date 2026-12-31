@@ -1,4 +1,4 @@
-import type { ConversationBinding, ConversationOverviewResult } from "@camber/helperapi/schemas";
+import type { ConversationBinding, ConversationOverviewResult } from "@amber/helperapi/schemas";
 import { describe, expect, it, vi } from "vitest";
 import { ACPConversationStatusRepositoryWriter } from "./ConversationStatusRepository.svelte";
 import { NotificationRepositoryWriter } from "./NotificationRepository.svelte";

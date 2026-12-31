@@ -70,7 +70,7 @@ jobs:
       - name: ${{ matrix.name }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push && "$CHECK_NAME" == Typecheck ]]; then
-            pnpm check:types --filter='!@camber/desktop-assistant'
+            pnpm check:types --filter='!@amber/desktop-assistant'
           else
             pnpm ${{ matrix.script }}
           fi
@@ -82,9 +82,9 @@ jobs:
       - name: Visualization navigation regressions
         if: matrix.name == 'Test'
         run: |
-          pnpm -F @camber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts src/amberqaBridge.test.ts src/rpc/host.test.ts
-          pnpm -F @camber/components exec playwright install --with-deps chromium
-          pnpm -F @camber/components test:storybook src/lib/components/markdown/Visualization.stories.svelte
+          pnpm -F @amber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts src/amberqaBridge.test.ts src/rpc/host.test.ts
+          pnpm -F @amber/components exec playwright install --with-deps chromium
+          pnpm -F @amber/components test:storybook src/lib/components/markdown/Visualization.stories.svelte
 
   storybook:
     name: Storybook · ${{ matrix.package }}
@@ -96,8 +96,8 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - uses: ./.github/actions/ui-setup
-      - run: pnpm -F "@camber/${{ matrix.package }}" exec playwright install --with-deps chromium
+      - run: pnpm -F "@amber/${{ matrix.package }}" exec playwright install --with-deps chromium
       - name: Transcript scroll regressions
         if: matrix.package == 'features'
-        run: pnpm -F @camber/features test:transcript
-      - run: pnpm -F "@camber/${{ matrix.package }}" test:storybook
+        run: pnpm -F @amber/features test:transcript
+      - run: pnpm -F "@amber/${{ matrix.package }}" test:storybook

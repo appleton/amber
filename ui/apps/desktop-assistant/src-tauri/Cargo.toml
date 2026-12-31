@@ -12,7 +12,7 @@ name = "desktop_assistant_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
-camberqa-profiling = []
+amberqa-profiling = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = ["isolation"] }
@@ -96,7 +96,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = [
 security-framework = "3"
 mac-notification-sys = "0.6"
 # Used by src/dock.rs to set a per-worktree dock icon + dock-hover name at
-# runtime when launched under camberqa (see CAMBERQA_DOCK_ICON_COLOR / _APP_NAME),
+# runtime when launched under amberqa (see AMBERQA_DOCK_ICON_COLOR / _APP_NAME),
 # and by src/desktop_notification.rs for macOS notification activation interop.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [

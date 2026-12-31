@@ -49,9 +49,9 @@
 </script>
 
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Button } from "@camber/components/button";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import { Button } from "@amber/components/button";
+  import { Spinner } from "@amber/components/spinner";
   import type { MCPServerEntry } from "../../features/UserMCPServersRepository.svelte";
   import { getUserMCPServersRepo } from "../../features/UserMCPServersRepository.svelte";
   import { extractErrorMessage } from "../../errors";

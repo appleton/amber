@@ -152,7 +152,7 @@
       properties: { value: schema },
       required: required ? ["value"] : [],
     } as unknown as FormSchema,
-    { "camber/field_order": ["value"] },
+    { "amber/field_order": ["value"] },
   )}
   {@const entry = model.fields[0]}
   {#if entry}

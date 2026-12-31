@@ -87,8 +87,8 @@
       busy: "deleting",
     },
     {
-      path: "/Users/poolie/code/camber-books-api-demo",
-      name: "camber-books-api-demo",
+      path: "/Users/poolie/code/amber-books-api-demo",
+      name: "amber-books-api-demo",
       isWorktree: false,
       collapsed: false,
       displayOrder: 1,
@@ -148,15 +148,15 @@
     },
     {
       id: "conv-5",
-      workspacePath: "/Users/poolie/code/camber-books-api-demo",
+      workspacePath: "/Users/poolie/code/amber-books-api-demo",
       agentServer: "poolside",
       sessionId: "session-acp-5",
-      cwd: "/Users/poolie/code/camber-books-api-demo",
+      cwd: "/Users/poolie/code/amber-books-api-demo",
       title: "Add Book description field",
       updatedAt: minutesAgo(60 * 6),
       active: true,
       archived: false,
-      workingDirectories: ["/Users/poolie/code/camber-books-api-demo"],
+      workingDirectories: ["/Users/poolie/code/amber-books-api-demo"],
     },
   ];
 

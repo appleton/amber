@@ -1,10 +1,10 @@
-import type { SearchFile, SearchFilesOutput } from "@camber/helperapi/schemas";
+import type { SearchFile, SearchFilesOutput } from "@amber/helperapi/schemas";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppState } from "../../../hostAdapter";
 import { acpDesktopWorkspaceRoot, pathContains, searchProjectFiles } from "./fileSearch";
 
-vi.mock("@camber/helperapi", () => ({
-  camberSearchFiles: vi.fn(),
+vi.mock("@amber/helperapi", () => ({
+  amberSearchFiles: vi.fn(),
 }));
 
 describe("searchProjectFiles", () => {
@@ -13,8 +13,8 @@ describe("searchProjectFiles", () => {
   });
 
   it("keeps existing desktop searches scoped to the containing project root", async () => {
-    const { camberSearchFiles } = await import("@camber/helperapi");
-    vi.mocked(camberSearchFiles).mockResolvedValue(emptySearchResponse());
+    const { amberSearchFiles } = await import("@amber/helperapi");
+    vi.mocked(amberSearchFiles).mockResolvedValue(emptySearchResponse());
 
     await searchProjectFiles({
       query: "button",
@@ -23,7 +23,7 @@ describe("searchProjectFiles", () => {
       projects: [{ path: "/repo" }],
     });
 
-    expect(camberSearchFiles).toHaveBeenCalledWith({
+    expect(amberSearchFiles).toHaveBeenCalledWith({
       query: "button",
       workspaces: [{ path: "/repo", name: "repo", index: -1 }],
       excludeOpenFilesOutsideWorkspaces: false,
@@ -31,8 +31,8 @@ describe("searchProjectFiles", () => {
   });
 
   it("can scope desktop searches to the exact conversation cwd", async () => {
-    const { camberSearchFiles } = await import("@camber/helperapi");
-    vi.mocked(camberSearchFiles).mockResolvedValue(emptySearchResponse());
+    const { amberSearchFiles } = await import("@amber/helperapi");
+    vi.mocked(amberSearchFiles).mockResolvedValue(emptySearchResponse());
 
     await searchProjectFiles({
       query: "button",
@@ -43,7 +43,7 @@ describe("searchProjectFiles", () => {
       excludeOpenFilesOutsideWorkspaces: true,
     });
 
-    expect(camberSearchFiles).toHaveBeenCalledWith({
+    expect(amberSearchFiles).toHaveBeenCalledWith({
       query: "button",
       workspaces: [{ path: "/repo/packages/app", name: "app", index: -1 }],
       excludeOpenFilesOutsideWorkspaces: true,
@@ -51,7 +51,7 @@ describe("searchProjectFiles", () => {
   });
 
   it("does not fall back to helper-global workspaces for cwd-scoped desktop searches", async () => {
-    const { camberSearchFiles } = await import("@camber/helperapi");
+    const { amberSearchFiles } = await import("@amber/helperapi");
 
     const result = await searchProjectFiles({
       query: "button",
@@ -61,13 +61,13 @@ describe("searchProjectFiles", () => {
       desktopWorkspaceScope: "cwd",
     });
 
-    expect(camberSearchFiles).not.toHaveBeenCalled();
+    expect(amberSearchFiles).not.toHaveBeenCalled();
     expect(result).toEqual({ kind: "ok", response: { files: [] } });
   });
 
   it("filters cwd-scoped desktop responses back to the conversation cwd", async () => {
-    const { camberSearchFiles } = await import("@camber/helperapi");
-    vi.mocked(camberSearchFiles).mockResolvedValue({
+    const { amberSearchFiles } = await import("@amber/helperapi");
+    vi.mocked(amberSearchFiles).mockResolvedValue({
       workspaces: ["app"],
       files: [
         searchFile("/repo/packages/app/Button.svelte"),

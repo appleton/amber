@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
-  import Icon from "@camber/components/icon";
-  import { Badge } from "@camber/components/badge";
+  import Icon from "@amber/components/icon";
+  import { Badge } from "@amber/components/badge";
   import { appState } from "../hostAdapter";
   import type { DesktopOpenerInfo } from "../desktopOpeners";
   import { supportsNativeMenus } from "./chat/desktopContextMenu";

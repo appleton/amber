@@ -1,5 +1,5 @@
-import { normalize, relative } from "@camber/lib/path";
-import type { WorkspaceFolder } from "@camber/rpc";
+import { normalize, relative } from "@amber/lib/path";
+import type { WorkspaceFolder } from "@amber/rpc";
 
 const NO_CONTEXT_PREFIX = "/path/to/";
 

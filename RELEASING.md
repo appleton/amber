@@ -66,11 +66,11 @@ original release dispatch so the source commit matches the reservation.
 The prepared frontend artifact is retained for 14 days. If it has expired,
 choose **Re-run all jobs** to rebuild the web assets.
 
-Desktop publication stays gated by `CAMBER_RELEASES_ENABLED`, signing secrets,
+Desktop publication stays gated by `AMBER_RELEASES_ENABLED`, signing secrets,
 and the configured distribution destination. The desktop app runs on macOS.
 
-For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
-`CAMBER_HELPER_VERSION=helper/vM.m.p` pins a downloaded release.
+For development, `AMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
+`AMBER_HELPER_VERSION=helper/vM.m.p` pins a downloaded release.
 
 ## Helper-owned conversations
 

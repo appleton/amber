@@ -40,9 +40,9 @@ export class DesktopTarget {
     const svelteConfigDist = path.join(repoRoot, "ui/config/svelte/dist/index.js");
     if (!fs.existsSync(viteConfigDist) || !fs.existsSync(svelteConfigDist)) {
       console.log(
-        "[amberqa] Desktop dependencies not built — running pnpm turbo build -F @camber/desktop-assistant^...",
+        "[amberqa] Desktop dependencies not built — running pnpm turbo build -F @amber/desktop-assistant^...",
       );
-      execFileSync("pnpm", ["turbo", "build", "-F", "@camber/desktop-assistant^..."], {
+      execFileSync("pnpm", ["turbo", "build", "-F", "@amber/desktop-assistant^..."], {
         cwd: repoRoot,
         stdio: "inherit",
       });
@@ -64,13 +64,19 @@ export class DesktopTarget {
 
     const devPort = opts.devPort ?? Number(process.env.VITE_DEV_PORT ?? 5177);
     const slot =
-      (opts.worktreeSlot ?? Number(process.env.CAMBER_WORKTREE_SLOT || "0")) || undefined;
-    const worktreeId = opts.worktreeId ?? process.env.CAMBER_WORKTREE_ID ?? "main";
+      (opts.worktreeSlot ??
+        Number((process.env.AMBER_WORKTREE_SLOT ?? process.env.CAMBER_WORKTREE_SLOT) || "0")) ||
+      undefined;
+    const worktreeId =
+      opts.worktreeId ?? process.env.AMBER_WORKTREE_ID ?? process.env.CAMBER_WORKTREE_ID ?? "main";
     const isMain = !slot && worktreeId === "main";
     const folderName = path.basename(repoRoot);
     const color = isMain
       ? undefined
-      : (opts.color ?? process.env.CAMBERQA_DESKTOP_COLOR ?? slotColor(slot));
+      : (opts.color ??
+        process.env.AMBERQA_DESKTOP_COLOR ??
+        process.env.CAMBERQA_DESKTOP_COLOR ??
+        slotColor(slot));
     const titleSuffix = slot ? `s${slot} ${worktreeId}` : worktreeId;
     const title = `Amber ${titleSuffix}`;
     const identSuffix = crypto
@@ -78,16 +84,16 @@ export class DesktopTarget {
       .update(`${repoRoot}:${slot ?? 0}:${worktreeId}`)
       .digest("hex")
       .slice(0, 8);
-    const configPath = path.join(os.tmpdir(), `camberqa-tauri-${identSuffix}.json`);
-    const launchLogPath = path.join(os.tmpdir(), `camberqa-tauri-${identSuffix}.log`);
-    const helperLogPath = path.join(os.tmpdir(), `camberqa-desktop-helper-${identSuffix}.log`);
+    const configPath = path.join(os.tmpdir(), `amberqa-tauri-${identSuffix}.json`);
+    const launchLogPath = path.join(os.tmpdir(), `amberqa-tauri-${identSuffix}.log`);
+    const helperLogPath = path.join(os.tmpdir(), `amberqa-desktop-helper-${identSuffix}.log`);
     const devUrl = new URL(`http://localhost:${devPort}`);
-    if (color) devUrl.searchParams.set("camberqaColor", color);
-    if (!isMain) devUrl.searchParams.set("camberqaWorktreeName", worktreeId);
-    devUrl.searchParams.set("camberqaFolderName", folderName);
+    if (color) devUrl.searchParams.set("amberqaColor", color);
+    if (!isMain) devUrl.searchParams.set("amberqaWorktreeName", worktreeId);
+    devUrl.searchParams.set("amberqaFolderName", folderName);
     if (opts.bridgeUrl && opts.bridgeToken) {
-      devUrl.searchParams.set("camberqaBridgeUrl", opts.bridgeUrl);
-      devUrl.searchParams.set("camberqaBridgeToken", opts.bridgeToken);
+      devUrl.searchParams.set("amberqaBridgeUrl", opts.bridgeUrl);
+      devUrl.searchParams.set("amberqaBridgeToken", opts.bridgeToken);
     }
     this.logFile = helperLogPath;
 
@@ -98,7 +104,7 @@ export class DesktopTarget {
     // launch passes no colour and keeps the untinted icon.
 
     const config = {
-      identifier: `io.github.appleton.camber.camberqa.${identSuffix}`,
+      identifier: `io.github.appleton.amber.amberqa.${identSuffix}`,
       productName: title,
       mainBinaryName: title,
       build: {
@@ -141,23 +147,23 @@ export class DesktopTarget {
 
     this.process = spawn(
       "pnpm",
-      ["tauri", "dev", "--config", configPath, "--features", "camberqa-profiling"],
+      ["tauri", "dev", "--config", configPath, "--features", "amberqa-profiling"],
       {
         cwd: appDir,
         env: {
           ...process.env,
           VITE_DEV_PORT: String(devPort),
-          CAMBERQA_APP_NAME: title,
-          ...(color ? { CAMBERQA_DOCK_ICON_COLOR: color } : {}),
-          ...(color ? { VITE_CAMBERQA_COLOR: color } : {}),
-          ...(!isMain ? { VITE_CAMBERQA_WORKTREE_NAME: worktreeId } : {}),
+          AMBERQA_APP_NAME: title,
+          ...(color ? { AMBERQA_DOCK_ICON_COLOR: color } : {}),
+          ...(color ? { VITE_AMBERQA_COLOR: color } : {}),
+          ...(!isMain ? { VITE_AMBERQA_WORKTREE_NAME: worktreeId } : {}),
           ...(opts.bridgeUrl && opts.bridgeToken
             ? {
-                VITE_CAMBERQA_BRIDGE_URL: opts.bridgeUrl,
-                VITE_CAMBERQA_BRIDGE_TOKEN: opts.bridgeToken,
+                VITE_AMBERQA_BRIDGE_URL: opts.bridgeUrl,
+                VITE_AMBERQA_BRIDGE_TOKEN: opts.bridgeToken,
               }
             : {}),
-          CAMBER_DESKTOP_HELPER_LOG_FILE: helperLogPath,
+          AMBER_DESKTOP_HELPER_LOG_FILE: helperLogPath,
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -311,7 +317,7 @@ export class DesktopTarget {
     this.wakePoller();
 
     const timeoutMs =
-      command === "camberqaProfileRustCpu"
+      command === "amberqaProfileRustCpu"
         ? (Number.parseInt(args[0] || "30", 10) + 30) * 1000
         : 60_000;
     const deadline = Date.now() + timeoutMs;

@@ -1,4 +1,4 @@
-import { camberAcpQuotaRead } from "@camber/helperapi";
+import { amberAcpQuotaRead } from "@amber/helperapi";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import {
 } from "./desktopQuotaPopover";
 import QuotaUsageButton from "./QuotaUsageButton.svelte";
 
-vi.mock("@camber/helperapi", () => ({ camberAcpQuotaRead: vi.fn() }));
+vi.mock("@amber/helperapi", () => ({ amberAcpQuotaRead: vi.fn() }));
 vi.mock("../../hostRpc", () => ({ rpc: { openExternalURL: vi.fn() } }));
 vi.mock("./desktopQuotaPopover", () => ({
   closeDesktopQuotaPopover: vi.fn().mockResolvedValue(undefined),
@@ -20,7 +20,7 @@ vi.mock("./desktopQuotaPopover", () => ({
 }));
 
 it("opens the account usage popover on click and shows each bucket", async () => {
-  vi.mocked(camberAcpQuotaRead).mockResolvedValue({
+  vi.mocked(amberAcpQuotaRead).mockResolvedValue({
     buckets: [
       { label: "5-hour limit", usedPercent: 0 },
       { label: "Weekly · Fable", usedPercent: 57.5 },
@@ -48,7 +48,7 @@ it("opens the account usage popover on click and shows each bucket", async () =>
     "aria-valuetext",
     "0% remaining",
   );
-  expect(camberAcpQuotaRead).toHaveBeenCalledWith({ agentServer: "claude-acp" });
+  expect(amberAcpQuotaRead).toHaveBeenCalledWith({ agentServer: "claude-acp" });
 
   const dialog = screen.getByRole("dialog", { name: "Account usage" });
   await waitFor(() => expect(dialog).toHaveFocus());
@@ -62,7 +62,7 @@ it("opens the account usage popover on click and shows each bucket", async () =>
 it("queues a background refresh when a turn ends during the cooldown", async () => {
   vi.useFakeTimers();
   try {
-    vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [] });
+    vi.mocked(amberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [] });
     const view = render(QuotaUsageButton, {
       agentServer: "codex-acp",
       hasSession: true,
@@ -72,9 +72,9 @@ it("queues a background refresh when a turn ends during the cooldown", async () 
     await view.rerender({ turnActive: true });
     await view.rerender({ turnActive: false });
 
-    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(1);
+    expect(amberAcpQuotaRead).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(2);
+    expect(amberAcpQuotaRead).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }
@@ -102,7 +102,7 @@ it("opens natively before a quota read completes and updates the open popover", 
       availableResets: 4,
     };
     let completeRead!: (value: typeof usage) => void;
-    vi.mocked(camberAcpQuotaRead).mockReturnValueOnce(
+    vi.mocked(amberAcpQuotaRead).mockReturnValueOnce(
       new Promise((resolve) => {
         completeRead = resolve;
       }),
@@ -160,7 +160,7 @@ it("opens natively before a quota read completes and updates the open popover", 
 it("retries native presentation after dismissing an HTML fallback", async () => {
   const restoreEnvironment = enableNativePopover();
   try {
-    vi.mocked(camberAcpQuotaRead).mockResolvedValue({ buckets: [] });
+    vi.mocked(amberAcpQuotaRead).mockResolvedValue({ buckets: [] });
     const show = vi.mocked(showDesktopQuotaPopover).mockClear();
     show.mockRejectedValueOnce(new Error("The anchor moved")).mockResolvedValueOnce(false);
     render(QuotaUsageButton, { agentServer: "codex-acp", hasSession: false, turnActive: false });
@@ -184,7 +184,7 @@ it("retries native presentation after dismissing an HTML fallback", async () => 
 it("closes a pending native popover when its usage button is removed", async () => {
   const restoreEnvironment = enableNativePopover();
   try {
-    vi.mocked(camberAcpQuotaRead).mockResolvedValue({ buckets: [] });
+    vi.mocked(amberAcpQuotaRead).mockResolvedValue({ buckets: [] });
     vi.mocked(rpc.openExternalURL).mockClear();
     const close = vi.mocked(closeDesktopQuotaPopover).mockClear();
     let finish!: (selected: boolean) => void;
@@ -221,7 +221,7 @@ it.each([
   "opens %s usage settings (%s) for reset count %s via %s",
   async (agentServer, url, availableResets, name) => {
     vi.mocked(rpc.openExternalURL).mockClear();
-    vi.mocked(camberAcpQuotaRead).mockResolvedValue({
+    vi.mocked(amberAcpQuotaRead).mockResolvedValue({
       buckets: [{ label: "5-hour limit", usedPercent: 10 }],
       availableResets,
     });

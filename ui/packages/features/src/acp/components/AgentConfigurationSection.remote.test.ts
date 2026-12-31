@@ -17,7 +17,7 @@ vi.mock("../hostScope", async (original) => {
     getHostScope: () => ({
       ...actual.getHostScope(),
       hostId: "remote",
-      api: { camberAcpNavCheckAgentRuntimes: async () => ({ npx: { available: true } }) },
+      api: { amberAcpNavCheckAgentRuntimes: async () => ({ npx: { available: true } }) },
       rpc: { jsonrpc: call },
     }),
   };
@@ -78,7 +78,7 @@ it("creates and edits a custom agent on the selected helper without displaying s
   await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "/opt/new-acp" } });
   await fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
   await waitFor(() =>
-    expect(call).toHaveBeenCalledExactlyOnceWith("camber/app/saveCustomAgentServer", {
+    expect(call).toHaveBeenCalledExactlyOnceWith("amber/app/saveCustomAgentServer", {
       agentServer: "custom",
       create: false,
       command: "/opt/new-acp",
@@ -93,7 +93,7 @@ it("creates and edits a custom agent on the selected helper without displaying s
   });
   await fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
   await waitFor(() =>
-    expect(call).toHaveBeenLastCalledWith("camber/app/saveCustomAgentServer", {
+    expect(call).toHaveBeenLastCalledWith("amber/app/saveCustomAgentServer", {
       agentServer: "new-agent",
       create: true,
       command: "new-acp",

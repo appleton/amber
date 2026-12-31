@@ -1,8 +1,8 @@
 /// <reference path="../global.d.ts" />
 
-import { warmDiffWorkerPool } from "@camber/components/file-diff";
-import { enableAcpTranscriptBatching } from "@camber/features/acp";
-export type { MobileCamberQAInstance, MobileCamberQASlot } from "@camber/features/acp";
+import { warmDiffWorkerPool } from "@amber/components/file-diff";
+import { enableAcpTranscriptBatching } from "@amber/features/acp";
+export type { MobileAmberQAInstance, MobileAmberQASlot } from "@amber/features/acp";
 export { default as ChatOnlyPanel } from "./acp/ChatOnlyPanel.svelte";
 export { default as DesktopPanel } from "./acp/DesktopPanel.svelte";
 export type { MobileAppearance, MobileThemePreference } from "./acp/mobile/appearance";

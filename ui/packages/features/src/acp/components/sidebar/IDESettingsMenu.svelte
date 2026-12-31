@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createPopover, melt } from "@melt-ui/svelte";
-  import Icon, { type IconName } from "@camber/components/icon";
+  import Icon, { type IconName } from "@amber/components/icon";
   import { rpc } from "../../hostRpc";
   import IDESettingsPill from "./IDESettingsPill.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";

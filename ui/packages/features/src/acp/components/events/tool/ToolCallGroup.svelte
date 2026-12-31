@@ -3,13 +3,13 @@
     markInsideToolCallGroup,
     type SessionEventGroupItem,
   } from "../../SessionEventsState.svelte";
-  import { Boundary } from "@camber/components/boundary";
+  import { Boundary } from "@amber/components/boundary";
   import ToolCall from "../ToolCall.svelte";
   import AgentMessage from "../AgentMessage.svelte";
   import AgentThought from "../AgentThought.svelte";
   import UserMessage from "../UserMessage.svelte";
   import TranscriptFold from "../TranscriptFold.svelte";
-  import type { WorkspaceFolder } from "@camber/rpc";
+  import type { WorkspaceFolder } from "@amber/rpc";
   import type { TurnMetadata } from "../../../TurnMaterializer";
   import {
     summarizeLiveToolGroup,

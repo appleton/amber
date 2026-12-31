@@ -437,14 +437,14 @@ describe("modeAppearance", () => {
   });
 
   it("uses display names to distinguish agents that reuse the same wire value", () => {
-    const camber = selectWith("mode", "mode", "read-only", [
+    const amber = selectWith("mode", "mode", "read-only", [
       { value: "read-only", name: "Always ask" },
     ]);
     const codex = selectWith("mode", "mode", "read-only", [
       { value: "read-only", name: "Read-only" },
     ]);
 
-    expect(modeAppearance(camber)).toMatchObject({ category: "normal", icon: "ask" });
+    expect(modeAppearance(amber)).toMatchObject({ category: "normal", icon: "ask" });
     expect(modeAppearance(codex)).toMatchObject({ category: "restricted", icon: "block" });
   });
 
@@ -465,7 +465,7 @@ describe("configValueAppearance", () => {
   });
 
   it("pairs the collaboration modes' plan and build glyphs", () => {
-    const camber = selectWith("agent_mode", "collaboration_mode", "build", [
+    const amber = selectWith("agent_mode", "collaboration_mode", "build", [
       { value: "build", name: "Build" },
       { value: "plan", name: "Plan" },
     ]);
@@ -474,8 +474,8 @@ describe("configValueAppearance", () => {
       { value: "plan", name: "Plan" },
     ]);
 
-    expect(configValueAppearance(camber, "build")).toEqual({ category: null, icon: "code" });
-    expect(configValueAppearance(camber, "plan")).toEqual({ category: "plan", icon: "plan" });
+    expect(configValueAppearance(amber, "build")).toEqual({ category: null, icon: "code" });
+    expect(configValueAppearance(amber, "plan")).toEqual({ category: "plan", icon: "plan" });
     // Codex's non-plan value shares the permission taxonomy's "default" wire
     // value but means "carry out the work", not "prompt on first use".
     expect(configValueAppearance(codex, "default")).toEqual({ category: null, icon: "code" });

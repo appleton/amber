@@ -1,14 +1,15 @@
+import { removeStoredItem, storedItem } from "@amber/lib/storage";
 import type { FederatedProjectTarget } from "./federatedProjects";
 
 const key = (id: string) => "amber:projects-folder:" + id;
 
 export function projectsFolder(hostId: string) {
-  return localStorage.getItem(key(hostId)) || "~/projects";
+  return storedItem(localStorage, key(hostId)) || "~/projects";
 }
 
 export function saveProjectsFolder(hostId: string, value: string) {
   const path = value.trim();
-  if (!path || path === "~/projects") localStorage.removeItem(key(hostId));
+  if (!path || path === "~/projects") removeStoredItem(localStorage, key(hostId));
   else localStorage.setItem(key(hostId), path);
 }
 

@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { ContentBlock } from "@agentclientprotocol/sdk";
-  import { videoMimeType } from "@camber/components/assistant-ui";
-  import { getChips, getPrompt, type ChipNodeAttrs } from "@camber/components/prompt";
-  import { basename } from "@camber/lib/path";
-  import { generateId } from "@camber/lib/string";
+  import { videoMimeType } from "@amber/components/assistant-ui";
+  import { getChips, getPrompt, type ChipNodeAttrs } from "@amber/components/prompt";
+  import { basename } from "@amber/lib/path";
+  import { generateId } from "@amber/lib/string";
   import { onMount } from "svelte";
   import { get } from "svelte/store";
   import MediaThumbnail from "../content/MediaThumbnail.svelte";
@@ -170,12 +170,12 @@
       event.preventDefault();
       void attachFiles(files);
     };
-    events.addEventListener("camber:desktop-client-files", handleClientFiles);
+    events.addEventListener("amber:desktop-client-files", handleClientFiles);
     window.addEventListener("paste", handlePaste, { capture: true });
     window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
     window.addEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);
     return () => {
-      events.removeEventListener("camber:desktop-client-files", handleClientFiles);
+      events.removeEventListener("amber:desktop-client-files", handleClientFiles);
       window.removeEventListener("paste", handlePaste, { capture: true });
       window.removeEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
       window.removeEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);

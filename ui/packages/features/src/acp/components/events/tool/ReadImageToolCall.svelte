@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
+  import Icon from "@amber/components/icon";
+  import { Spinner } from "@amber/components/spinner";
   import Tooltip from "../../ui/Tooltip.svelte";
   import ToolFooter from "../../shared/ToolFooter.svelte";
   import ToolRoot from "../../shared/ToolRoot.svelte";
