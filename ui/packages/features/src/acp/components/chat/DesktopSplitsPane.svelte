@@ -64,7 +64,6 @@
   import DesktopFilesTree from "./DesktopFilesTree.svelte";
   import DesktopDiffPanel from "./DesktopDiffPanel.svelte";
   import DesktopGithubControl from "./DesktopGithubControl.svelte";
-  import DesktopGitHubPanel from "./DesktopGitHubPanel.svelte";
   import type {
     DesktopFileEditSession,
     DesktopFileViewerPanelProps,
@@ -213,10 +212,6 @@
 
   interface FilesCreateOptions {
     rootPath: string;
-  }
-
-  interface GithubCreateOptions {
-    worktreePath: string;
   }
 
   interface FileCreateOptions {
@@ -398,10 +393,6 @@
       }
       if (pendingFileCreateOptions) {
         createFileForTab(targetEntry, controller, tab, pendingFileCreateOptions);
-        return;
-      }
-      if (pendingGithubCreateOptions) {
-        createGithubForTab(targetEntry, controller, tab, pendingGithubCreateOptions);
         return;
       }
       if (pendingDiffCreateOptions) {
@@ -740,7 +731,6 @@
   let pendingTerminalCreateOptions: TerminalCreateOptions | undefined;
   let pendingFilesCreateOptions: FilesCreateOptions | undefined;
   let pendingFileCreateOptions: FileCreateOptions | undefined;
-  let pendingGithubCreateOptions: GithubCreateOptions | undefined;
   let pendingDiffCreateOptions: DiffCreateOptions | undefined;
   let pendingChatId: string | undefined;
   let pendingChatClose:
@@ -764,11 +754,7 @@
       ($appState.environment.isRemote && activeSession?.cwd) ||
       (activeSession?.sessionInfo?.cwd ?? activeSession?.pendingCwd ?? activeSession?.cwd ?? ""),
   );
-  let githubWorktreePath = $derived(filesRootPath);
-  let diffViewDisabledReason = $derived(
-    gitViewDisabledReason(githubWorktreePath || undefined, gitViewAvailability.status),
-  );
-  let changesViewDisabledReason = $derived(
+  let gitDisabledReason = $derived(
     gitViewDisabledReason(filesRootPath || undefined, gitViewAvailability.status),
   );
   // Workspace restoration can bring several visible transcripts back at once.
@@ -914,9 +900,9 @@
     "outline-hidden focus-visible:outline-psx-focus text-psx-icon hover:bg-psx-menu-hover-background flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] focus-visible:outline-2";
 
   $effect(() => {
-    gitViewAvailability.setWorktreePath(githubWorktreePath || undefined);
-    if (githubWorktreePath && hostId !== "local") {
-      return host.retainWorkspace?.(githubWorktreePath);
+    gitViewAvailability.setWorktreePath(filesRootPath || undefined);
+    if (filesRootPath && hostId !== "local") {
+      return host.retainWorkspace?.(filesRootPath);
     }
   });
 
@@ -1157,16 +1143,12 @@
         disabledReason: !filesRootPath ? "No working directory" : undefined,
       },
       diff: {
-        disabled: diffViewDisabledReason !== undefined,
-        disabledReason: diffViewDisabledReason,
+        disabled: gitDisabledReason !== undefined,
+        disabledReason: gitDisabledReason,
       },
       changes: {
-        disabled: changesViewDisabledReason !== undefined,
-        disabledReason: changesViewDisabledReason,
-      },
-      github: {
-        disabled: !githubWorktreePath,
-        disabledReason: !githubWorktreePath ? "No working directory" : undefined,
+        disabled: gitDisabledReason !== undefined,
+        disabledReason: gitDisabledReason,
       },
     });
   });
@@ -2194,14 +2176,6 @@
         }
         return;
       }
-      case "github":
-        setGithubDescriptorForTab(
-          targetEntry,
-          tab.id,
-          terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
-        );
-        controller.updateTab(tab.id, githubTabOptions());
-        return;
       case "file": {
         const options = {
           path: descriptor.path,
@@ -2217,11 +2191,10 @@
       case "diff":
         // Re-opens a fresh diff helper session for the worktree; no
         // relativePath, so the restored view starts at the top instead of
-        // jumping to whichever file was last targeted. Like the github
-        // fallback above, an empty persisted path (shape-only default
-        // layouts) anchors to the current worktree.
+        // jumping to whichever file was last targeted. An empty path in a
+        // default layout anchors to the current worktree.
         setDiffDescriptorForTab(targetEntry, tab.id, {
-          worktreePath: terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
+          worktreePath: terminalWorktreeAnchor || descriptor.worktreePath || filesRootPath,
           openToken: ++diffOpenToken,
         });
         controller.updateTab(tab.id, diffTabOptions());
@@ -2366,7 +2339,7 @@
     const detail = (event as CustomEvent<DesktopOpenChangesViewEventDetail>).detail;
     if ((detail?.hostId ?? "local") !== hostId) return;
     const currentEntry = entry;
-    if (!currentEntry || changesViewDisabledReason) return;
+    if (!currentEntry || gitDisabledReason) return;
 
     const filesTabId = Object.entries(currentEntry.descriptors).find(
       ([, descriptor]) => descriptor.kind === "files",
@@ -2490,21 +2463,15 @@
       case "files":
         return createDesktopFilesTab(target.surface, target.paneId);
       case "diff":
-        if (diffViewDisabledReason) return false;
-        return openDesktopDiffTab(
-          { worktreePath: githubWorktreePath },
-          target.surface,
-          target.paneId,
-        );
+        if (gitDisabledReason) return false;
+        return openDesktopDiffTab({ worktreePath: filesRootPath }, target.surface, target.paneId);
       case "review":
       case "changes":
-        if (changesViewDisabledReason) return false;
+        if (gitDisabledReason) return false;
         // Legacy kinds: the review/Changes panels are gone; the file tree's
         // changes view is the review surface now.
         requestDesktopChangesView(filesRootPath || undefined, hostId);
         return true;
-      case "github":
-        return createDesktopGithubTab(target.surface, target.paneId);
       case "terminal":
       default:
         return createDesktopTerminalTab(target.surface, target.paneId);
@@ -3051,75 +3018,6 @@
     };
   }
 
-  function githubTabOptions(): Pick<Tab, "title" | "icon"> {
-    return { title: "GitHub", icon: "github" };
-  }
-
-  function setGithubDescriptorForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    worktreePath: string,
-  ) {
-    setDescriptor(targetEntry, tabId, { kind: "github", worktreePath });
-  }
-
-  // Opens the GitHub PR panel for the active worktree. Uses githubWorktreePath
-  // (not filesRootPath) so it works without a loaded ACP session.
-  function createDesktopGithubTab(
-    surface: DesktopSplitSurface = activeSurface,
-    paneId?: PaneID,
-  ): boolean {
-    const currentEntry = entry;
-    if (!currentEntry || !githubWorktreePath) return false;
-    const controller = controllerForSurface(currentEntry, surface);
-    return Boolean(
-      createGithubTab(currentEntry, controller, { worktreePath: githubWorktreePath }, paneId),
-    );
-  }
-
-  // Mirrors createFilesTab: the pending marker lets didCreateTab route the new
-  // tab to GitHub instead of falling through to its terminal default (which
-  // would mislabel the tab "Terminal" and spawn a stray terminal).
-  function createGithubTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    options: GithubCreateOptions,
-    paneId?: PaneID,
-  ): TabID | undefined {
-    pendingGithubCreateOptions = options;
-    try {
-      const tabId = controller.createTab({ ...githubTabOptions(), inPane: paneId });
-      if (tabId) {
-        setGithubDescriptorForTab(targetEntry, tabId, options.worktreePath);
-        controller.selectTab(tabId);
-      }
-      return tabId;
-    } finally {
-      pendingGithubCreateOptions = undefined;
-    }
-  }
-
-  function createGithubForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-    options: GithubCreateOptions,
-  ) {
-    setGithubDescriptorForTab(targetEntry, tab.id, options.worktreePath);
-    controller.updateTab(tab.id, githubTabOptions());
-  }
-
-  function updateGithubTabTitle(tabId: TabID, title: string): void {
-    const currentEntry = entry;
-    if (!currentEntry) return;
-    const descriptor = currentEntry.descriptors[tabId];
-    if (descriptor?.kind !== "github") return;
-    controllerForTab(currentEntry, tabId)?.updateTab(tabId, {
-      title,
-      icon: "github",
-    });
-  }
-
   // Persisted legacy review/Changes tabs restore as a files tab pre-set to
   // its git changes view (the worktree pref is seeded before the tree
   // mounts), so old layouts land on the new review surface.
@@ -3131,7 +3029,7 @@
   ) {
     // Prefer the worktree the tab was persisted with — the session's own
     // roots may not have resolved yet when layouts hydrate.
-    const rootPath = persistedWorktreePath || filesRootPath || githubWorktreePath;
+    const rootPath = persistedWorktreePath || filesRootPath;
     if (rootPath) {
       writeDesktopFilesTreePrefs(
         rootPath,
@@ -3304,7 +3202,7 @@
     const currentEntry = entry;
     const worktreePath = detail?.worktreePath?.trim();
     const relativePath = detail?.relativePath?.trim();
-    if (!currentEntry || !worktreePath || diffViewDisabledReason) return false;
+    if (!currentEntry || !worktreePath || gitDisabledReason) return false;
 
     const options: DiffCreateOptions = {
       worktreePath,
@@ -3498,18 +3396,6 @@
         return tabId;
       } finally {
         pendingFilesCreateOptions = undefined;
-      }
-    } else if (closedTab.descriptor.kind === "github") {
-      const opts = { worktreePath: closedTab.descriptor.worktreePath };
-      pendingGithubCreateOptions = opts;
-      try {
-        const tabId = createTab(tabOptions);
-        if (tabId) {
-          setGithubDescriptorForTab(targetEntry, tabId, opts.worktreePath);
-        }
-        return tabId;
-      } finally {
-        pendingGithubCreateOptions = undefined;
       }
     } else if (closedTab.descriptor.kind === "file") {
       const opts = {
@@ -4042,12 +3928,6 @@
         rootPath: descriptor.rootPath || filesRootPath,
       };
     }
-    if (descriptor?.kind === "github") {
-      return {
-        kind: "github",
-        worktreePath: descriptor.worktreePath || filesRootPath,
-      };
-    }
     if (descriptor?.kind === "file") {
       return {
         kind: "file",
@@ -4496,20 +4376,10 @@
       {
         label: "Review Diff",
         icon: "diff",
-        disabled: diffViewDisabledReason !== undefined,
-        disabledReason: diffViewDisabledReason,
+        disabled: gitDisabledReason !== undefined,
+        disabledReason: gitDisabledReason,
         onSelect: () => {
-          openDesktopDiffTab({ worktreePath: githubWorktreePath }, surface, paneId);
-        },
-      },
-      {
-        label: "GitHub",
-        icon: "github",
-        disabled: !githubWorktreePath,
-        disabledReason: "No working directory",
-        onSelect: () => {
-          activeSurface = surface;
-          createDesktopGithubTab(surface, paneId);
+          openDesktopDiffTab({ worktreePath: filesRootPath }, surface, paneId);
         },
       },
     ];
@@ -4540,8 +4410,6 @@
     <Icon name="terminal" size={14} class="opacity-80" aria-hidden="true" />
   {:else if descriptor?.kind === "files"}
     <Icon name="folder-open" size={14} class="opacity-80" aria-hidden="true" />
-  {:else if descriptor?.kind === "github"}
-    <Icon name="github" size={14} class="opacity-80" aria-hidden="true" />
   {:else if descriptor?.kind === "diff"}
     <Icon name="diff" size={14} class="opacity-80" aria-hidden="true" />
   {:else if descriptor?.kind === "file"}
@@ -4728,6 +4596,8 @@
           sessions={workspaceSessions}
           archive={workspaceArchive}
           restore={(row) => conversations.restoreConversation(workspacePathFor(row), row)}
+          git={gitViewAvailability.status}
+          reviewDiff={() => openDesktopDiffTab({ worktreePath: filesRootPath }, surface, paneId)}
           open={(id) => entry && selectWorkspaceChat(entry, id)}
           create={newWorkspaceChat}
         />
@@ -4795,12 +4665,6 @@
             (surface === "rightSidebar" && rightSidebarVisible) ||
             (surface === "bottomPanel" && bottomPanelVisible))}
         openTerminal={(cwd) => openTerminalFromFilesTree(surface, paneId, cwd)}
-      />
-    {:else if descriptor?.kind === "github"}
-      <DesktopGitHubPanel
-        worktreePath={descriptor?.worktreePath ?? ""}
-        {focusToken}
-        onTitleChange={(title) => updateGithubTabTitle(tabId, title)}
       />
     {:else if descriptor?.kind === "diff"}
       {@const request = diffRequestForTab(tabId, descriptor)}

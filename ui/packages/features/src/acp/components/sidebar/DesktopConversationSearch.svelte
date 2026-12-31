@@ -193,13 +193,6 @@
     //   icon: "review",
     //   aliases: ["task", "diff"],
     // },
-    {
-      kind: "github",
-      label: "GitHub",
-      detail: "Pull-request status and checks",
-      icon: "github",
-      aliases: ["pr", "pull request", "git"],
-    },
   ];
 
   let search = $state("");

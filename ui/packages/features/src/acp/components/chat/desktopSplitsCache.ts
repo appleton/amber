@@ -65,10 +65,6 @@ export type DesktopTabDescriptor =
       rootPath: string;
     }
   | {
-      kind: "github";
-      worktreePath: string;
-    }
-  | {
       kind: "file";
       previewHtml?: boolean;
       path: string;
@@ -121,10 +117,6 @@ export type RestorableDesktopTabDescriptor =
   | {
       kind: "files";
       rootPath: string;
-    }
-  | {
-      kind: "github";
-      worktreePath: string;
     }
   | {
       kind: "file";

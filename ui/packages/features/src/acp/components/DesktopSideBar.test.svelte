@@ -95,6 +95,7 @@
         path={home.path}
         openFiles={noop}
         openTerminal={noop}
+        reviewDiff={noop}
         archive={[]}
         restore={async () => undefined}
         {actions}

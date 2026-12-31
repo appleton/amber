@@ -1,10 +1,5 @@
 <script lang="ts">
   import WorkspaceStatus from "./WorkspaceStatus.svelte";
-  import { getHostScope } from "../../hostScope";
-  import {
-    loadWorkspaceChanges,
-    workspaceChanges,
-  } from "../../features/DesktopGitChangesState.svelte";
   import Icon from "@camber/components/icon";
   import Kbd from "@camber/components/kbd";
   import { Spinner } from "@camber/components/spinner";
@@ -71,13 +66,6 @@
   );
   const workspaceLabel = $derived(branchChange?.name ?? workspaceTitle(worktree, githubStatus));
   const heading = $derived(workspaceHeading(workspaceLabel, host?.name));
-  const local = getHostScope();
-  const api = $derived(host ? model?.runtimes.get(host.id)?.host.api : local.api);
-  const changes = $derived(api && workspaceChanges(api, worktree.path));
-  $effect(() => {
-    if (api && !offline && !worktreeBlocked && !changes && githubStatus?.isRepo !== false)
-      void loadWorkspaceChanges(api, worktree.path);
-  });
   const displayHost = $derived(host ?? (showHost ? localHost : undefined));
   const worktreeBusy = $derived(worktree.busy);
   const worktreeBlocked = $derived(workspaceBlocked(worktree));
@@ -248,15 +236,6 @@
         {/if}
       </span>
       <span class="truncate">{displayHost.name}</span>
-    {/if}
-    {#if changes && (changes.additions || changes.deletions)}
-      <span class={["ml-auto flex shrink-0 tabular-nums", displayHost ? "gap-0.5" : "gap-1"]}>
-        {#if changes.additions}<span class="text-psx-diff-insert-foreground"
-            >+{changes.additions}</span
-          >{/if}
-        {#if changes.deletions}<span class="text-psx-error-foreground">−{changes.deletions}</span
-          >{/if}
-      </span>
     {/if}
   </div>
 </div>

@@ -81,10 +81,6 @@ export type PersistedDesktopTabDescriptor =
       viewMode?: "tree" | "changes";
     }
   | {
-      kind: "github";
-      worktreePath: string;
-    }
-  | {
       /**
        * Legacy: the standalone Changes panel is gone. Still parsed so old
        * layouts load; restore turns these into a files tab in changes view.
@@ -399,11 +395,6 @@ function persistedDescriptorForDesktopTab(
         // layout saved while reviewing changes restores in changes mode.
         viewMode: readDesktopFilesTreePrefs(descriptor.rootPath)?.viewMode,
       };
-    case "github":
-      return {
-        kind: "github",
-        worktreePath: descriptor.worktreePath,
-      };
     case "file":
       return {
         kind: "file",
@@ -513,7 +504,10 @@ function normalizeDesktopLayout(value: unknown): PersistedDesktopLayout | undefi
     bottomPanelVisible: value.bottomPanelVisible === true,
     activeSurface,
     lastChatTab: typeof value.lastChatTab === "string" ? value.lastChatTab : undefined,
-    lastFocusedTab: typeof value.lastFocusedTab === "string" ? value.lastFocusedTab : undefined,
+    lastFocusedTab:
+      typeof value.lastFocusedTab === "string" && !unsupportedTabIds.has(value.lastFocusedTab)
+        ? value.lastFocusedTab
+        : undefined,
   };
 }
 
@@ -535,7 +529,10 @@ function normalizePersistedDescriptors(
 
   const descriptors: Record<TabID, PersistedDesktopTabDescriptor> = {};
   for (const [tabId, descriptor] of Object.entries(value)) {
-    if (isRecord(descriptor) && descriptor.kind === "trajectory") {
+    if (
+      isRecord(descriptor) &&
+      (descriptor.kind === "trajectory" || descriptor.kind === "github")
+    ) {
       unsupportedTabIds.add(tabId);
       continue;
     }
@@ -597,10 +594,6 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
         viewMode:
           value.viewMode === "changes" || value.viewMode === "tree" ? value.viewMode : undefined,
       };
-    case "github":
-      return typeof value.worktreePath === "string"
-        ? { kind: "github", worktreePath: value.worktreePath }
-        : undefined;
     case "changes":
       return typeof value.worktreePath === "string"
         ? { kind: "changes", worktreePath: value.worktreePath }

@@ -758,15 +758,7 @@
     left: DesktopNewTabAvailability,
     right: DesktopNewTabAvailability,
   ): boolean {
-    for (const kind of [
-      "chat",
-      "terminal",
-      "files",
-      "diff",
-      "review",
-      "github",
-      "changes",
-    ] as const) {
+    for (const kind of ["chat", "terminal", "files", "diff", "review", "changes"] as const) {
       const leftState = left[kind];
       const rightState = right[kind];
       if (leftState?.disabled !== rightState?.disabled) return false;

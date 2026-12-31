@@ -101,6 +101,37 @@ describe("desktop layout persistence", () => {
     expect(template.lastChatTab).toBeUndefined();
   });
 
+  it("removes a selected legacy GitHub tab without losing the rest of the layout", () => {
+    const entry = createEntry("project");
+    const chat = entry.mainController.allTabIds[0]!;
+    const github = entry.mainController.createTab("GitHub")!;
+    entry.mainController.selectTab(github);
+    const layout = {
+      version: 1,
+      surfaces: {
+        main: entry.mainController.serializeState(),
+        rightSidebar: entry.rightSidebarController.serializeState(),
+        bottomPanel: entry.bottomPanelController.serializeState(),
+      },
+      descriptors: {
+        [chat]: { kind: "chat" },
+        [github]: { kind: "github", worktreePath: "/repo" },
+      },
+      lastFocusedTab: github,
+    };
+    window.localStorage.setItem(
+      "camber.desktop.layouts.v1",
+      JSON.stringify({ version: 1, defaultLayout: layout }),
+    );
+
+    const restored = readStoredDefaultDesktopLayout()!;
+    expect(restored.descriptors).toEqual({ [chat]: { kind: "chat" } });
+    expect(restored.lastFocusedTab).toBeUndefined();
+    expect(restored.surfaces.main.rootNode).toMatchObject({
+      pane: { selectedTabId: chat, tabs: [{ id: chat }] },
+    });
+  });
+
   it("captures restorable descriptors without live terminal or file preview state", () => {
     const entry = createEntry("conversation-1");
     const chatTabId = entry.mainController.allTabIds[0]!;

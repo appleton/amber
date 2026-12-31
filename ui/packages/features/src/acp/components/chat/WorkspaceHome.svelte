@@ -25,6 +25,7 @@
 
 <script lang="ts">
   import Icon from "@camber/components/icon";
+  import type { GitStatusOutput } from "@camber/helperapi";
   import { SvelteSet } from "svelte/reactivity";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { InfoMessageType } from "@camber/rpc";
@@ -38,6 +39,7 @@
   import ConversationRow from "../sidebar/ConversationRow.svelte";
   import ConversationTime from "../sidebar/ConversationTime.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
+  import WorkspaceGitSummary from "./WorkspaceGitSummary.svelte";
   import {
     effortDisplayName,
     effortValueName,
@@ -64,6 +66,8 @@
     sessions,
     archive,
     restore,
+    git,
+    reviewDiff,
     open,
     create,
   }: {
@@ -76,6 +80,8 @@
     sessions: ACPConversationSummary[];
     archive: ACPConversationSummary[];
     restore: (session: ACPConversationSummary) => Promise<ACPConversationSummary | undefined>;
+    git?: GitStatusOutput;
+    reviewDiff: () => void;
     open: (id: string) => void;
     create: () => void;
   } = $props();
@@ -194,7 +200,7 @@
 
 <div class="workspace-home **:cursor-default h-full w-full cursor-default overflow-y-auto">
   <section
-    class="text-psx-foreground-primary mx-auto flex max-w-[680px] flex-col px-6 py-10"
+    class="text-psx-foreground-primary mx-auto flex max-w-[760px] flex-col px-6 py-10"
     aria-label="Workspace home"
   >
     <header class="flex items-center gap-3">
@@ -256,6 +262,7 @@
         </div>
       </div>
     </header>
+    <WorkspaceGitSummary {path} {git} pr={actions?.githubStatus} {reviewDiff} {iconStyle} />
     <div class="border-psx-border mb-2 mt-7 flex items-center justify-between gap-2 border-b pb-2">
       <h2 class="text-[14px] font-medium">Conversations</h2>
       <button

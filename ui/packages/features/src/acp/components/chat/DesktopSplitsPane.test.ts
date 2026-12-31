@@ -145,7 +145,6 @@ describe("DesktopSplitsPane subagent tabs", () => {
         { label: "Terminal" },
         { label: "Files" },
         { label: "Review Diff" },
-        { label: "GitHub" },
       ]);
       expect(nativeMenu.mock.calls[0]?.[2]).toMatchObject({
         standardItems: true,
