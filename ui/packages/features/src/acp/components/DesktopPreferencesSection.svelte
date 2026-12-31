@@ -7,6 +7,7 @@
   import { desktopUpdate } from "../desktopUpdate";
   import { rpc, type RPCClient } from "../hostRpc";
   import type { DesktopEditorLineWrap } from "./chat/desktopFileViewerPanel";
+  import { desktopPanelFocus } from "./chat/desktopPanelFocus";
   import DesktopAppIconSelect, { type AppIconVariant } from "./DesktopAppIconSelect.svelte";
   import DesktopDefaultLayoutSection from "./DesktopDefaultLayoutSection.svelte";
   import DesktopFileOpenerSelect, {
@@ -1013,6 +1014,22 @@
 <SettingsSection title="Appearance">
   <div class="flex flex-col items-start gap-2 px-3 pb-3 pt-3">
     <DesktopThemeToggle bind:value={themePreference} disabled={loading} />
+    <div class="border-psx-border mt-1 flex w-full flex-col gap-1 border-t pt-3">
+      <div class="flex items-center gap-2">
+        <Switch
+          id="desktop-panel-outline-switch"
+          checked={$desktopPanelFocus === "outline"}
+          onCheckedChange={(enabled) => desktopPanelFocus.set(enabled ? "outline" : "fade")}
+          aria-describedby="desktop-panel-outline-description"
+        />
+        <label class="cursor-pointer text-[13px]/[18px]" for="desktop-panel-outline-switch">
+          Outline the active panel
+        </label>
+      </div>
+      <span id="desktop-panel-outline-description" class="text-psx-foreground-secondary text-xs">
+        Show a blue outline around the active panel and keep other panels at full brightness.
+      </span>
+    </div>
     {#if isAppleUser()}
       <div class="border-psx-border mt-1 w-full border-t pt-3">
         <div class="flex items-center gap-2">

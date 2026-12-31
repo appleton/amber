@@ -51,6 +51,27 @@ afterEach(() => {
 });
 
 describe("DesktopPreferencesSection", () => {
+  it("defaults to fading panels and remembers the outline option across settings visits", async () => {
+    initializeStatefulModule(async () => desktopSettings("stable"));
+    const key = "camber.desktop.panelFocus";
+    const toggle = () => screen.getByRole("switch", { name: "Outline the active panel" });
+    localStorage.removeItem(key);
+    try {
+      const view = render(DesktopPreferencesSection);
+      expect(toggle()).not.toBeChecked();
+      await fireEvent.click(toggle());
+      expect(localStorage.getItem(key)).toBe("outline");
+      view.unmount();
+
+      render(DesktopPreferencesSection);
+      expect(toggle()).toBeChecked();
+      await fireEvent.click(toggle());
+      expect(localStorage.getItem(key)).toBe("fade");
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
   it("offers the two Amber icons and restores the saved choice", async () => {
     const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
     try {

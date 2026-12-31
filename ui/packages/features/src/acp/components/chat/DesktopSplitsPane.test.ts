@@ -6,6 +6,7 @@ import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
 import type { SessionEvent } from "../../types";
 import { writeDesktopFilesTreePrefs } from "./desktopFilesTreePrefs";
+import { desktopPanelFocus } from "./desktopPanelFocus";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
 import Harness from "./DesktopSplitsPane.test.svelte";
 
@@ -77,6 +78,24 @@ describe("DesktopSplitsPane subagent tabs", () => {
       }),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
+  });
+
+  it("updates the panel focus style without replacing the split layout", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const view = render(Harness, { props: { events: [], splitsCache } });
+    const frame = view.container.querySelector(".desktop-splits-frame")!;
+    const controller = splitsCache.get("conversation-test")!.mainController;
+    controller.splitPane({ orientation: "horizontal", withTab: false });
+    const panes = () => frame.querySelectorAll('[data-desktop-surface="main"] .splits-pane');
+    await waitFor(() => expect(panes()).toHaveLength(2));
+    const original = panes();
+    expect(frame).toHaveAttribute("data-panel-focus", "fade");
+    desktopPanelFocus.set("outline");
+    await waitFor(() => expect(frame).toHaveAttribute("data-panel-focus", "outline"));
+    expect(panes()[0]).toBe(original[0]);
+    expect(panes()[1]).toBe(original[1]);
+    desktopPanelFocus.set("fade");
+    await waitFor(() => expect(frame).toHaveAttribute("data-panel-focus", "fade"));
   });
 
   it("offers only closed workspace conversations in the native tab menu and opens the selection", async () => {

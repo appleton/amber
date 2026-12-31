@@ -33,6 +33,7 @@
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
   import { desktopPanelCorners } from "../../desktopPanelCorners";
+  import { desktopPanelFocus } from "./desktopPanelFocus";
   import { desktopUpdate } from "../../desktopUpdate";
   import { getContextRepoContext } from "../../../context";
   import { shortcutHint } from "../../../keybindings";
@@ -4712,7 +4713,11 @@
 <div class={["desktop-splits-panel", sidebarCollapsed ? "desktop-splits-panel--no-border" : ""]}>
   <div class="desktop-main-panel-top-drag-region" data-tauri-drag-region="deep"></div>
 
-  <div bind:this={desktopSplitsFrameElement} class="desktop-splits-frame">
+  <div
+    bind:this={desktopSplitsFrameElement}
+    class="desktop-splits-frame"
+    data-panel-focus={$desktopPanelFocus}
+  >
     {#if entry}
       <!-- Keyed on the entry so a layout-key switch tears the old tabs' content
            down as a unit: without the boundary, mounted content can observe the
@@ -5686,10 +5691,28 @@
     --splits-pane-shape-border-width: 1px;
   }
 
-  .desktop-splits-frame
+  .desktop-splits-frame[data-panel-focus="outline"] {
+    --splits-unfocused-tab-filter: none;
+  }
+
+  /* Count only visible panels. A zoomed split renders a single pane slot. */
+  .desktop-splits-frame[data-panel-focus="outline"]:has(
+      .desktop-bottom-panel-surface--visible,
+      .desktop-right-sidebar-surface--visible,
+      .desktop-splits-main-surface :global(.splits-pane-slot + .splits-pane-slot)
+    )
+    [data-desktop-surface-active="true"]
+    :global(.splits-pane:has(.splits-tab-bar-focused)) {
+    /* The rim clips the inner half of the stroke, leaving a 1px outline. */
+    --splits-pane-shape-border-color: #007aff;
+    --splits-pane-shape-border-width: 2px;
+    --splits-pane-shape-edge-stroke-color: transparent;
+  }
+
+  .desktop-splits-frame[data-panel-focus="fade"]
     [data-desktop-surface]:not([data-desktop-surface-active="true"])
     :global(.splits-pane),
-  .desktop-splits-frame
+  .desktop-splits-frame[data-panel-focus="fade"]
     [data-desktop-surface-active="true"]
     :global(.splits-pane:not(:has(.splits-tab-bar-focused))) {
     --desktop-splits-pane-content-opacity: var(--desktop-splits-inactive-pane-content-opacity);

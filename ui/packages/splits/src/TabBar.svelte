@@ -1152,7 +1152,7 @@
 
   .splits-tab-bar:not(.splits-tab-bar-focused) .splits-tabs-frame,
   .splits-tab-bar:not(.splits-tab-bar-focused) .splits-tab-actions > .splits-icon-button {
-    filter: saturate(0);
+    filter: var(--splits-unfocused-tab-filter, saturate(0));
   }
 
   .splits-tabs-frame {
