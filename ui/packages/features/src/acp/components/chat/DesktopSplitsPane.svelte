@@ -2463,7 +2463,7 @@
 
     switch (kind) {
       case "chat":
-        newWorkspaceChat();
+        void newWorkspaceChat(target.surface, target.paneId);
         return true;
       case "files":
         return createDesktopFilesTab(target.surface, target.paneId);
@@ -3755,11 +3755,26 @@
     return found;
   }
 
-  function newWorkspaceChat() {
+  let pendingDraftPane:
+    | { entry: DesktopSplitsEntry; surface: DesktopSplitSurface; paneId: PaneID }
+    | undefined;
+
+  async function newWorkspaceChat(surface: DesktopSplitSurface, paneId: PaneID) {
     const target = entry;
-    const draft = target && workspaceDraftTab(target, activeConversationId);
-    if (target && draft) focusWorkspaceTab(target, draft);
-    else void onNewWorkspaceDraft();
+    if (!target) return;
+    const draft = workspaceDraftTab(target, activeConversationId);
+    if (draft) return focusWorkspaceTab(target, draft);
+
+    // The runtime activates the draft asynchronously. Remember where the user
+    // requested it until the active conversation effect has opened its tab.
+    const placement = { entry: target, surface, paneId };
+    pendingDraftPane = placement;
+    try {
+      await onNewWorkspaceDraft();
+      await tick();
+    } finally {
+      if (pendingDraftPane === placement) pendingDraftPane = undefined;
+    }
   }
 
   function chatTabFor(target: DesktopSplitsEntry, id: string) {
@@ -3875,7 +3890,17 @@
         return;
       }
       if (tab && !requested && target.lastFocusedTab === tab) return;
-      openWorkspaceChat(target, id);
+      const placement = pendingDraftPane;
+      pendingDraftPane = undefined;
+      if (
+        placement?.entry === target &&
+        isDraft(id) &&
+        controllerForSurface(target, placement.surface).allPaneIds.includes(placement.paneId)
+      ) {
+        openWorkspaceChat(target, id, placement);
+      } else {
+        openWorkspaceChat(target, id);
+      }
     });
   });
 
@@ -4372,7 +4397,7 @@
       {
         label: "New conversation",
         icon: "new",
-        onSelect: newWorkspaceChat,
+        onSelect: () => newWorkspaceChat(surface, paneId),
       },
       {
         label: "Terminal",
@@ -4616,7 +4641,7 @@
             if (background) openWorkspaceChat(entry, id, { surface, paneId, background });
             else selectWorkspaceChat(entry, id, surface, paneId);
           }}
-          create={newWorkspaceChat}
+          create={() => newWorkspaceChat(surface, paneId)}
         />
       {/if}
     {:else if descriptor?.kind === "chat"}

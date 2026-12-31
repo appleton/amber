@@ -1,5 +1,6 @@
 import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { get, writable } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { appState } from "../../hostAdapter";
@@ -186,6 +187,58 @@ describe("DesktopSplitsPane subagent tabs", () => {
       appState.set(previous);
     }
   });
+
+  it.each(["mainController", "rightSidebarController"] as const)(
+    "opens a new conversation in the pane whose new tab button was clicked in %s",
+    async (surface) => {
+      const previous = get(appState);
+      try {
+        appState.set({
+          ...previous,
+          environment: {
+            ...previous.environment,
+            assistantHost: "desktop",
+            operatingSystem: "darwin",
+          },
+        });
+        const splitsCache = new DesktopSplitsCache();
+        const onNewWorkspaceDraft = vi.fn();
+        const view = render(Harness, {
+          props: { events: [], splitsCache, draftIds: ["draft"], onNewWorkspaceDraft },
+        });
+        const entry = splitsCache.get("conversation-test")!;
+        const main = entry.mainController;
+        const first = main.allPaneIds[0]!;
+        const destination = entry[surface];
+        const second =
+          destination === main
+            ? main.splitPane({ orientation: "horizontal", withTab: false })!
+            : destination.allPaneIds[0]!;
+        if (destination === main) main.moveTab(main.allTabIds[1]!, first, second);
+        else await view.rerender({ showFiles: true });
+        main.focusPane(first);
+        const home = main.selectedTab(first)!.id;
+        await tick();
+        const pane = view.container.querySelector<HTMLElement>(`[data-pane-id="${second}"]`)!;
+        nativeMenu.mockResolvedValueOnce("0");
+        onNewWorkspaceDraft.mockImplementation(async () => {
+          main.focusPane(first);
+          await view.rerender({ activeConversationId: "draft" });
+        });
+        await fireEvent.click(within(pane).getByRole("button", { name: "New tab" }));
+        await waitFor(() =>
+          expect(entry.descriptors[destination.selectedTab(second)!.id]).toEqual({
+            kind: "chat",
+            conversationId: "draft",
+          }),
+        );
+        expect(main.selectedTab(first)?.id).toBe(home);
+        expect(destination.focusedPaneId).toBe(second);
+      } finally {
+        appState.set(previous);
+      }
+    },
+  );
 
   it("closes the final chat without creating a draft and keeps Home open", async () => {
     const splitsCache = new DesktopSplitsCache();
