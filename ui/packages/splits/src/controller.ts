@@ -393,7 +393,12 @@ export class SplitsController {
     }
 
     const insertIndex = this.newTabInsertionIndex(targetPane);
-    insertTab(targetPane, tab, insertIndex);
+    insertTab(
+      targetPane,
+      tab,
+      insertIndex,
+      tabOptions.select !== false || !targetPane.selectedTabId,
+    );
 
     this.emit();
     this.delegate?.didCreateTab?.(this, cloneTab(tab), targetPaneId);

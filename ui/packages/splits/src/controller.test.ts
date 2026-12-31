@@ -35,6 +35,19 @@ describe("SplitsController", () => {
     });
   });
 
+  it("can create a background tab without publishing a selection change", () => {
+    const controller = new SplitsController();
+    const pane = controller.focusedPaneId!;
+    const original = controller.selectedTab(pane)!.id;
+    const selections: (string | undefined)[] = [];
+    controller.subscribe(() => selections.push(controller.selectedTab(pane)?.id));
+    const background = controller.createTab("Background", { select: false })!;
+    expect(controller.allTabIds).toEqual([original, background]);
+    expect(selections).toEqual([original, original]);
+    expect(controller.selectTab(background)).toBe(true);
+    expect(controller.selectedTab(pane)?.id).toBe(background);
+  });
+
   it("creates, retrieves, updates, selects, and closes tabs", () => {
     const controller = new SplitsController();
 

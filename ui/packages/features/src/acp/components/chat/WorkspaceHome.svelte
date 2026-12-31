@@ -82,7 +82,7 @@
     restore: (session: ACPConversationSummary) => Promise<ACPConversationSummary | undefined>;
     git?: GitStatusOutput;
     reviewDiff: () => void;
-    open: (id: string) => void;
+    open: (id: string, background: boolean) => void;
     create: () => void;
   } = $props();
   const { appState, rpc } = getHostScope();
@@ -291,7 +291,7 @@
             working={row.working}
             waitingForUser={row.waitingForUser}
             unread={row.unread}
-            onOpen={() => open(session.id)}
+            onOpen={(event) => open(session.id, event.metaKey)}
             onArchive={(event) => actions?.archive(session, event)}
             onArchiveNow={(event) => actions?.archive(session, event, true)}
             onContextMenu={(event) => actions?.contextMenu(session, event)}

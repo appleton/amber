@@ -3971,6 +3971,82 @@ Workspace: \`/tmp/project-a\`
     expect(screen.queryByPlaceholderText("Search archived chats")).toBeNull();
   });
 
+  it("opens Home conversations in the background on Cmd-click and selects on a plain click", async () => {
+    const cwd = "/tmp/project-a";
+    const repositories = new TestRepositories({
+      projects: [project(cwd)],
+      conversations: [
+        conversationSummary("first", cwd, "Background chat"),
+        conversationSummary("second", cwd, "Another chat"),
+      ],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: cwd, isEditorFocused: true }),
+    });
+    await openHome();
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const row = await home.findByText("Background chat");
+    const tab = () => screen.getByRole("tab", { name: "Background chat" });
+    expect(screen.queryByRole("tab", { name: "Background chat" })).toBeNull();
+    await fireEvent.click(row, { metaKey: true });
+    expect(tab()).toHaveAttribute("aria-selected", "false");
+    await fireEvent.click(row, { metaKey: true });
+    await fireEvent.click(home.getByText("Another chat"), { metaKey: true });
+    expect(tab()).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Another chat" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    expect(screen.getByRole("tab", { name: "Workspace home" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(repositories.acpRepo.clearUnread).not.toHaveBeenCalledWith("first", "poolside");
+    expect(repositories.acpRepo.clearUnread).not.toHaveBeenCalledWith("second", "poolside");
+
+    await fireEvent.click(row);
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("first"));
+    expect(tab()).toHaveAttribute("aria-selected", "true");
+    expect(repositories.acpRepo.clearUnread).toHaveBeenCalledWith("first", "poolside");
+
+    await fireEvent.click(screen.getByRole("tab", { name: "Another chat" }));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("second"));
+  });
+
+  it("keeps the current draft when Cmd-clicking a saved draft on Home", async () => {
+    const cwd = "/tmp/project-a";
+    const repositories = new TestRepositories({
+      projects: [project(cwd)],
+      conversations: [
+        conversationSummary("saved", cwd, "Saved draft", {
+          sessionId: null,
+          draftPromptPresent: true,
+        }),
+      ],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: cwd }),
+    });
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("conversation-local"));
+    const draft = screen.getByRole("tab", { name: "New conversation" });
+    await openHome();
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    await fireEvent.click(await home.findByText("Saved draft"), { metaKey: true });
+    expect(screen.getByRole("tab", { name: "Saved draft" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    expect(draft).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace home" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await fireEvent.click(draft);
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("conversation-local"));
+  });
+
   it("does not clear unread when selecting a conversation from Home while unfocused", async () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],

@@ -36,7 +36,7 @@
     unread?: boolean;
     // ⌘1–9 hint shown in place of the time column while ⌘ is held.
     shortcutHint?: string;
-    onOpen: () => void | Promise<void>;
+    onOpen: (event: MouseEvent) => void | Promise<void>;
     onArchive?: (event: MouseEvent) => void | Promise<void>;
     onArchiveNow?: (event: MouseEvent) => void | Promise<void>;
     onContextMenu?: (event: MouseEvent) => void;
@@ -190,7 +190,7 @@
           : title
         : `${title} - ${agentName}`}
       {disabled}
-      onclick={() => onOpen()}
+      onclick={onOpen}
       onauxclick={(event) => {
         if (event.button === 1) onArchiveNow?.(event);
       }}

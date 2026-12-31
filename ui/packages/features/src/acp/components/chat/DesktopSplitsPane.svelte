@@ -764,8 +764,8 @@
     const current = entry;
     if (!current || current.cacheKey !== layoutKey) return;
     selectionRevision;
-    // Older layouts can contain multiple unsent chats. Keep the selected
-    // draft, leaving the others available from the conversation list.
+    // Deduplicate empty drafts from older layouts. Saved drafts can have
+    // their own tabs when opened in the background from Home.
     const draft = workspaceDraftTab(current, activeConversationId);
     for (const [tabId, d] of Object.entries(descriptors)) {
       if ((d.kind !== "chat" && d.kind !== "subagent-chat") || !d.conversationId) continue;
@@ -779,7 +779,11 @@
       if (
         d.conversationId !== activeConversationId &&
         (!belongsToWorkspace(current.cacheKey, d.conversationId) ||
-          (draft && draft !== tabId && d.kind === "chat" && isDraft(d.conversationId)))
+          (draft &&
+            draft !== tabId &&
+            d.kind === "chat" &&
+            isDraft(d.conversationId) &&
+            !(row && isListedWorkspaceConversation(row))))
       ) {
         untrack(() => controller?.closeTab(tabId, undefined, "cleanup"));
         continue;
@@ -3780,7 +3784,7 @@
     surface?: DesktopSplitSurface,
     paneId?: PaneID,
   ) {
-    openWorkspaceChat(target, id, surface, paneId);
+    openWorkspaceChat(target, id, { surface, paneId });
     if (!activeConversationId) onActiveConversationIdChange?.(id);
     const row = chatSummary(id);
     if (windowFocused && row?.sessionId) {
@@ -3792,12 +3796,19 @@
   function openWorkspaceChat(
     target: DesktopSplitsEntry,
     id: string,
-    surface: DesktopSplitSurface = "main",
-    paneId?: PaneID,
+    {
+      surface = "main",
+      paneId,
+      background = false,
+    }: {
+      surface?: DesktopSplitSurface;
+      paneId?: PaneID;
+      background?: boolean;
+    } = {},
   ) {
     let tabId = chatTabFor(target, id);
-    if (!tabId) {
-      // Selecting a different saved draft reuses the draft slot in its split.
+    if (!tabId && !background) {
+      // Only a foreground selection may replace an existing draft.
       tabId =
         (isDraft(id) && workspaceDraftTab(target)) ||
         Object.keys(target.descriptors).find((key) => {
@@ -3805,21 +3816,22 @@
           return d?.kind === "chat" && !d.conversationId;
         });
       if (tabId) setDescriptor(target, tabId, { kind: "chat", conversationId: id });
-      else {
-        pendingChatId = id;
-        try {
-          tabId = controllerForSurface(target, surface).createTab({
-            title: chatTitle(id),
-            icon: "agent",
-            isClosable: true,
-            inPane: paneId ?? target.mainController.allPaneIds[0],
-          });
-        } finally {
-          pendingChatId = undefined;
-        }
+    }
+    if (!tabId) {
+      pendingChatId = id;
+      try {
+        tabId = controllerForSurface(target, surface).createTab({
+          title: chatTitle(id),
+          icon: "agent",
+          isClosable: true,
+          inPane: paneId ?? target.mainController.allPaneIds[0],
+          select: !background,
+        });
+      } finally {
+        pendingChatId = undefined;
       }
     }
-    if (tabId) focusWorkspaceTab(target, tabId);
+    if (tabId && !background) focusWorkspaceTab(target, tabId);
   }
 
   let previousTarget: DesktopSplitsEntry | undefined;
@@ -4599,7 +4611,11 @@
           restore={(row) => conversations.restoreConversation(workspacePathFor(row), row)}
           git={gitViewAvailability.status}
           reviewDiff={() => openDesktopDiffTab({ worktreePath: filesRootPath }, surface, paneId)}
-          open={(id) => entry && selectWorkspaceChat(entry, id)}
+          open={(id, background) => {
+            if (!entry) return;
+            if (background) openWorkspaceChat(entry, id, { surface, paneId, background });
+            else selectWorkspaceChat(entry, id, surface, paneId);
+          }}
           create={newWorkspaceChat}
         />
       {/if}
