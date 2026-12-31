@@ -95,6 +95,8 @@
         path={home.path}
         openFiles={noop}
         openTerminal={noop}
+        archive={[]}
+        restore={async () => undefined}
         {actions}
         sessions={repo.sessions.filter(
           (s) => (s.workspacePath || s.cwd) === home?.path && !actions?.isArchiving(s.id),

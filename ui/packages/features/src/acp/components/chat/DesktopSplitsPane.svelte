@@ -25,8 +25,10 @@
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
   import {
     isListedWorkspaceConversation,
+    navToConversationSummary,
     remoteConversationWorkspace,
     sortConversationSummaries,
+    type ACPConversationSummary,
   } from "../../navTypes";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
@@ -835,6 +837,25 @@
       )
       .sort(sortConversationSummaries),
   );
+  const workspaceArchive = $derived(
+    conversations.archived
+      .filter(
+        (row) => desktopWorkspaceLayoutKey(hostId, workspacePathFor(row), row.id) === layoutKey,
+      )
+      .map(navToConversationSummary)
+      .sort(sortConversationSummaries),
+  );
+
+  function workspacePathFor(row: Pick<ACPConversationSummary, "cwd" | "workspacePath">) {
+    return $appState.environment.isRemote
+      ? remoteConversationWorkspace(
+          row,
+          projects.projects,
+          $appState.homeDirectory || $appState.defaultCwd,
+        )
+      : row.workspacePath || row.cwd;
+  }
+
   const workspaceName = $derived.by(() => {
     const project = projects.projects.find((p) => p.path === terminalWorktreePath);
     return (
@@ -849,15 +870,8 @@
   function belongsToWorkspace(key: string, id: string, row = chatSummary(id)) {
     const session = acp.getSessionByConversationId(id);
     const path =
-      row && $appState.environment.isRemote
-        ? remoteConversationWorkspace(
-            row,
-            projects.projects,
-            $appState.homeDirectory || $appState.defaultCwd,
-          )
-        : row?.workspacePath ||
-          row?.cwd ||
-          (session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.pendingCwd);
+      (row && workspacePathFor(row)) ||
+      (session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.pendingCwd);
     if (path) return desktopWorkspaceLayoutKey(hostId, path, id) === key;
     return !!row || !!session || conversations.refreshState?.status === "loading";
   }
@@ -4712,6 +4726,8 @@
           openTerminal={() => createDesktopTerminalTab(surface, paneId)}
           actions={homeActions}
           sessions={workspaceSessions}
+          archive={workspaceArchive}
+          restore={(row) => conversations.restoreConversation(workspacePathFor(row), row)}
           open={(id) => entry && selectWorkspaceChat(entry, id)}
           create={newWorkspaceChat}
         />

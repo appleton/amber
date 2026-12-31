@@ -5596,6 +5596,7 @@ function makeSessionRepo(sessions: Map<string, any>) {
       defaultAgentServer: "poolside",
       agentServerNames: ["poolside"],
       configProbeSessionIdsByAgentServer: {},
+      cachedConfigFor: vi.fn(() => undefined),
       isConfigCacheLoadingFor: vi.fn(() => false),
       authRequiredForAgent: vi.fn(() => false),
       authInProgressForAgent: vi.fn(() => false),

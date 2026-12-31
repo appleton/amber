@@ -433,6 +433,47 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(controller.selectedTab(split)?.id).toBe(draftTab);
   });
 
+  it("only restores conversations from the current workspace and leaves Home selected", async () => {
+    const restoreConversation = vi.fn().mockResolvedValue(undefined);
+    const row = {
+      id: "old",
+      title: "Prior work",
+      sessionId: "session-old",
+      agentServer: "poolside",
+      updatedAt: "2026-02-01T10:00:00Z",
+      cwd: "/workspace/subdir",
+      workspacePath: "/workspace",
+      workingDirectories: ["/workspace"],
+      archived: true,
+      active: false,
+    };
+    const view = render(Harness, {
+      props: {
+        events: [],
+        splitsCache: new DesktopSplitsCache(),
+        workspace: { layoutKey: 'workspace:["local","/workspace"]' },
+        archived: [row, { ...row, id: "other", title: "Other branch", workspacePath: "/other" }],
+        restoreConversation,
+      },
+    });
+    const home = screen.getByRole("tab", { name: "Workspace home" });
+    await fireEvent.click(home);
+    const disclosure = screen.getByRole("button", { name: "1 archived conversation" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Prior work")).toBeNull();
+    await fireEvent.click(disclosure);
+    expect(screen.queryByText("Other branch")).toBeNull();
+    expect(screen.getByRole("time")).toHaveAttribute("datetime", row.updatedAt);
+    await fireEvent.click(screen.getByRole("button", { name: "Restore Prior work" }));
+    expect(restoreConversation).toHaveBeenCalledWith(
+      "/workspace",
+      expect.objectContaining({ id: "old" }),
+    );
+    await view.rerender({ archived: [] });
+    expect(disclosure).not.toBeInTheDocument();
+    expect(home).toHaveAttribute("aria-selected", "true");
+  });
+
   it("opens and reuses All files in the right sidebar from the Home directory", async () => {
     const splitsCache = new DesktopSplitsCache();
     writeDesktopFilesTreePrefs("/workspace", { viewMode: "changes", expandedDirectoryPaths: [] });

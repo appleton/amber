@@ -440,7 +440,7 @@ export function effortValueName(option: SessionConfigOption, value?: string): st
 
 // Providers can use lowercase wire values as labels, even on models with
 // too few levels for effortBars to supply its own names.
-function effortDisplayName(value: string, name?: string): string {
+export function effortDisplayName(value: string, name?: string): string {
   const label = name?.trim() || value.trim();
   if (value === "xhigh" && label === "xhigh") return "Extra High";
   return label.charAt(0).toUpperCase() + label.slice(1);

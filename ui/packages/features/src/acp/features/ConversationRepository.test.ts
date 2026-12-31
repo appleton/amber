@@ -13,6 +13,24 @@ beforeEach(() => {
 });
 
 describe("ACPConversationRepositoryWriter", () => {
+  it("keeps archived sessions separate and removes restored rows on the next snapshot", () => {
+    const repo = new ACPConversationRepositoryWriter();
+    const archived = { ...navConversation("old", "echo", "s-old"), active: false, archived: true };
+    repo.replaceConversations([
+      archived,
+      { ...navConversation("blank", "echo"), active: false, archived: true },
+      navConversation("current", "echo", "s-current"),
+    ]);
+    expect(repo.archived).toEqual([archived]);
+    expect(repo.sessions.map((row) => row.id)).toEqual(["current"]);
+    repo.applyNavState({
+      projects: [],
+      conversations: [{ ...archived, active: true, archived: false }],
+    });
+    expect(repo.archived).toEqual([]);
+    expect(repo.sessions.map((row) => row.id)).toEqual(["old"]);
+  });
+
   it("previews a pending conversation before its nav upsert resolves", async () => {
     const upsert = deferredPromise<ReturnType<typeof pendingNavState>>();
     initializeHelperApi({

@@ -2,9 +2,10 @@ import * as api from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick, type ComponentProps } from "svelte";
 import { get } from "svelte/store";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getConversationActions } from "../conversationActions.svelte";
 import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
+import { ACPAgentRepository } from "../features/AgentRepository.svelte";
 import { appState } from "../hostAdapter";
 import { initializeStatefulModule } from "../hostRpc";
 import { navToConversationSummary, type ACPNavConversation, type ACPNavProject } from "../navTypes";
@@ -1225,6 +1226,117 @@ describe("DesktopSideBar workspace conversations", () => {
 });
 
 describe("Workspace conversation rows", () => {
+  it("keeps active conversations first and moves finished turns into completion order", async () => {
+    const working = conv("running", "/repo", {
+      age: 30,
+      liveStatus: { working: true, waitingForUser: false, unread: false },
+    });
+    const waiting = conv("waiting", "/repo", {
+      age: 40,
+      liveStatus: { working: false, waitingForUser: true, unread: false },
+    });
+    const recent = conv("recent", "/repo", {
+      age: 20,
+      lastTurnEndedAt: "2026-07-29T11:59:00.000Z",
+    });
+    const unread = conv("unread", "/repo", {
+      age: 5,
+      lastTurnEndedAt: "2026-07-29T11:56:00.000Z",
+      liveStatus: { working: false, waitingForUser: false, unread: true },
+    });
+    const legacy = conv("legacy", "/repo", { age: 2 });
+    let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [legacy, unread, recent, working, waiting],
+        onConversationRepo: (value) => (repo = value),
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const titles = () => home.getAllByText(/^Title /).map((node) => node.textContent);
+    expect(titles()).toEqual([
+      "Title running",
+      "Title waiting",
+      "Title recent",
+      "Title legacy",
+      "Title unread",
+    ]);
+    expect(home.getAllByRole("time")[0]).toHaveAttribute("datetime", recent.lastTurnEndedAt);
+
+    repo!.replaceConversations([
+      legacy,
+      unread,
+      recent,
+      waiting,
+      { ...working, liveStatus: undefined, lastTurnEndedAt: "2026-07-29T12:00:00.000Z" },
+    ]);
+    await waitFor(() =>
+      expect(titles()).toEqual([
+        "Title waiting",
+        "Title running",
+        "Title recent",
+        "Title legacy",
+        "Title unread",
+      ]),
+    );
+  });
+
+  it("uses the picker's labels with each conversation's own model, fast mode and effort", () => {
+    const cache = vi.spyOn(ACPAgentRepository.prototype, "cachedConfigFor").mockReturnValue({
+      agentServer: "codex",
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "other",
+          options: [
+            { value: "other", name: "Other model" },
+            { value: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+          ],
+        },
+        {
+          id: "reasoning_effort",
+          name: "Reasoning effort",
+          type: "select",
+          currentValue: "high",
+          options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+        },
+        { id: "fast-mode", name: "Fast mode", type: "boolean", currentValue: false },
+      ],
+      availableCommands: [],
+      modes: null,
+      promptCapabilities: null,
+      agentInfo: null,
+      cachedAt: new Date().toISOString(),
+    });
+    onTestFinished(() => cache.mockRestore());
+    const selections = { model: "gpt-6.3-astra", "fast-mode": true, reasoning_effort: "low" };
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("fast", "/repo", {
+            agentServer: "codex",
+            metadata: { sessionConfig: { selections } },
+          }),
+          conv("older", "/repo", { agentServer: "codex" }),
+        ],
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const fast = home.getByRole("button", { name: /^Title fast/ });
+    expect(fast).toHaveTextContent("GPT-6.3 Astra");
+    expect(fast).toHaveTextContent("Light");
+    expect(within(fast).getByLabelText("Fast mode")).toBeVisible();
+    const older = home.getByRole("button", { name: /^Title older/ });
+    expect(older).not.toHaveTextContent(/Other model|High/);
+    expect(within(older).queryByLabelText("Fast mode")).toBeNull();
+  });
+
   it("shows the draft pencil only while a prompt is pending", async () => {
     let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
     render(Harness, {
@@ -1237,7 +1349,10 @@ describe("Workspace conversation rows", () => {
     });
     repo!.setDraftPromptPresence("a", true);
     expect(await screen.findByLabelText("Unsent draft")).toBeVisible();
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    expect(home.queryByRole("time")).toBeNull();
     repo!.setDraftPromptPresence("a", false);
+    expect(await home.findByRole("time")).toBeVisible();
     await waitFor(() => expect(screen.queryByLabelText("Unsent draft")).toBeNull());
   });
 
@@ -1253,13 +1368,24 @@ describe("Workspace conversation rows", () => {
           conv("b", "/repo", {
             liveStatus: { working: false, waitingForUser: true, unread: false },
           }),
+          conv("c", "/repo", {
+            liveStatus: { working: false, waitingForUser: false, unread: true },
+          }),
+          conv("idle", "/repo", { age: 9 }),
         ],
       },
     });
     const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    expect(home.queryByRole("img", { name: "Online" })).toBeNull();
     expect(home.getByLabelText("Conversation responding")).toBeVisible();
     expect(home.getByLabelText("Waiting for your input")).toBeVisible();
-    expect(workspaceCard("Main checkout")).toHaveTextContent("2 conversations");
+    expect(home.getByLabelText("Unread conversation")).toBeVisible();
+    expect(home.getAllByRole("button", { name: /^Archive Title / })).toHaveLength(4);
+    expect(home.getByRole("time")).toHaveAttribute(
+      "datetime",
+      conv("idle", "/repo", { age: 9 }).updatedAt,
+    );
+    expect(workspaceCard("Main checkout")).toHaveTextContent("4 conversations");
   });
 
   it("updates the workspace status as conversations wait, respond, and become unread", async () => {

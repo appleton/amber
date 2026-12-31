@@ -32,6 +32,7 @@
   import type { AppStore } from "../../hostAdapter";
   import type { HostMessageSender } from "../../hostRpc";
   import type { SessionEvent } from "../../types";
+  import type { ACPNavConversation } from "../../navTypes";
   import DesktopSplitsPane from "./DesktopSplitsPane.svelte";
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
 
@@ -40,6 +41,8 @@
   interface Props {
     draftIds?: string[];
     rows?: { id: string; workspacePath: string; title: string }[];
+    archived?: ACPNavConversation[];
+    restoreConversation?: ACPConversationRepository["restoreConversation"];
     workspace?: { layoutKey: string };
     activeConversationId?: string;
     conversationFocusToken?: number;
@@ -56,6 +59,8 @@
     events,
     draftIds = [],
     rows = [],
+    archived = [],
+    restoreConversation,
     splitsCache,
     title,
     showFiles = false,
@@ -130,6 +135,10 @@
 
   _setACPContextForTests(sessionRepo);
   _setACPConversationContextForTests({
+    get archived() {
+      return archived;
+    },
+    restoreConversation,
     get sessions() {
       return rows;
     },
