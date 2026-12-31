@@ -22,6 +22,7 @@ export type ACPConversationSummary = Omit<ACPResolvedSessionInfo, "sessionId"> &
   nickname?: string | null;
   draftPromptPresent?: boolean;
   metadata?: ACPSessionMetadataSnapshot;
+  lastTurnEndedAt?: string;
   liveStatus?: ACPConversationLiveStatus;
   // Nav workspace (project or worktree path) the conversation belongs to.
   // Unlike cwd this survives worktree removal: the helper rehomes archived
@@ -179,6 +180,7 @@ export interface ACPNavConversation {
   title?: string;
   nickname?: string;
   updatedAt?: string;
+  lastTurnEndedAt?: string;
   active: boolean;
   archived: boolean;
   workingDirectories: string[];
@@ -320,6 +322,7 @@ export function navToConversationSummary(conversation: ACPNavConversation): ACPC
     title: conversation.nickname || conversation.title || null,
     nickname: conversation.nickname || null,
     updatedAt: conversation.updatedAt ?? null,
+    lastTurnEndedAt: conversation.lastTurnEndedAt,
     source: "native_session",
     readOnly: false,
     errorMessage: null,

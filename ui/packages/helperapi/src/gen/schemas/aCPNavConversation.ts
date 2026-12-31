@@ -12,6 +12,7 @@ export interface ACPNavConversation {
   archived: boolean;
   cwd: string;
   id: string;
+  lastTurnEndedAt?: string;
   liveStatus?: ACPNavConversationLiveStatus;
   metadata?: unknown;
   nickname?: string;

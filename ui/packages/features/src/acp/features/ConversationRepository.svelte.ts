@@ -183,7 +183,9 @@ export class ACPConversationRepositoryWriter {
       );
       return;
     }
-    const title = text.trim() ? titleFromPrompt(text) : "New conversation";
+    const title = text.trim()
+      ? titleFromPrompt(text, session?.workspacePath === "CHAT" ? 80 : undefined)
+      : "New conversation";
     if (session?.sessionId && !draftPromptPresent && session.title && session.title !== title) {
       this.clearedDraftTitles.set(conversationId, {
         sessionId: session.sessionId,

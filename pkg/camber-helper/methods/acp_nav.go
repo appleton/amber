@@ -97,6 +97,7 @@ type ACPNavConversation struct {
 	Title              string                        `json:"title,omitempty"`
 	Nickname           string                        `json:"nickname,omitempty"`
 	UpdatedAt          string                        `json:"updatedAt,omitempty"`
+	LastTurnEndedAt    string                        `json:"lastTurnEndedAt,omitempty"`
 	Active             bool                          `json:"active"`
 	Archived           bool                          `json:"archived"`
 	WorkingDirectories []string                      `json:"workingDirectories"`

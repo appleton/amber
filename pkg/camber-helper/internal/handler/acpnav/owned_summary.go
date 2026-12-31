@@ -139,7 +139,7 @@ func (t *OwnedTx) ProjectOwnedEvent(kind string, seq int64, raw json.RawMessage,
 					err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events WHERE conversation_id=? AND kind='userMessage' AND seq<?)`, t.id, seq).Scan(&prior)
 				}
 				if err == nil && !prior {
-					err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text), &result)
+					err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text, c.workspace), &result)
 				}
 			}
 		}
@@ -680,11 +680,15 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
 	return nil
 }
 
-func ownedPromptTitle(text string) string {
+func ownedPromptTitle(text, workspace string) string {
 	if strings.TrimSpace(text) == "" {
 		return "Untitled Conversation"
 	}
-	return limitOwnedText(text, 80)
+	if workspace == chatWorkspacePath {
+		return limitOwnedText(text, 80)
+	}
+	// Leave room for the widest Home row while bounding navigation payloads.
+	return limitOwnedText(text, 512)
 }
 
 func limitOwnedText(text string, maxUnits int) string {
