@@ -103,7 +103,7 @@ CREATE INDEX owned_turn_suffix_links ON conversation_events(conversation_id,seq)
  WHEN json_type(data_json,'$.params.update._meta."camber/step_id"')='text' THEN json_extract(data_json,'$.params.update._meta."camber/step_id"') END END IS NOT NULL OR json_extract(data_json,'$.params.update._meta.claudeCode.parentToolUseId') IS NOT NULL);
 CREATE TRIGGER IF NOT EXISTS owned_turn_import_cuts AFTER INSERT ON conversation_events
  WHEN NEW.kind='importCompleted' AND NOT EXISTS(SELECT 1 FROM conversation_events WHERE conversation_id=NEW.conversation_id AND kind='importCompleted' AND seq<NEW.seq) BEGIN
- INSERT INTO owned_import_prompt_starts WITH marker(id,stop) AS (VALUES(NEW.conversation_id,NEW.seq)) 
+ INSERT INTO owned_import_prompt_starts WITH marker(id,stop) AS (VALUES(NEW.conversation_id,NEW.seq))
  , messages(key,seq) AS (
  SELECT CASE WHEN json_extract(data_json,'$.params.update.sessionUpdate') IN
  ('agent_message_chunk','agent_thought_chunk','user_message_chunk') THEN
