@@ -545,6 +545,53 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(home).toHaveAttribute("aria-selected", "true");
   });
 
+  it("opens the focused Home conversation on Enter and reuses its tab", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    render(Harness, {
+      props: {
+        events: [],
+        workspace: { layoutKey },
+        splitsCache,
+        rows: [{ id: "other", workspacePath: "/workspace", title: "Other conversation" }],
+      },
+    });
+    const entry = splitsCache.get(layoutKey)!;
+    const main = entry.mainController;
+    const pane = main.allPaneIds[0]!;
+    const openFromHome = async () => {
+      await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+      const page = screen.getByRole("region", { name: "Workspace home" });
+      const other = within(page).getByRole("button", { name: /^Other conversation/ });
+      expect(other).not.toHaveFocus();
+      const home = page.closest(".workspace-home");
+      expect(home).not.toHaveClass("pointer-moved");
+      await fireEvent.pointerMove(other);
+      expect(home).toHaveClass("pointer-moved");
+      await fireEvent.keyDown(document.body, { key: "j" });
+      expect(other).toHaveFocus();
+      expect(home).not.toHaveClass("pointer-moved");
+      await fireEvent.keyDown(other, { key: "Enter" });
+      await waitFor(() =>
+        expect(entry.descriptors[main.selectedTab(pane)!.id]).toMatchObject({
+          kind: "chat",
+          conversationId: "other",
+        }),
+      );
+    };
+    await openFromHome();
+    const tabs = [...main.allTabIds];
+    await openFromHome();
+    expect(main.allTabIds).toEqual(tabs);
+
+    const otherPane = main.splitPane({ orientation: "horizontal", withTab: false })!;
+    main.moveTab(main.selectedTab(pane)!.id, pane, otherPane);
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    main.focusPane(otherPane);
+    await tick();
+    expect(await fireEvent.keyDown(document.body, { key: "j" })).toBe(true);
+  });
+
   it("opens and reuses All files in the right sidebar from the Home directory", async () => {
     const splitsCache = new DesktopSplitsCache();
     writeDesktopFilesTreePrefs("/workspace", { viewMode: "changes", expandedDirectoryPaths: [] });

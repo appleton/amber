@@ -66,6 +66,7 @@
   let {
     name,
     path,
+    shortcutsActive = true,
     iconStyle,
     openFiles,
     openTerminal,
@@ -82,6 +83,7 @@
   }: {
     name: string;
     path: string;
+    shortcutsActive?: boolean;
     iconStyle?: LabelIconStyle;
     openFiles: () => void;
     openTerminal: () => void;
@@ -103,6 +105,86 @@
   const restoring = new SvelteSet<string>();
   const subagentIconSize = 12;
   let archiveExpanded = $state(false);
+  let page: HTMLDivElement;
+  // A stationary pointer can still match :hover when returning to Home.
+  let pointerMoved = $state(false);
+
+  function navigateConversations(event: KeyboardEvent) {
+    if (
+      !shortcutsActive ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
+    const down = event.key === "ArrowDown" || event.key === "j";
+    const up = event.key === "ArrowUp" || event.key === "k";
+    const expand = event.key === "ArrowRight" || event.key === "l";
+    const collapse = event.key === "ArrowLeft" || event.key === "h";
+    if (!down && !up && !expand && !collapse && event.key !== "Enter") return;
+
+    // Tab selection can leave focus on the content wrapper or the document.
+    // Leave other panes, editors, menus and dialogs in charge of their keys.
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    if (
+      !target ||
+      page.closest('[inert], [aria-hidden="true"]') ||
+      target.closest(
+        'input, textarea, select, [contenteditable], [role="textbox"], [role="menu"], [role="dialog"]',
+      )
+    )
+      return;
+    if (
+      target !== document.body &&
+      target !== page.parentElement &&
+      !page.contains(target) &&
+      !target.matches('[role="tab"][aria-selected="true"]')
+    )
+      return;
+
+    // Use the rendered order so expanded children and live reordering follow
+    // the same keyboard path as their parent conversations.
+    const buttons = Array.from(
+      page.querySelectorAll<HTMLButtonElement>("button[data-home-conversation]:enabled"),
+    );
+    if (!buttons.length) return;
+    const current = buttons.findIndex((button) => button === target);
+    if (expand || collapse) {
+      if (current < 0) return;
+      const thread = target.closest(".home-thread");
+      const disclosure = thread?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+      if (!disclosure) return;
+      event.preventDefault();
+      pointerMoved = false;
+      // Move focus before collapsing removes the focused child from the DOM.
+      if (collapse && target.closest(".subagents")) {
+        thread?.querySelector<HTMLButtonElement>("button[data-home-conversation]")?.focus();
+      }
+      if (disclosure.getAttribute("aria-expanded") !== String(expand)) disclosure.click();
+      return;
+    }
+    if (event.key === "Enter") {
+      if (current < 0) return;
+      event.preventDefault();
+      pointerMoved = false;
+      if (!event.repeat) buttons[current]?.click();
+      return;
+    }
+
+    event.preventDefault();
+    pointerMoved = false;
+    const next = down
+      ? Math.min(current + 1, buttons.length - 1)
+      : current < 0
+        ? buttons.length - 1
+        : Math.max(current - 1, 0);
+    const button = buttons[next]!;
+    button.focus({ preventScroll: true });
+    button.closest(".home-conversation")?.scrollIntoView?.({ block: "nearest" });
+  }
 
   const rows = $derived.by(() => {
     const workspace = actions;
@@ -269,7 +351,14 @@
   }
 </script>
 
-<div class="workspace-home **:cursor-default h-full w-full cursor-default overflow-y-auto">
+<svelte:window onkeydown={navigateConversations} />
+
+<div
+  bind:this={page}
+  class:pointer-moved={pointerMoved}
+  onpointermove={() => (pointerMoved = true)}
+  class="workspace-home **:cursor-default h-full w-full cursor-default overflow-y-auto"
+>
   <section
     class="text-psx-foreground-primary mx-auto flex max-w-[700px] flex-col px-6 py-10"
     aria-label="Workspace home"
@@ -508,7 +597,7 @@
 </div>
 
 <style>
-  .home-conversation:hover,
+  .pointer-moved .home-conversation:hover,
   .home-conversation:has(:global([data-home-conversation]:focus)) {
     --psx-foreground-secondary: var(--home-highlight-secondary);
     background-color: var(--psx-highlight-background);

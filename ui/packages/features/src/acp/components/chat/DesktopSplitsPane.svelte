@@ -4630,6 +4630,8 @@
     {#if descriptor?.kind === "home"}
       {#if isSelected}
         <WorkspaceHome
+          shortcutsActive={isFocusedDesktopPane(surface, paneId) &&
+            (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
           name={workspaceName}
           path={terminalWorktreePath}
           openFiles={openWorkspaceFiles}

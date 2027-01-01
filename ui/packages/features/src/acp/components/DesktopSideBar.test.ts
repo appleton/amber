@@ -1291,6 +1291,79 @@ describe("Workspace conversation rows", () => {
     );
   });
 
+  it("moves focus through visible Home conversations and expanded children in display order", async () => {
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("a", "/repo", { age: 1 }),
+          child("worker", "/repo", "a"),
+          conv("b", "/repo", { age: 2 }),
+        ],
+      },
+    });
+    const page = screen.getByRole("region", { name: "Workspace home" });
+    const home = within(page);
+    const first = home.getByRole("button", { name: /^Title a/ });
+    const last = home.getByRole("button", { name: /^Title b/ });
+    expect(await fireEvent.keyDown(page, { key: "j", metaKey: true })).toBe(true);
+    await fireEvent.keyDown(page, { key: "ArrowDown" });
+    expect(first).toHaveFocus();
+    await fireEvent.keyDown(first, { key: "j" });
+    expect(last).toHaveFocus();
+    await fireEvent.keyDown(last, { key: "ArrowDown" });
+    expect(last).toHaveFocus();
+    await fireEvent.click(home.getByRole("button", { name: "1 subagent for Title a" }));
+    await fireEvent.keyDown(last, { key: "k" });
+    const worker = home.getByRole("button", { name: /^Title worker/ });
+    expect(worker).toHaveFocus();
+    await fireEvent.keyDown(worker, { key: "ArrowUp" });
+    expect(first).toHaveFocus();
+    await fireEvent.keyDown(first, { key: "k" });
+    expect(first).toHaveFocus();
+  });
+
+  it("opens and closes only the focused conversation’s subagents with h/l and the arrow keys", async () => {
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo"), child("worker", "/repo", "a"), conv("b", "/repo")],
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const parent = home.getByRole("button", { name: /^Title a/ });
+    const disclosure = home.getByRole("button", { name: "1 subagent for Title a" });
+    const other = home.getByRole("button", { name: /^Title b/ });
+    other.focus();
+    expect(await fireEvent.keyDown(other, { key: "ArrowRight" })).toBe(true);
+    parent.focus();
+    expect(await fireEvent.keyDown(parent, { key: "l", metaKey: true })).toBe(true);
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    for (const [open, close] of [
+      ["l", "h"],
+      ["ArrowRight", "ArrowLeft"],
+    ] as const) {
+      await fireEvent.keyDown(parent, { key: open });
+      await fireEvent.keyDown(parent, { key: open, repeat: true });
+      expect(disclosure).toHaveAttribute("aria-expanded", "true");
+      expect(home.getByText("Title worker")).toBeVisible();
+      expect(parent).toHaveFocus();
+      await fireEvent.keyDown(parent, { key: "j" });
+      const worker = home.getByRole("button", { name: /^Title worker/ });
+      expect(worker).toHaveFocus();
+      expect(await fireEvent.keyDown(worker, { key: open })).toBe(false);
+      expect(worker).toHaveFocus();
+      await fireEvent.keyDown(worker, { key: close });
+      expect(parent).toHaveFocus();
+      await fireEvent.keyDown(parent, { key: close, repeat: true });
+      expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      expect(home.queryByText("Title worker")).toBeNull();
+      expect(parent).toHaveFocus();
+    }
+  });
+
   it("nests single-line CLI and saved native agents under their own Home conversation", async () => {
     const openSubagent = vi.fn();
     render(Harness, {
@@ -1354,6 +1427,11 @@ describe("Workspace conversation rows", () => {
     expect(home.getByText("Title nested")).toBeVisible();
     expect(home.getByText("Check links")).toBeVisible();
     expect(home.getByText("Review tests")).toBeVisible();
+    const nested = home.getByRole("button", { name: "Check links" });
+    nested.focus();
+    await fireEvent.keyDown(nested, { key: "ArrowLeft" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(home.getByRole("button", { name: /^Title parent/ })).toHaveFocus();
   });
 
   it("shows each conversation's model, fast mode and effort beneath the title", () => {
