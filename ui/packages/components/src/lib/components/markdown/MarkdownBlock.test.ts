@@ -195,6 +195,18 @@ describe("MarkdownBlock", () => {
     expect(container.textContent).toContain(" now");
   });
 
+  it("renders quotes in user messages and keeps typed HTML as text", async () => {
+    const { container } = render(MarkdownBlock, {
+      props: { content: "> one  \n> two\n\n<b>x</b> 2 > 1 &gt;", isUser: true },
+    });
+
+    await waitFor(() => expect(container.querySelector("blockquote")).toBeTruthy());
+    expect(container.querySelector("blockquote")?.textContent?.trim()).toBe("onetwo");
+    expect(container.querySelector("blockquote br")).toBeTruthy();
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.textContent).toContain("<b>x</b> 2 > 1 >");
+  });
+
   it("retokenizes settled markdown when the known skill list loads", async () => {
     const state = readable({
       userSettings: {},

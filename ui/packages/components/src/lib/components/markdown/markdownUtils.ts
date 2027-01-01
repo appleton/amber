@@ -10,7 +10,10 @@ export function encodeMarkdownHtmlEntries(markdown: string) {
   return parts
     .map((part, index) => {
       if (index % 2 === 0) {
-        return encode(part, { mode: "nonAsciiPrintable", level: "html5" }).replace(/&amp;/g, "&");
+        // Keep ">" so quotes still parse. Escaping "<" is enough to show tags as text.
+        return encode(part, { mode: "nonAsciiPrintable", level: "html5" })
+          .replace(/&gt;/g, ">")
+          .replace(/&amp;/g, "&");
       }
       return part;
     })
