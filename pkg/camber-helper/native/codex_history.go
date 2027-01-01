@@ -28,7 +28,7 @@ func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent,
 		return nil, err
 	}
 	if result.Thread.ID != child || result.Thread.ParentThreadID != parent {
-		return nil, errors.New("Codex thread does not belong to this conversation")
+		return nil, errors.New("requested Codex thread does not belong to this conversation")
 	}
 	// Only replayed items can enter this detached transcript. Unsolicited
 	// notifications on the reader's connection never reach the parent.

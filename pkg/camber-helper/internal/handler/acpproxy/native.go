@@ -34,7 +34,7 @@ func ReadCodexSubagent(ctx context.Context, cfg AgentServerConfig, parent, child
 	}
 	binary, ok := nativeExecutable("codex", env)
 	if !ok {
-		return nil, errors.New("Codex CLI unavailable")
+		return nil, errors.New("cannot find the Codex CLI")
 	}
 	return native.ReadCodexSubagent(ctx, binary, env, parent, child)
 }
