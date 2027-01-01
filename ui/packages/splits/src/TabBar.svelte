@@ -388,6 +388,10 @@
       return;
     }
 
+    // Tauri starts window drags on mousedown. Claim this press before the
+    // webview can synthesize that mouse event. Click still selects the tab.
+    if (tabBarWindowDrag) event.preventDefault();
+
     const tabElement = event.currentTarget as HTMLElement;
     const tabRect = tabElement.getBoundingClientRect();
     const previewTheme = dragPreviewTheme(tabElement);
@@ -406,6 +410,10 @@
       previewBorderColor: previewTheme.borderColor,
     };
 
+    // A release outside the webview can be missed. Retire this gesture
+    // before another press reaches a tab or the window drag region.
+    window.addEventListener("pointerdown", cancelPointerDrag, true);
+    window.addEventListener("blur", cancelPointerDrag);
     window.addEventListener("pointermove", pointerDragMove);
     window.addEventListener("pointerup", pointerDragEnd);
     window.addEventListener("pointercancel", pointerDragCancel);
@@ -420,6 +428,10 @@
 
     const pointerId = active?.pointerId ?? pending?.pointerId;
     if (event.pointerId !== pointerId) {
+      return;
+    }
+    if (event.pointerType === "mouse" && !(event.buttons & 1)) {
+      cancelPointerDrag();
       return;
     }
 
@@ -494,7 +506,11 @@
       return;
     }
 
-    cancelTabPointerDrag();
+    cancelPointerDrag();
+  }
+
+  function cancelPointerDrag() {
+    if (activePointerDrag) cancelTabPointerDrag();
     cleanupPointerDrag();
   }
 
@@ -504,6 +520,8 @@
     dragPreview = undefined;
     setPointerDragCursor(false);
     clearDropTarget();
+    window.removeEventListener("pointerdown", cancelPointerDrag, true);
+    window.removeEventListener("blur", cancelPointerDrag);
     window.removeEventListener("pointermove", pointerDragMove);
     window.removeEventListener("pointerup", pointerDragEnd);
     window.removeEventListener("pointercancel", pointerDragCancel);

@@ -5,7 +5,7 @@ import SplitsView from "./SplitsView.svelte";
 import type { PaneID, Tab } from "./types.js";
 
 // Unit tests for the onTabContextMenu hook wired in TabBar.svelte.
-// Also covers middle-click (auxclick button 1) tab close in TabBar.svelte.
+// Also covers tab gestures and close buttons in TabBar.svelte.
 
 class MockResizeObserver {
   callback: ResizeObserverCallback;
@@ -162,11 +162,7 @@ describe("onTabContextMenu hook", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Middle-click (auxclick button 1) close tests
-// ---------------------------------------------------------------------------
-
-describe("middle-click tab close", () => {
+describe("tab gestures and close buttons", () => {
   beforeAll(() => {
     vi.stubGlobal("ResizeObserver", MockResizeObserver);
     HTMLElement.prototype.scrollTo = vi.fn();
@@ -189,13 +185,13 @@ describe("middle-click tab close", () => {
     document.body.appendChild(target);
   });
 
-  function mountController(controller: SplitsController) {
+  function mountController(controller: SplitsController, tabBarWindowDrag = false) {
     const snippet = createRawSnippet<[Tab, PaneID]>((tab) => ({
       render: () => `<div data-test-content="${tab().id}"></div>`,
     }));
     const component = mount(SplitsView, {
       target,
-      props: { controller, children: snippet },
+      props: { controller, children: snippet, tabBarWindowDrag },
     });
     flushSync();
     return component;
@@ -204,6 +200,52 @@ describe("middle-click tab close", () => {
   function auxClick(element: HTMLElement, button: number) {
     element.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button }));
   }
+
+  function pointer(type: string, clientX: number, buttons = 1) {
+    return new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX,
+      buttons,
+    });
+  }
+
+  it("suppresses compatibility mousedown only on draggable tab presses", () => {
+    const controller = new SplitsController();
+    controller.createTab("Second");
+    const component = mountController(controller, true);
+    const tab = target.querySelector(".splits-tab")!;
+    const close = tab.querySelector("button")!;
+    const blank = target.querySelector(".splits-tabs-window-drag-region")!;
+    expect(close.dispatchEvent(pointer("pointerdown", 10))).toBe(true);
+    expect(tab.dispatchEvent(pointer("pointerdown", 20))).toBe(false);
+    expect(blank.dispatchEvent(pointer("pointerdown", 300))).toBe(true);
+    window.dispatchEvent(pointer("pointermove", 320));
+    flushSync();
+    expect(document.querySelector(".splits-tab-drag-preview")).toBeNull();
+    void unmount(component);
+  });
+
+  it.each(["blur", "new press", "released button"])(
+    "cancels an active tab drag on %s",
+    (reason) => {
+      const component = mountController(new SplitsController(), true);
+      const tab = target.querySelector(".splits-tab")!;
+      tab.dispatchEvent(pointer("pointerdown", 10));
+      window.dispatchEvent(pointer("pointermove", 50));
+      flushSync();
+      expect(document.querySelector(".splits-tab-drag-preview")).not.toBeNull();
+      if (reason === "blur") window.dispatchEvent(new Event("blur"));
+      if (reason === "new press") document.body.dispatchEvent(pointer("pointerdown", 70));
+      if (reason === "released button") window.dispatchEvent(pointer("pointermove", 70, 0));
+      window.dispatchEvent(pointer("pointermove", 90));
+      flushSync();
+      expect(document.querySelector(".splits-tab-drag-preview")).toBeNull();
+      void unmount(component);
+    },
+  );
 
   it("leaves Enter and Space on the close button to the button instead of selecting its tab", () => {
     const controller = new SplitsController({ allowCloseLastTab: false });
