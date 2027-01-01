@@ -18,7 +18,7 @@
     if (disabled) return;
     if (isTouchDevice()) return;
     if (!(target instanceof HTMLElement)) return;
-    if (!$editor || $editor.hasFocus() || target.closest("button, a")) return;
+    if (!$editor || $editor.hasFocus() || target.closest("button, a, [role=button]")) return;
 
     requestAnimationFrame(() => {
       if ($editor.hasFocus()) return;

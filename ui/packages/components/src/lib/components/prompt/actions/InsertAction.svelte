@@ -18,6 +18,8 @@
 
   export interface ChipProps {
     content: ChipContent;
+    /** Runs when the chip is clicked, or focused and pressed with Enter or Space. */
+    onActivate?: () => void;
     onInsert?: (
       content: ChipContent,
       context: {

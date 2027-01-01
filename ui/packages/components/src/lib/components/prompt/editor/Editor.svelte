@@ -250,7 +250,8 @@
     onUpdate={onEditorUpdate}
     editable={() => !$disabled}
     nodeViews={{
-      chip: (node, view, getPos) => new ChipNodeView(node, view, getPos),
+      chip: (node, view, getPos) =>
+        new ChipNodeView(node, view, getPos, chips.get(node.attrs.id)?.onActivate),
     }}
     attributes={{
       ...(id && { id }),
