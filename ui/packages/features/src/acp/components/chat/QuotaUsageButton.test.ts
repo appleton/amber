@@ -10,6 +10,7 @@ import {
   updateDesktopQuotaPopover,
 } from "./desktopQuotaPopover";
 import QuotaUsageButton from "./QuotaUsageButton.svelte";
+import QuotaUsagePane from "./QuotaUsageButton.test.svelte";
 
 vi.mock("@camber/helperapi", () => ({ camberAcpQuotaRead: vi.fn() }));
 vi.mock("../../hostRpc", () => ({ rpc: { openExternalURL: vi.fn() } }));
@@ -237,3 +238,142 @@ it.each([
     expect(screen.queryByRole("dialog")).toBeNull();
   },
 );
+
+it("loads a new draft and a switched provider without opening usage", async () => {
+  vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [] });
+  const view = render(QuotaUsageButton, {
+    agentServer: "codex-acp",
+    hasSession: false,
+    turnActive: false,
+  });
+  await waitFor(() =>
+    expect(camberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" }),
+  );
+  await view.rerender({ agentServer: "claude-acp" });
+  await waitFor(() =>
+    expect(camberAcpQuotaRead).toHaveBeenLastCalledWith({ agentServer: "claude-acp" }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("shows a spinner until the first response arrives", async () => {
+  let finish!: (value: { buckets: { label: string; usedPercent: number }[] }) => void;
+  vi.mocked(camberAcpQuotaRead).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  render(QuotaUsageButton, { agentServer: "codex-acp", hasSession: false, turnActive: false });
+  expect(screen.getByRole("status", { name: "Loading usage" })).toBeInTheDocument();
+  finish({ buckets: [{ label: "Weekly", usedPercent: 100 }] });
+  await waitFor(() => expect(screen.queryByRole("status", { name: "Loading usage" })).toBeNull());
+});
+
+it("shows an unavailable tooltip when the initial read fails", async () => {
+  vi.mocked(camberAcpQuotaRead).mockRejectedValueOnce(new Error("offline"));
+  render(QuotaUsageButton, { agentServer: "codex-acp", hasSession: false, turnActive: false });
+  expect(await screen.findByTitle("Usage unavailable")).toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "Loading usage" })).toBeNull();
+});
+
+it("shares the cooldown across tab selection and window focus without polling", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [] });
+    const view = render(QuotaUsagePane, { visible: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camberAcpQuotaRead).not.toHaveBeenCalled();
+    await view.rerender({ visible: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(1);
+    await fireEvent.focus(window);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(2);
+    await fireEvent.focus(window);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(2);
+    await view.rerender({ visible: false });
+    await view.rerender({ visible: true });
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(3);
+    await view.rerender({ visible: false });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fireEvent.focus(window);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(3);
+    await view.rerender({ visible: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(4);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens cached usage immediately and keeps it with an update time if refresh fails", async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi.mocked(camberAcpQuotaRead).mockClear();
+    read.mockResolvedValueOnce({
+      buckets: [{ label: "Weekly", usedPercent: 25 }],
+      availableResets: 2,
+    });
+    let fail!: (error: Error) => void;
+    read.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const view = render(QuotaUsageButton, {
+      agentServer: "codex-acp",
+      hasSession: false,
+      turnActive: false,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fireEvent.click(screen.getByRole("button", { name: "Account usage" }));
+    expect(screen.queryByRole("status", { name: "Loading usage" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Account usage" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Weekly" })).toHaveAttribute(
+      "aria-valuenow",
+      "75",
+    );
+    fail(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByRole("progressbar", { name: "Weekly" })).toHaveAttribute(
+      "aria-valuenow",
+      "75",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn’t refresh usage. Updated");
+    expect(screen.getByRole("button", { name: "2 resets available" })).toBeInTheDocument();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("refreshes on becoming visible without reading in a hidden window", async () => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  try {
+    vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [] });
+    const view = render(QuotaUsagePane);
+    await vi.advanceTimersByTimeAsync(0);
+    await fireEvent.focus(window);
+    expect(camberAcpQuotaRead).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    await fireEvent(document, new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await fireEvent(document, new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camberAcpQuotaRead).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
