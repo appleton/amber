@@ -132,7 +132,7 @@
         class={interactiveRowClass}
         aria-label={`Open subagent transcript: ${reference.title}, ${subagentStatusLabel(reference.status)}`}
         title={`Open ${reference.title} transcript`}
-        onclick={() => navigation.open(reference)}
+        onclick={() => navigation.open(reference, chatSession?.conversationId)}
       >
         {@render rowContent(reference)}
         <Icon name="chevron" size={12} class="-rotate-90 opacity-60" aria-hidden="true" />

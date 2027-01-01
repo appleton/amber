@@ -4,45 +4,77 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 )
 
 // ReadCodexSubagent replays a persisted child without resuming either thread.
 // The parent comes from Amber's conversation binding, never the webview.
-func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent, child string) ([]map[string]any, error) {
+func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent, child, cursor string) ([]map[string]any, string, error) {
 	if parent == "" || child == "" || child == parent {
-		return nil, errors.New("invalid Codex subagent")
+		return nil, "", errors.New("invalid Codex subagent")
+	}
+	page, skip, err := parseHistoryCursor(cursor)
+	if err != nil {
+		return nil, "", err
 	}
 	reader := &codexSession{requests: make(map[string]context.CancelFunc)}
 	if err := reader.start(binary, "", env); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer reader.rpc.close()
 	if err := reader.handshake(ctx); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var result struct {
 		Thread struct{ ID, ParentThreadID string }
 	}
 	if err := reader.rpc.call(ctx, "thread/read", codexObject{"threadId": child, "includeTurns": false}, &result); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if result.Thread.ID != child || result.Thread.ParentThreadID != parent {
-		return nil, errors.New("requested Codex thread does not belong to this conversation")
+		return nil, "", errors.New("requested Codex thread does not belong to this conversation")
 	}
 	// Only replayed items can enter this detached transcript. Unsolicited
 	// notifications on the reader's connection never reach the parent.
-	history := &codexHistoryHost{updates: []codexObject{}}
+	history := &codexHistoryHost{updates: []codexObject{}, remaining: 8 << 20, skip: skip}
 	replay := &codexSession{id: child, host: history}
-	if err := replay.replay(ctx, &reader.rpc); err != nil {
-		return nil, err
+	next, err := replay.replayPage(ctx, &reader.rpc, page)
+	if errors.Is(err, errHistoryPageFull) {
+		return history.updates, strconv.Itoa(skip+len(history.updates)) + ":" + page, nil
 	}
-	return history.updates, nil
+	if err != nil {
+		return nil, "", err
+	}
+	if history.skip != 0 {
+		return nil, "", errors.New("Codex history changed while reading")
+	}
+	if next != "" {
+		next = "0:" + next
+	}
+	return history.updates, next, nil
 }
 
+// A single provider page (even one turn) can exceed the remote transport
+// limit. Resume within that page by replaying its prefix without emitting it.
+func parseHistoryCursor(cursor string) (string, int, error) {
+	if cursor == "" {
+		return "", 0, nil
+	}
+	offset, page, ok := strings.Cut(cursor, ":")
+	skip, err := strconv.Atoi(offset)
+	if !ok || err != nil || skip < 0 {
+		return "", 0, errors.New("invalid Codex history cursor")
+	}
+	return page, skip, nil
+}
+
+var errHistoryPageFull = errors.New("Codex history page full")
+
 type codexHistoryHost struct {
-	updates    []codexObject
-	nextTurnID string
+	remaining, skip int
+	updates         []codexObject
+	nextTurnID      string
 }
 
 func (h *codexHistoryHost) Notify(method string, params any) error {
@@ -60,6 +92,39 @@ func (h *codexHistoryHost) Notify(method string, params any) error {
 		meta["camber/codexTurnId"] = h.nextTurnID
 		h.nextTurnID = ""
 	}
+	if h.skip > 0 {
+		h.skip--
+		return nil
+	}
+	// A replay uses the same completed item for start and finish. Send
+	// command output once, in the completion's display content, instead of
+	// also embedding it in both raw payloads and the start's content.
+	if update["kind"] == "execute" {
+		field := "rawOutput"
+		if update["sessionUpdate"] == "tool_call" {
+			field = "rawInput"
+			delete(update, "content")
+		}
+		if raw, ok := update[field].(json.RawMessage); ok {
+			var command map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &command); err != nil {
+				return err
+			}
+			delete(command, "aggregatedOutput")
+			update[field] = command
+		}
+	}
+	raw, err := json.Marshal(update)
+	if err != nil {
+		return err
+	}
+	if len(raw)+1 > h.remaining {
+		if len(h.updates) == 0 {
+			return errors.New("individual Codex history update exceeds the page limit")
+		}
+		return errHistoryPageFull
+	}
+	h.remaining -= len(raw) + 1
 	h.updates = append(h.updates, update)
 	return nil
 }
@@ -71,60 +136,69 @@ func (*codexHistoryHost) Call(context.Context, string, any, any) error {
 // An import needs historical updates. Normal restores use session/resume
 // and Amber's existing event log, without reading the native transcript.
 func (s *codexSession) replay(ctx context.Context, rpc *codexRPC) error {
-	params := codexObject{"threadId": s.id, "sortDirection": "asc", "itemsView": "full", "limit": 20}
+	var cursor string
 	for {
-		var page struct {
-			Data []struct {
-				ID        string
-				Items     []json.RawMessage
-				ItemsView string
-			}
-			NextCursor string
-		}
-		if err := rpc.call(ctx, "thread/turns/list", params, &page); err != nil {
+		next, err := s.replayPage(ctx, rpc, cursor)
+		if err != nil || next == "" {
 			return err
 		}
-		for _, turn := range page.Data {
-			if turn.ItemsView != "" && turn.ItemsView != "full" {
-				return errors.New("native Codex returned incomplete turn history")
-			}
-			t := &codexTurn{}
-			// Multi-agent v2 omits the delegated message. Its parent reports
-			// completion by turn ID, so mark the first update for the UI.
-			if history, ok := s.host.(*codexHistoryHost); ok {
-				history.nextTurnID = turn.ID
-			}
-			for _, raw := range turn.Items {
-				var item struct {
-					Type, ID string
-					Content  json.RawMessage
-				}
-				if err := json.Unmarshal(raw, &item); err != nil {
-					return err
-				}
-				if item.Type == "userMessage" {
-					t.activity = nil
-					if err := s.replayInput(item.ID, item.Content); err != nil {
-						return err
-					}
-				} else {
-					if err := s.item(t, raw, false); err != nil {
-						return err
-					}
-					if err := s.item(t, raw, true); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if page.NextCursor == "" {
-			return nil
-		}
-		if params["cursor"] == page.NextCursor {
-			return errors.New("native Codex repeated its history cursor")
-		}
-		params["cursor"] = page.NextCursor
+		cursor = next
 	}
+}
+
+func (s *codexSession) replayPage(ctx context.Context, rpc *codexRPC, cursor string) (string, error) {
+	params := codexObject{"threadId": s.id, "sortDirection": "asc", "itemsView": "full", "limit": 20}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	var page struct {
+		Data []struct {
+			ID        string
+			Items     []json.RawMessage
+			ItemsView string
+		}
+		NextCursor string
+	}
+	if err := rpc.call(ctx, "thread/turns/list", params, &page); err != nil {
+		return "", err
+	}
+	for _, turn := range page.Data {
+		if turn.ItemsView != "" && turn.ItemsView != "full" {
+			return "", errors.New("native Codex returned incomplete turn history")
+		}
+		t := &codexTurn{}
+		// Multi-agent v2 omits the delegated message. Its parent reports
+		// completion by turn ID, so mark the first update for the UI.
+		if history, ok := s.host.(*codexHistoryHost); ok {
+			history.nextTurnID = turn.ID
+		}
+		for _, raw := range turn.Items {
+			var item struct {
+				Type, ID string
+				Content  json.RawMessage
+			}
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return "", err
+			}
+			if item.Type == "userMessage" {
+				t.activity = nil
+				if err := s.replayInput(item.ID, item.Content); err != nil {
+					return "", err
+				}
+			} else {
+				if err := s.item(t, raw, false); err != nil {
+					return "", err
+				}
+				if err := s.item(t, raw, true); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	if page.NextCursor != "" && page.NextCursor == cursor {
+		return "", errors.New("native Codex repeated its history cursor")
+	}
+	return page.NextCursor, nil
 }
 
 func (s *codexSession) replayInput(id string, raw json.RawMessage) error {

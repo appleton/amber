@@ -2,7 +2,7 @@ import { createContext } from "svelte";
 import type { SubagentReference } from "../../subagents";
 
 export type SubagentTranscriptNavigation = {
-  open(reference: SubagentReference): void;
+  open(reference: SubagentReference, conversationId?: string | null): void;
 };
 
 const [getSubagentTranscriptNavigation, setSubagentTranscriptNavigation] =

@@ -1093,7 +1093,7 @@ export class OwnedChatSession implements PublicSession {
   enqueuePrompt(p: ACPQueuedPrompt) {
     if (!this.canEnqueuePrompt) throw new Error("Cannot enqueue prompt");
     this.clearPromptSuggestion();
-    void this.sendBusy("queue", p);
+    return this.sendBusy("queue", p).then((outcome) => outcome !== null);
   }
   async steerPrompt(text: string, content = textPromptContent(text)) {
     const generation = this.providerGeneration;

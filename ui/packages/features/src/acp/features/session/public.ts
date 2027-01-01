@@ -98,7 +98,7 @@ export interface PublicSession {
   persistPendingConversation(): void;
   requestPromptFocus(): void;
   consumePromptFocusRequest(): boolean;
-  enqueuePrompt(prompt: ACPQueuedPrompt): void;
+  enqueuePrompt(prompt: ACPQueuedPrompt): Promise<boolean>;
   clearQueuedPrompt(id?: string): void;
   prioritizeQueuedPrompt(id?: string): void;
   sendQueuedPrompt(id?: string): void;

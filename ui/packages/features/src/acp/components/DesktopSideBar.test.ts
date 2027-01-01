@@ -892,6 +892,19 @@ describe("federated sidebar", () => {
     expect(onSelectWorkspace).toHaveBeenCalledTimes(3);
   });
 
+  it("routes Cmd-T to the tab menu and keeps Cmd-P for the search palette", async () => {
+    setup();
+    const open = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("camber:desktop-new-tab", open);
+    onTestFinished(() => window.removeEventListener("camber:desktop-new-tab", open));
+    expect(await fireEvent.keyDown(window, { metaKey: true, key: "t" })).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull();
+    await fireEvent.keyDown(window, { metaKey: true, key: "p" });
+    expect(await screen.findByRole("dialog", { name: "Search conversations" })).toBeVisible();
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   it("opens spawned remote conversations through search on the matching host", async () => {
     const { openConversation } = setup();
     await fireEvent.click(screen.getByRole("button", { name: "Search" }));

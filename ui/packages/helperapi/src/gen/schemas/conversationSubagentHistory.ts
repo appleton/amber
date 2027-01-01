@@ -9,5 +9,8 @@ import type { ConversationSubagentHistoryUpdatesItem } from "./conversationSubag
 export interface ConversationSubagentHistory {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  append?: boolean;
+  nextCursor?: string;
+  revision?: string;
   updates: ConversationSubagentHistoryUpdatesItem[];
 }

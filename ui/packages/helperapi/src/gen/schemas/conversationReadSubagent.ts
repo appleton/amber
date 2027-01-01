@@ -10,5 +10,9 @@ export interface ConversationReadSubagent {
   readonly $schema?: string;
   /** @minLength 1 */
   conversationId: string;
+  /** @maxLength 8192 */
+  cursor?: string;
+  /** @maxLength 96 */
+  knownRevision?: string;
   threadId: string;
 }

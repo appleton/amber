@@ -977,8 +977,12 @@
               aria-label="Waiting for your input"
             ></span>
           {:else if rowState.working}
-            <span class="flex size-3.5 shrink-0 items-center justify-center">
-              <ProgressRing label="Conversation responding" />
+            <!-- Animate the HTML layer. WebKit can stop repainting SVG strokes
+                 under the picker's backdrop filter. -->
+            <span
+              class="flex size-3.5 shrink-0 items-center justify-center motion-safe:animate-spin"
+            >
+              <ProgressRing animated={false} label="Conversation responding" />
             </span>
           {:else if rowState.unread}
             <span

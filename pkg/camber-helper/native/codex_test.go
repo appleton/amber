@@ -21,21 +21,66 @@ import (
 func TestReadCodexSubagent(t *testing.T) {
 	d, h, ctx := codexFake(t, "history")
 	binary := d.(*codexDriver).binary
-	_, err := ReadCodexSubagent(ctx, binary, os.Environ(), "another-parent", "child")
+	_, _, err := ReadCodexSubagent(ctx, binary, os.Environ(), "another-parent", "child", "")
 	require.Error(t, err)
 	assert.NotContains(t, h.trace(t), "thread/turns/list")
-	updates, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "child")
+	updates, next, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "child", "")
 	require.NoError(t, err)
-	require.Len(t, updates, 2)
+	require.Len(t, updates, 1)
 	assert.Equal(t, "user_message_chunk", updates[0]["sessionUpdate"])
-	assert.Equal(t, "agent_message_chunk", updates[1]["sessionUpdate"])
-	assert.Equal(t, "second", updates[1]["_meta"].(codexObject)["camber/codexTurnId"])
-	assert.Equal(t, "prior answer", updates[1]["content"].(codexObject)["text"])
+	require.NotEmpty(t, next)
+	updates, next, err = ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "child", next)
+	require.NoError(t, err)
+	require.Empty(t, next)
+	require.Len(t, updates, 1)
+	assert.Equal(t, "agent_message_chunk", updates[0]["sessionUpdate"])
+	assert.Equal(t, "second", updates[0]["_meta"].(codexObject)["camber/codexTurnId"])
+	assert.Equal(t, "prior answer", updates[0]["content"].(codexObject)["text"])
 	log := h.trace(t)
 	assert.Equal(t, 2, strings.Count(log, "thread/turns/list"))
 	for _, method := range []string{"thread/resume", "thread/start", "turn/start", "account/read"} {
 		assert.NotContains(t, log, method)
 	}
+}
+
+func TestCodexHistorySendsCommandOutputOnce(t *testing.T) {
+	history := &codexHistoryHost{remaining: 1024}
+	replay := &codexSession{host: history}
+	turn := &codexTurn{}
+	raw := json.RawMessage(`{"type":"commandExecution","id":"tool","command":"ls","exitCode":0,"aggregatedOutput":"large output"}`)
+	require.NoError(t, replay.item(turn, raw, false))
+	require.NoError(t, replay.item(turn, raw, true))
+	require.Len(t, history.updates, 2)
+	encoded, err := json.Marshal(history.updates)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(encoded), "large output"))
+	assert.NotContains(t, history.updates[0], "content")
+	assert.Equal(t, codexToolText("large output"), history.updates[1]["content"])
+	assert.Contains(t, string(encoded), `"exitCode":0`)
+}
+
+func TestCodexHistoryPageResumesInsideTurn(t *testing.T) {
+	first := &codexHistoryHost{remaining: 160, nextTurnID: "one"}
+	replay := &codexSession{host: first}
+	require.NoError(t, replay.chunk("agent_message_chunk", "a", "First"))
+	require.ErrorIs(t, replay.chunk("agent_message_chunk", "b", "Second"), errHistoryPageFull)
+	require.Len(t, first.updates, 1)
+	page, skip, err := parseHistoryCursor("1:provider:next")
+	require.NoError(t, err)
+	assert.Equal(t, "provider:next", page)
+	second := &codexHistoryHost{remaining: 160, skip: skip, nextTurnID: "one"}
+	replay.host = second
+	require.NoError(t, replay.chunk("agent_message_chunk", "a", "First"))
+	require.NoError(t, replay.chunk("agent_message_chunk", "b", "Second"))
+	require.Len(t, second.updates, 1)
+	assert.Equal(t, "b", second.updates[0]["messageId"])
+	assert.NotContains(t, second.updates[0], "_meta")
+	_, _, err = parseHistoryCursor("-1:bad")
+	require.Error(t, err)
+	replay.host = &codexHistoryHost{remaining: 10}
+	err = replay.chunk("agent_message_chunk", "b", "too large")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, errHistoryPageFull)
 }
 
 func TestCodexInitializeProbeAndAuth(t *testing.T) {

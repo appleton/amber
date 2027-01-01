@@ -306,6 +306,22 @@ describe("buildSubagentTranscriptIndex", () => {
     expect(index.codexEntries("codex:worker")[0]?.prompt).toBe("Later request");
   });
 
+  it("follows later activity after an inferred Codex completion", () => {
+    const updates = ["started", "completed", "interacted", "interrupted"].map((activity) => ({
+      sessionUpdate: "tool_call",
+      toolCallId: activity,
+      title: activity,
+      _meta: { codex: { subagent: { threadId: "worker", activity } } },
+    })) as SessionUpdate[];
+    const status = (count: number) =>
+      buildSubagentTranscriptIndex(materialize(updates.slice(0, count))).referenceForKey(
+        "codex:worker",
+      )?.status;
+    expect(status(2)).toBe("completed");
+    expect(status(3)).toBe("running");
+    expect(status(4)).toBe("interrupted");
+  });
+
   it("aggregates Codex collaboration and activity by receiver thread", () => {
     const materializer = new TurnMaterializer();
     const updates = [

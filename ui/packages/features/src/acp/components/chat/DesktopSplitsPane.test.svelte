@@ -54,7 +54,9 @@
     remote?: { state: AppStore; send: HostMessageSender };
     events: SessionEvent[];
     sendPrompt?: (text: string) => Promise<string | null>;
-    enqueuePrompt?: (prompt: { text: string }) => void;
+    enqueuePrompt?: (prompt: { text: string }) => Promise<boolean>;
+    loadOlder?: () => Promise<void>;
+    archiving?: string[];
     splitsCache: DesktopSplitsCache;
   }
 
@@ -62,6 +64,8 @@
     events,
     sendPrompt,
     enqueuePrompt,
+    loadOlder,
+    archiving = [],
     draftIds = [],
     rows = [],
     archived = [],
@@ -117,7 +121,13 @@
       return !!enqueuePrompt;
     },
     enqueuePrompt: (prompt: { text: string }) => enqueuePrompt?.(prompt),
-    isSending: false,
+    get isSending() {
+      return this.isPrompting;
+    },
+    get hasOlder() {
+      return !!loadOlder;
+    },
+    loadOlder: () => loadOlder?.(),
     pendingPermissionRequests: [],
   };
   const claudeAgent = {
@@ -134,7 +144,9 @@
     getSessionByConversationId: (id: string) =>
       draftIds.includes(id)
         ? { ...session, conversationId: id, sessionId: null, pendingConversationId: id }
-        : session,
+        : id === session.conversationId
+          ? session
+          : { ...session, conversationId: id },
     getConversationStatus: () => ({
       working: session.isPrompting,
       waitingForUser: false,
@@ -151,7 +163,7 @@
         getAgentName: () => "Test agent",
         getAgentIconUrl: () => undefined,
       },
-      isArchiving: () => false,
+      isArchiving: (id: string) => archiving.includes(id),
     }) as unknown as WorkspaceActions;
 
   _setACPContextForTests(sessionRepo);

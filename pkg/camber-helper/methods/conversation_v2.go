@@ -159,10 +159,17 @@ type ConversationPreviewTool struct {
 type ConversationReadSubagent struct {
 	ConversationID string `json:"conversationId" minLength:"1"`
 	ThreadID       string `json:"threadId" format:"uuid"`
+	Cursor         string `json:"cursor,omitempty" maxLength:"8192"`
+	KnownRevision  string `json:"knownRevision,omitempty" maxLength:"96"`
 }
 
+// When Append is true, Updates only contains the suffix after KnownRevision.
+// Revision identifies the reconstructed page, including the reused prefix.
 type ConversationSubagentHistory struct {
-	Updates []map[string]any `json:"updates" nullable:"false"`
+	Revision   string           `json:"revision,omitempty"`
+	Append     bool             `json:"append,omitempty"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+	Updates    []map[string]any `json:"updates" nullable:"false"`
 }
 
 // Cursor is absent on open. PreviousCursor selects an older window; NextCursor

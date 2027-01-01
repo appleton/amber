@@ -14,7 +14,7 @@
   const busy = $derived(parent.isPrompting || parent.isRemoteWorking);
   const disabled = $derived(
     sending ||
-      parent.isSending ||
+      (!busy && parent.isSending) ||
       !parent.hasSession ||
       parent.isReadOnly ||
       parent.hasPendingHandoff ||
@@ -29,11 +29,13 @@
     error = "";
     try {
       if (busy) {
-        parent.enqueuePrompt({
+        const accepted = await parent.enqueuePrompt({
           text,
           content: [{ type: "text", text }],
           cwd: parent.activeWorkspaceCwd ?? "",
         });
+        if (!accepted)
+          throw new Error(parent.promptError?.error.message ?? "Could not queue follow-up.");
       } else {
         await parent.send(text, undefined);
         if (parent.promptError) throw new Error(parent.promptError.error.message);

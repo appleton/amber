@@ -20,6 +20,7 @@
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import { conversationTree } from "../../conversationDescendants";
   import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
   import WorkspaceHome, { type WorkspaceActions } from "./WorkspaceHome.svelte";
   import WorkspaceBranchIcon from "../ui/WorkspaceBranchIcon.svelte";
@@ -774,21 +775,21 @@
       if ((d.kind !== "chat" && d.kind !== "subagent-chat") || !d.conversationId) continue;
       const controller = controllerForTab(current, tabId);
       const row = chatSummary(d.conversationId);
-      if (homeActions?.isArchiving(d.conversationId)) {
-        untrack(() => controller?.closeTab(tabId, undefined, "cleanup"));
-        continue;
-      }
+      // Keep background tabs in their original panes until the archive commits.
+      // Cancelling the countdown then needs no layout or focus rollback.
+      if (row && homeActions?.isArchiving(d.conversationId)) continue;
       // A draft can move via the global project picker while its old layout is cached.
       if (
         d.conversationId !== activeConversationId &&
-        (!belongsToWorkspace(current.cacheKey, d.conversationId) ||
+        ((!row && conversations.archived.some((session) => session.id === d.conversationId)) ||
+          !belongsToWorkspace(current.cacheKey, d.conversationId) ||
           (draft &&
             draft !== tabId &&
             d.kind === "chat" &&
             isDraft(d.conversationId) &&
             !(row && isListedWorkspaceConversation(row))))
       ) {
-        untrack(() => controller?.closeTab(tabId, undefined, "cleanup"));
+        untrack(() => closeRemovedTab(current, tabId, d.conversationId!));
         continue;
       }
       if (!controller?.allPaneIds.some((pane) => controller.selectedTab(pane)?.id === tabId))
@@ -2084,7 +2085,7 @@
         descriptor.conversationId !== activeConversationId &&
         !belongsToWorkspace(targetEntry.cacheKey, descriptor.conversationId)
       ) {
-        controller.closeTab(tab.id, undefined, "cleanup");
+        closeRemovedTab(targetEntry, tab.id, descriptor.conversationId);
         continue;
       }
       restorePersistedDesktopDescriptor(
@@ -2415,8 +2416,12 @@
           toolTip: action.disabledReason,
         });
         if (index === 0) {
-          for (const row of workspaceSessions) {
+          // Home has the full tree. Keep the other actions within reach here.
+          let recent = 0;
+          for (const { item: row } of conversationTree(workspaceSessions)) {
             if (chatTabFor(currentEntry, row.id)) continue;
+            if (recent === 5) break;
+            recent++;
             const title = row.nickname || row.title || "New conversation";
             const characters = Array.from(title);
             items.push({
@@ -2488,9 +2493,12 @@
     }
   }
 
-  function openDesktopSubagentTranscript(reference: SubagentReference): void {
+  function openDesktopSubagentTranscript(
+    reference: SubagentReference,
+    sourceId?: string | null,
+  ): void {
     if (!subagentProvidesTranscript(reference)) return;
-    const conversationId = desktopChatSession.conversationId ?? activeConversationId;
+    const conversationId = sourceId ?? desktopChatSession.conversationId ?? activeConversationId;
     const target = entry && activeDesktopPaneTarget(entry);
     if (conversationId && target) openSubagentTab(conversationId, reference, target);
   }
@@ -3292,6 +3300,24 @@
     if ((detail?.hostId ?? "local") === hostId) openDesktopDiffTab(detail);
   }
 
+  // Only ordinary closes belong in Reopen Closed Tab.
+  function closeRemovedTab(
+    target: DesktopSplitsEntry,
+    tab: TabID,
+    id: string,
+    reason: "user" | "cleanup" = "cleanup",
+  ) {
+    const previous = target.lastClosedTab;
+    if (!controllerForTab(target, tab)?.closeTab(tab, undefined, reason)) return false;
+    const descriptor = previous?.descriptor;
+    target.lastClosedTab =
+      (descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat") &&
+      descriptor.conversationId === id
+        ? undefined
+        : previous;
+    return true;
+  }
+
   export function closeConversationForRemoval(owner: string, id: string) {
     const target = entry;
     if (hostId !== owner || activeConversationId !== id || !target || target.cacheKey !== layoutKey)
@@ -3299,13 +3325,7 @@
     if (isDesktopChatLayoutKey(target.cacheKey)) return Promise.resolve(onNewWorkspaceDraft());
     const tab = chatTabFor(target, id);
     if (!tab) return Promise.resolve(onNewWorkspaceDraft());
-    // Only ordinary closes belong in Reopen Closed Tab.
-    const previous = target.lastClosedTab;
-    if (!controllerForTab(target, tab)?.closeTab(tab)) return;
-    target.lastClosedTab =
-      previous?.descriptor.kind === "chat" && previous.descriptor.conversationId === id
-        ? undefined
-        : previous;
+    if (!closeRemovedTab(target, tab, id, "user")) return;
     // A removed session can no longer anchor Home to this workspace.
     // Bind a draft here before the session-close event selects the default project.
     return pendingChatClose?.replacement.then((replacement) =>

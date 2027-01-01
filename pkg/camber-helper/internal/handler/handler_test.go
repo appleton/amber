@@ -444,6 +444,28 @@ func TestRequestContextDeadlines(t *testing.T) {
 	assert.False(t, sawNoDeadline)
 }
 
+func TestSubagentHistoryPageRefresh(t *testing.T) {
+	updates := []map[string]any{{"message": "historical output"}, {"message": "new"}}
+	first, err := subagentHistoryPage(updates[:1], "", "")
+	require.NoError(t, err)
+	require.NotEmpty(t, first.Revision)
+	unchanged, err := subagentHistoryPage(updates[:1], "", first.Revision)
+	require.NoError(t, err)
+	assert.True(t, unchanged.Append)
+	assert.Empty(t, unchanged.Updates)
+	appended, err := subagentHistoryPage(updates, "next", first.Revision)
+	require.NoError(t, err)
+	assert.True(t, appended.Append)
+	assert.Equal(t, updates[1:], appended.Updates)
+	assert.Equal(t, "next", appended.NextCursor)
+	updates[0]["message"] = "edited"
+	replaced, err := subagentHistoryPage(updates, "", appended.Revision)
+	require.NoError(t, err)
+	assert.False(t, replaced.Append)
+	assert.Equal(t, updates, replaced.Updates)
+	assert.NotEqual(t, appended.Revision, replaced.Revision)
+}
+
 func TestConversationReadSubagentDeadline(t *testing.T) {
 	h := New()
 	ctx, cancel := h.newRequestContext(methods.ConversationReadSubagentMethod)

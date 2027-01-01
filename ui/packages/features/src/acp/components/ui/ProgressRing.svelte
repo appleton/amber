@@ -1,5 +1,9 @@
 <script lang="ts">
-  let { color = "#008aff", label }: { color?: string; label?: string } = $props();
+  let {
+    color = "#008aff",
+    label,
+    animated = true,
+  }: { color?: string; label?: string; animated?: boolean } = $props();
 </script>
 
 <svg
@@ -12,6 +16,7 @@
   aria-hidden={label ? undefined : true}
 >
   <circle
+    class:animated
     cx="6"
     cy="6"
     r="5"
@@ -25,7 +30,7 @@
 <style>
   /* WebKit can freeze sibling transform animations inside scrolling lists. */
   @media (prefers-reduced-motion: no-preference) {
-    circle {
+    circle.animated {
       animation: spin 1s linear infinite;
     }
   }

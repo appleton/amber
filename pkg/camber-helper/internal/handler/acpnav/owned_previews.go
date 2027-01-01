@@ -70,6 +70,9 @@ func (t *OwnedTx) conversationPreview() (string, []methods.ConversationPreviewTo
 		if err := rows.Scan(&e.Seq, &e.Kind, &raw); err != nil {
 			return "", nil, err
 		}
+		if e.Kind == "userMessage" && key != "" {
+			break
+		}
 		if e.Kind == "historyRebased" || e.Kind == "legacyLeg" || e.Kind == "turnStarted" && (active || key != "") {
 			break
 		}

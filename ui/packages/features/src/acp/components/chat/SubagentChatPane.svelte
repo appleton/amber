@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { ContentBlock } from "@agentclientprotocol/sdk";
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
@@ -39,23 +40,26 @@
   const lastActivity = $derived(codexEntries.at(-1)?.event.toolCallId);
   let running = $derived(subagentStatusIsRunning(reference?.status));
   const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
-  let history = $state.raw<{ key: string; updates: TranscriptUpdate[] }>();
+  type HistoryPage = { revision?: string; updates: TranscriptUpdate[] };
+  let history = $state.raw<{ key: string; pages: Map<string, HistoryPage> }>();
   const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
   const codexEvents = $derived.by(() => {
     if (history?.key !== historyKey) return;
     const replies = reference && codexFollowUpMessages(reference, codexEntries, chatSession.events);
     const transcript = new TurnMaterializer("complete", agentServer);
-    for (const update of history.updates) {
-      const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
-      const text = typeof turn === "string" && replies?.get(turn);
-      if (text && update.sessionUpdate !== "user_message_chunk") {
-        transcript.apply({
-          sessionUpdate: "user_message_chunk",
-          messageId: "follow-up-" + turn,
-          content: { type: "text", text },
-        });
+    for (const page of history.pages.values()) {
+      for (const update of page.updates) {
+        const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
+        const text = typeof turn === "string" && replies?.get(turn);
+        if (text && update.sessionUpdate !== "user_message_chunk") {
+          transcript.apply({
+            sessionUpdate: "user_message_chunk",
+            messageId: "follow-up-" + turn,
+            content: { type: "text", text },
+          });
+        }
+        transcript.apply(update);
       }
-      transcript.apply(update);
     }
     return [...transcript.events];
   });
@@ -75,12 +79,35 @@
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const page = await api.camberConversationReadSubagent(params);
-        if (disposed) return;
-        history = { key, updates: page.updates as TranscriptUpdate[] };
+        const previous = untrack(() => (history?.key === key ? history.pages : undefined));
+        const pages = new Map<string, HistoryPage>();
+        let changed = false;
+        let cursor = "";
+        do {
+          if (pages.has(cursor)) throw new Error("Repeated subagent history cursor");
+          const cached = previous?.get(cursor);
+          const page = await api.camberConversationReadSubagent({
+            ...params,
+            ...(cursor && { cursor }),
+            ...(cached?.revision && { knownRevision: cached.revision }),
+          });
+          if (disposed) return;
+          const updates = page.updates as TranscriptUpdate[];
+          if (page.append && cached && !updates.length) {
+            pages.set(cursor, cached);
+          } else {
+            changed = true;
+            pages.set(cursor, {
+              revision: page.revision,
+              updates: page.append && cached ? cached.updates.concat(updates) : updates,
+            });
+          }
+          cursor = page.nextCursor ?? "";
+        } while (cursor);
+        if (changed || pages.size !== previous?.size) history = { key, pages };
       } catch {
         // Older helpers and ephemeral children may only have parent activity.
-        if (!disposed && history?.key !== key) history = { key, updates: [] };
+        if (!disposed && history?.key !== key) history = { key, pages: new Map() };
       }
       if (!disposed && refresh) timer = setTimeout(read, 5000);
     }
@@ -134,7 +161,26 @@
     if (entry.action === "closeAgent") return "Closed";
     return entry.event.title || "Activity";
   }
+  const canRecover = $derived(
+    chatSession.isPreparingSessionOptions ||
+      chatSession.loadingOlder ||
+      acp.getSessionByConversationId(conversationId)?.hasOlder,
+  );
 </script>
+
+{#snippet recoverReference()}
+  {#if chatSession.isPreparingSessionOptions || chatSession.loadingOlder}
+    <p class="text-psx-foreground-secondary text-sm">Loading subagent history…</p>
+  {:else}
+    <button
+      type="button"
+      class="text-psx-link cursor-default text-sm"
+      onclick={() => chatSession.loadOlder()}
+    >
+      Load earlier history to find this subagent
+    </button>
+  {/if}
+{/snippet}
 
 <div class="bg-psx-background text-psx-foreground flex h-full min-w-0 flex-col">
   {#if codexThread && !codexEvents}
@@ -147,6 +193,9 @@
         data-chat-transcript-content
         class="relative mx-auto flex w-full max-w-3xl flex-col gap-2.5 px-4 py-10"
       >
+        {#if !reference && canRecover}
+          {@render recoverReference()}
+        {/if}
         {#if reference?.prompt && !initialInput}
           <UserMessageBubble content={delegatedTaskContent(reference.prompt)} />
         {/if}
@@ -184,16 +233,8 @@
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <main class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
-        {#if !reference && (chatSession.isPreparingSessionOptions || chatSession.loadingOlder)}
-          <p class="text-psx-foreground-secondary text-sm">Loading subagent history…</p>
-        {:else if !reference && acp.getSessionByConversationId(conversationId)?.hasOlder}
-          <button
-            type="button"
-            class="text-psx-link cursor-default text-sm"
-            onclick={() => chatSession.loadOlder()}
-          >
-            Load earlier history to find this subagent
-          </button>
+        {#if !reference && canRecover}
+          {@render recoverReference()}
         {:else if !reference}
           <div class="border-psx-border bg-psx-editor-background rounded-xl border px-4 py-3">
             <div class="text-sm font-medium">Transcript unavailable</div>

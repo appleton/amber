@@ -404,7 +404,11 @@ function mergedStatus(
   // still appears later in transcript order and must not downgrade an
   // authoritative terminal state back to running. A later reported state
   // (for example after resumeAgent) remains free to transition it again.
-  if (next.statusSource === "activity" && !subagentStatusIsRunning(existing.status)) {
+  if (
+    existing.statusSource === "reported" &&
+    next.statusSource === "activity" &&
+    !subagentStatusIsRunning(existing.status)
+  ) {
     return {
       value: existing.status,
       source: existing.statusSource,

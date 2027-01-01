@@ -122,6 +122,7 @@
     type DesktopSettingsNavSection,
   } from "./settings/settingsSections";
   import {
+    DESKTOP_NEW_TAB_EVENT,
     DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
     type DesktopNewTabAvailability,
     type DesktopOpenConversationSearchEventDetail,
@@ -939,6 +940,12 @@
       (!isTerminalKeyboardTarget(event.target) || event.metaKey)
     ) {
       event.preventDefault();
+      if (
+        event.key.toLowerCase() === "t" &&
+        !window.dispatchEvent(new CustomEvent(DESKTOP_NEW_TAB_EVENT, { cancelable: true }))
+      ) {
+        return;
+      }
       openConversationSearch("+");
       return;
     }

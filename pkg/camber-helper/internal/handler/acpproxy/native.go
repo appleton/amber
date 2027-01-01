@@ -24,19 +24,19 @@ func NativeAvailable(name string, overrides map[string]string) bool {
 
 // ReadCodexSubagent uses the parent's configured CLI and profile, including
 // CODEX_HOME, even when its interactive provider process is no longer loaded.
-func ReadCodexSubagent(ctx context.Context, cfg AgentServerConfig, parent, child string) ([]map[string]any, error) {
+func ReadCodexSubagent(ctx context.Context, cfg AgentServerConfig, parent, child, cursor string) ([]map[string]any, string, error) {
 	if cfg.Type != "native" || cfg.Command != "codex" {
-		return nil, errors.New("native Codex history unavailable")
+		return nil, "", errors.New("native Codex history unavailable")
 	}
 	env, err := buildProcessEnv(startConfig{native: true, binary: "codex", env: cfg.Env})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	binary, ok := nativeExecutable("codex", env)
 	if !ok {
-		return nil, errors.New("cannot find the Codex CLI")
+		return nil, "", errors.New("cannot find the Codex CLI")
 	}
-	return native.ReadCodexSubagent(ctx, binary, env, parent, child)
+	return native.ReadCodexSubagent(ctx, binary, env, parent, child, cursor)
 }
 
 func nativeExecutable(provider string, env []string) (string, bool) {

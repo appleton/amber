@@ -99,6 +99,96 @@ describe("DesktopSplitsPane subagent tabs", () => {
     await waitFor(() => expect(frame).toHaveAttribute("data-panel-focus", "fade"));
   });
 
+  it("preserves background tabs through archive undo and skips committed archives in Reopen Closed Tab", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    const rows = ["conversation-test", "background", "previous"].map((id) => ({
+      id,
+      sessionId: id,
+      workspacePath: "/workspace",
+      agentServer: "poolside",
+      title: id,
+    }));
+    const view = render(Harness, {
+      props: { events: [], rows, splitsCache, workspace: { layoutKey } },
+    });
+    const home = screen.getByRole("tab", { name: "Workspace home" });
+    await fireEvent.click(home);
+    const list = within(screen.getByRole("region", { name: "Workspace home" }));
+    for (const id of ["background", "previous"]) {
+      await fireEvent.click(list.getByText(id), { metaKey: true });
+    }
+    const entry = splitsCache.get(layoutKey)!;
+    const previous = Object.entries(entry.descriptors).find(
+      ([, d]) => d.kind === "chat" && d.conversationId === "previous",
+    )![0];
+    expect(entry.mainController.closeTab(previous)).toBe(true);
+    const tab = screen.getByRole("tab", { name: "background" });
+    await view.rerender({ archiving: ["background"] });
+    expect(list.queryByText("background")).toBeNull();
+    await view.rerender({ archiving: [] });
+    expect(screen.getByRole("tab", { name: "background" })).toBe(tab);
+    expect(home).toHaveAttribute("aria-selected", "true");
+    await view.rerender({
+      rows: rows.filter((r) => r.id !== "background"),
+      archived: [
+        { ...rows[1]!, archived: true, cwd: "/workspace", active: false, workingDirectories: [] },
+      ],
+    });
+    expect(tab).not.toBeInTheDocument();
+    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab", { cancelable: true }));
+    expect(await screen.findByRole("tab", { name: "previous" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "background" })).toBeNull();
+  });
+
+  it("limits the native menu to five recent closed root conversations", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({
+        ...previous,
+        environment: {
+          ...previous.environment,
+          assistantHost: "desktop",
+          operatingSystem: "darwin",
+        },
+      });
+      const rows = Array.from({ length: 9 }, (_, i) => ({
+        id: String(i),
+        sessionId: String(i),
+        title: "Chat " + i,
+        agentServer: "poolside",
+        workspacePath: "/workspace",
+        parentId: i === 1 ? "0" : undefined,
+      }));
+      render(Harness, {
+        props: {
+          events: [],
+          rows,
+          splitsCache: new DesktopSplitsCache(),
+          workspace: { layoutKey: 'workspace:["local","/workspace"]' },
+        },
+      });
+      nativeMenu.mockClear();
+      await fireEvent.click(screen.getAllByRole("button", { name: "New tab" })[0]!);
+      const items = nativeMenu.mock.calls[0]![0];
+      expect(items.map((item: { label?: string }) => item.label)).toEqual([
+        "New conversation",
+        "Chat 0",
+        "Chat 2",
+        "Chat 3",
+        "Chat 4",
+        "Chat 5",
+        undefined,
+        "Terminal",
+        "Files",
+        "Review Diff",
+      ]);
+    } finally {
+      nativeMenu.mockClear();
+      appState.set(previous);
+    }
+  });
+
   it("offers only closed workspace conversations in the native tab menu and opens the selection", async () => {
     const previous = get(appState);
     try {
@@ -728,6 +818,129 @@ describe("DesktopSplitsPane subagent tabs", () => {
     }
   });
 
+  it("loads later child pages and can still recover a delegation from older parent turns", async () => {
+    const loadOlder = vi.fn().mockResolvedValue(undefined);
+    const jsonrpcCall = vi.fn(
+      async (method: string, params?: { cursor?: string; knownRevision?: string }) =>
+        method === "camber/conversation/readSubagent"
+          ? {
+              revision: params?.cursor ?? "first",
+              append: !!params?.knownRevision,
+              updates: params?.knownRevision
+                ? []
+                : [
+                    {
+                      sessionUpdate: params?.cursor ? "agent_message_chunk" : "user_message_chunk",
+                      messageId: params?.cursor ?? "first",
+                      content: {
+                        type: "text",
+                        text: params?.cursor ? "Second reply" : "First request",
+                      },
+                    },
+                  ],
+              nextCursor: params?.cursor ? undefined : "second",
+            }
+          : {},
+    );
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    const rows = [
+      {
+        id: "other",
+        workspacePath: "/workspace",
+        title: "Older conversation",
+        metadata: {
+          subagents: [{ key: "codex:worker", title: "Old worker", status: "completed" }],
+        },
+      },
+    ];
+    const view = render(Harness, {
+      props: {
+        events: [],
+        rows,
+        loadOlder,
+        splitsCache: new DesktopSplitsCache(),
+        workspace: { layoutKey: 'workspace:["local","/workspace"]' },
+      },
+    });
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Old worker" }));
+    await waitFor(() =>
+      expect(jsonrpcCall).toHaveBeenCalledWith("camber/conversation/readSubagent", {
+        conversationId: "other",
+        threadId: "worker",
+        cursor: "second",
+      }),
+    );
+    expect(await screen.findByText("First request")).toBeVisible();
+    expect(await screen.findByText("Second reply")).toBeVisible();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Load earlier history to find this subagent" }),
+    );
+    expect(loadOlder).toHaveBeenCalledOnce();
+    await view.rerender({
+      events: [
+        {
+          eventKind: "tool_call",
+          toolCallId: "start",
+          title: "Start",
+          status: "completed",
+          _meta: {
+            codex: {
+              subagent: { threadId: "worker", path: "/root/reviewer", activity: "completed" },
+            },
+          },
+        },
+      ],
+    });
+    expect(await screen.findByRole("textbox", { name: "Follow up with reviewer" })).toBeVisible();
+    await waitFor(() =>
+      expect(jsonrpcCall).toHaveBeenCalledWith("camber/conversation/readSubagent", {
+        conversationId: "other",
+        threadId: "worker",
+        cursor: "second",
+        knownRevision: "second",
+      }),
+    );
+    expect(screen.getByText("First request")).toBeVisible();
+    expect(screen.getByText("Second reply")).toBeVisible();
+  });
+
+  it("opens a nested Claude delegation under the source conversation from Home", async () => {
+    const events: SessionEvent[] = [
+      ...claudeEvents("completed"),
+      {
+        eventKind: "tool_call",
+        toolCallId: "nested",
+        title: "Nested",
+        status: "completed",
+        rawInput: { description: "Nested reviewer" },
+        _meta: { claudeCode: { toolName: "Task", subagent: true, parentToolUseId: "task-auth" } },
+      },
+    ];
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    render(Harness, {
+      props: {
+        events,
+        splitsCache,
+        workspace: { layoutKey },
+        rows: [{ id: "other", workspacePath: "/workspace", title: "Other" }],
+      },
+    });
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Auth researcher" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Open subagent transcript: Nested reviewer/ }),
+    );
+    expect(Object.values(splitsCache.get(layoutKey)!.descriptors)).toContainEqual(
+      expect.objectContaining({
+        kind: "subagent-chat",
+        conversationId: "other",
+        subagentKey: "claude:nested",
+      }),
+    );
+  });
+
   it("reads a native transcript only when selecting the child and reuses the background tab", async () => {
     const sendPrompt = vi.fn().mockResolvedValue(null);
     const activity = (kind: string, toolCallId = kind): SessionEvent => ({
@@ -850,7 +1063,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
   });
 
   it("shows the delegated Claude input and queues a follow-up through the busy parent", async () => {
-    const enqueuePrompt = vi.fn();
+    const enqueuePrompt = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     render(Harness, {
       props: {
         events: claudeEvents("in_progress"),
@@ -873,6 +1086,11 @@ describe("DesktopSplitsPane subagent tabs", () => {
         text: expect.stringMatching(/existing Claude subagent .*task-auth.*\n\nAny progress\?$/),
       }),
     );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not queue follow-up");
+    expect(input).toHaveValue("Any progress?");
+    await fireEvent.click(screen.getByRole("button", { name: "Queue follow-up" }));
+    await waitFor(() => expect(input).toHaveValue(""));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("restores the chat tab's visible state when reselected after a subagent tab", async () => {
