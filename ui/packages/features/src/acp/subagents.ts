@@ -5,6 +5,8 @@ export type SubagentProvider = "claude" | "codex" | "pool";
 
 export type SubagentReference = {
   key: string;
+  parentKey?: string;
+  agentPath?: string;
   provider: SubagentProvider;
   id: string;
   title: string;
@@ -14,6 +16,8 @@ export type SubagentReference = {
   reasoningEffort?: string;
   sourceToolCallId: string;
 };
+
+export type SubagentSummary = Pick<SubagentReference, "key" | "parentKey" | "title" | "status">;
 
 export type CodexSubagentEntry = {
   event: ToolCall;
@@ -64,30 +68,50 @@ const POOL_SUBAGENT_TOOL_NAME = "subagent";
 // text stays on the reference as `prompt`.
 const POOL_TITLE_LIMIT = 120;
 
+// Home only needs the references. Avoid building transcript arrays and
+// remapping every turn for each loaded conversation in the workspace.
+export function collectSubagentReferences(
+  events: readonly SessionEvent[],
+  turns: readonly TurnMetadata[] = [],
+  options: SubagentTranscriptIndexOptions = {},
+  codexActivity?: Map<string, CodexSubagentEntry[]>,
+): ReadonlyMap<string, SubagentReference> {
+  const references = new Map<string, IndexedReference>();
+  for (const [index, event] of events.entries()) {
+    if (event.eventKind !== "tool_call") continue;
+    if (isPoolSubagentTool(event)) {
+      const reference = poolReference(event);
+      references.set(reference.key, reference);
+    } else if (isClaudeSubagentTool(event)) {
+      const reference = claudeReference(event);
+      references.set(reference.key, reference);
+    }
+    for (const { reference, entry } of codexCandidates(event, index)) {
+      references.set(reference.key, mergeReference(references.get(reference.key), reference));
+      if (codexActivity) {
+        const entries = codexActivity.get(reference.key) ?? [];
+        entries.push(entry);
+        codexActivity.set(reference.key, entries);
+      }
+    }
+  }
+  settleCodexReferences(references, turns, options);
+  return references;
+}
+
 export function buildSubagentTranscriptIndex(
   events: readonly SessionEvent[],
   turns: readonly TurnMetadata[] = [],
   options: SubagentTranscriptIndexOptions = {},
 ): SubagentTranscriptIndex {
-  const references = new Map<string, IndexedReference>();
   const claudeChildren = new Map<string, SessionEvent[]>();
   const codexActivity = new Map<string, CodexSubagentEntry[]>();
-  const claudeRootIds = new Set<string>();
+  const references = collectSubagentReferences(events, turns, options, codexActivity);
   const claudeRootParents = new Map<string, string>();
-
-  for (const event of events) {
-    if (event.eventKind !== "tool_call") continue;
-    if (isPoolSubagentTool(event)) {
-      const reference = poolReference(event);
-      references.set(reference.key, reference);
-      continue;
+  for (const reference of references.values()) {
+    if (reference.provider === "claude" && reference.parentKey) {
+      claudeRootParents.set(reference.id, reference.parentKey.slice(CLAUDE_PREFIX.length));
     }
-    if (!isClaudeSubagentTool(event)) continue;
-    claudeRootIds.add(event.toolCallId);
-    const parentToolUseId = claudeParentToolUseId(event);
-    if (parentToolUseId) claudeRootParents.set(event.toolCallId, parentToolUseId);
-    const reference = claudeReference(event);
-    references.set(reference.key, reference);
   }
 
   const topLevelEvents: SessionEvent[] = [];
@@ -98,7 +122,7 @@ export function buildSubagentTranscriptIndex(
     const event = events[index]!;
     const parentToolUseId = claudeParentToolUseId(event);
     const cyclicRoot = event.eventKind === "tool_call" && cyclicClaudeRootIds.has(event.toolCallId);
-    if (parentToolUseId && claudeRootIds.has(parentToolUseId) && !cyclicRoot) {
+    if (parentToolUseId && references.has(CLAUDE_PREFIX + parentToolUseId) && !cyclicRoot) {
       const key = `${CLAUDE_PREFIX}${parentToolUseId}`;
       const children = claudeChildren.get(key) ?? [];
       children.push(event);
@@ -107,18 +131,7 @@ export function buildSubagentTranscriptIndex(
       topLevelEvents.push(event);
       visibleOriginalIndices.push(index);
     }
-
-    if (event.eventKind !== "tool_call") continue;
-    for (const candidate of codexCandidates(event, index)) {
-      const existing = references.get(candidate.reference.key);
-      references.set(candidate.reference.key, mergeReference(existing, candidate.reference));
-      const entries = codexActivity.get(candidate.reference.key) ?? [];
-      entries.push(candidate.entry);
-      codexActivity.set(candidate.reference.key, entries);
-    }
   }
-
-  settleCodexReferences(references, turns, options);
 
   // The start is a boundary before the first active event. Child events
   // removed from the main transcript must not shift it past a visible row.
@@ -127,28 +140,27 @@ export function buildSubagentTranscriptIndex(
     activeTurnStartIndex == null
       ? null
       : visibleOriginalIndices.filter((index) => index < activeTurnStartIndex).length;
-  const publicReferences = references as ReadonlyMap<string, SubagentReference>;
   return {
-    references: publicReferences,
+    references,
     topLevelEvents,
     visibleOriginalIndices,
     topLevelTurns: remapTurns(turns, visibleOriginalIndices),
     topLevelActiveTurnStartIndex,
     referenceForKey(key) {
-      return publicReferences.get(key);
+      return references.get(key);
     },
     referencesForTool(tool) {
       if (isClaudeSubagentTool(tool)) {
-        const reference = publicReferences.get(`${CLAUDE_PREFIX}${tool.toolCallId}`);
+        const reference = references.get(`${CLAUDE_PREFIX}${tool.toolCallId}`);
         return reference ? [reference] : [];
       }
       if (isPoolSubagentTool(tool)) {
-        const reference = publicReferences.get(`${POOL_PREFIX}${tool.toolCallId}`);
+        const reference = references.get(`${POOL_PREFIX}${tool.toolCallId}`);
         return reference ? [reference] : [];
       }
       const keys = codexCandidates(tool, -1).map((candidate) => candidate.reference.key);
       return [...new Set(keys)]
-        .map((key) => publicReferences.get(key))
+        .map((key) => references.get(key))
         .filter((reference): reference is SubagentReference => reference !== undefined);
     },
     claudeEvents(key) {
@@ -192,11 +204,11 @@ export function subagentStatusLabel(status: string | undefined): string {
 export function subagentProvidesTranscript(
   reference: Pick<SubagentReference, "key" | "provider">,
 ): boolean {
-  return reference.provider === "claude" && subagentKeyProvidesTranscript(reference.key);
+  return reference.provider !== "pool" && subagentKeyProvidesTranscript(reference.key);
 }
 
 export function subagentKeyProvidesTranscript(key: string): boolean {
-  return key.startsWith(CLAUDE_PREFIX);
+  return key.startsWith(CLAUDE_PREFIX) || key.startsWith(CODEX_PREFIX);
 }
 
 export function subagentTranscriptRevision(index: SubagentTranscriptIndex, key: string): string {
@@ -212,6 +224,7 @@ export function subagentTranscriptRevision(index: SubagentTranscriptIndex, key: 
 
 function claudeReference(tool: ToolCall): IndexedReference {
   const input = asRecord(tool.rawInput);
+  const parent = claudeParentToolUseId(tool);
   const title =
     asString(input?.description) ??
     (tool.title && tool.title !== "Agent" && tool.title !== "Task" ? tool.title : undefined) ??
@@ -219,6 +232,7 @@ function claudeReference(tool: ToolCall): IndexedReference {
     "Subagent";
   return {
     key: `${CLAUDE_PREFIX}${tool.toolCallId}`,
+    ...(parent && { parentKey: CLAUDE_PREFIX + parent }),
     provider: "claude",
     id: tool.toolCallId,
     title,
@@ -288,7 +302,12 @@ function codexCandidates(
 
   const path = asPath(subagent?.path ?? input?.agentPath);
   const pathTitle = path.at(-1);
-  const prompt = asString(input?.prompt);
+  const output = asRecord(tool.rawOutput);
+  const prompt =
+    asString(input?.prompt) ??
+    asString(collaboration?.prompt) ??
+    asString(subagent?.prompt) ??
+    asString(output?.prompt);
   const model = asString(input?.model);
   const reasoningEffort = asString(input?.reasoningEffort);
 
@@ -304,11 +323,12 @@ function codexCandidates(
         provider: "codex",
         id: threadId,
         title: pathTitle ?? "Subagent",
+        agentPath: path.length ? "/" + path.join("/") : undefined,
         pathTitle,
         status,
         statusSource: reportedStatus ? "reported" : inferredStatus?.source,
         statusIndex: status ? index : undefined,
-        prompt,
+        prompt: action === "sendInput" || activity === "interacted" ? undefined : prompt,
         model,
         reasoningEffort,
         sourceToolCallId: tool.toolCallId,
@@ -336,6 +356,7 @@ function mergeReference(
     ...existing,
     ...next,
     title: next.pathTitle ?? existing.pathTitle ?? existing.title,
+    agentPath: next.agentPath ?? existing.agentPath,
     prompt: existing.prompt ?? next.prompt,
     model: existing.model ?? next.model,
     reasoningEffort: existing.reasoningEffort ?? next.reasoningEffort,
@@ -446,7 +467,8 @@ function inferredCodexStatus(
   if (activity === "started" || activity === "interacted" || action === "resumeAgent") {
     return { status: "running", source: activity ? "activity" : "action" };
   }
-  if (activity === "interrupted") return { status: "interrupted", source: "activity" };
+  if (activity === "interrupted" || activity === "completed")
+    return { status: activity, source: "activity" };
   if (action === "closeAgent") return { status: "shutdown", source: "action" };
   return undefined;
 }

@@ -52,11 +52,15 @@
     showFiles?: boolean;
     remote?: { state: AppStore; send: HostMessageSender };
     events: SessionEvent[];
+    sendPrompt?: (text: string) => Promise<string | null>;
+    enqueuePrompt?: (prompt: { text: string }) => void;
     splitsCache: DesktopSplitsCache;
   }
 
   let {
     events,
+    sendPrompt,
+    enqueuePrompt,
     draftIds = [],
     rows = [],
     archived = [],
@@ -107,6 +111,11 @@
     get activeTurnStartIndex() {
       return this.isPrompting ? 0 : null;
     },
+    send: (text: string) => sendPrompt?.(text),
+    get canEnqueuePrompt() {
+      return !!enqueuePrompt;
+    },
+    enqueuePrompt: (prompt: { text: string }) => enqueuePrompt?.(prompt),
     isSending: false,
     pendingPermissionRequests: [],
   };

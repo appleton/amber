@@ -17,7 +17,6 @@ import {
   writeStoredDefaultDesktopLayout,
   writeStoredDesktopLayout,
   writeStoredWorktreeSetupSurface,
-  type PersistedDesktopLayout,
 } from "./desktopLayoutPersistence";
 import { desktopWorkspaceLayoutKey, type DesktopSplitsEntry } from "./desktopSplitsCache";
 
@@ -248,8 +247,8 @@ describe("desktop layout persistence", () => {
       subagentKey: "claude:task-1",
       title: "Auth researcher",
     });
-    expect(conversationLayout.descriptors[codexTabId]).toBeUndefined();
-    expect(tabIdsForSplitNode(conversationLayout.surfaces.main.rootNode)).not.toContain(codexTabId);
+    expect(conversationLayout.descriptors[codexTabId]).toEqual(entry.descriptors[codexTabId]);
+    expect(tabIdsForSplitNode(conversationLayout.surfaces.main.rootNode)).toContain(codexTabId);
 
     writeStoredDesktopLayout("conversation-subagent", conversationLayout);
     expect(readStoredDesktopLayout("conversation-subagent")?.descriptors[subagentTabId]).toEqual(
@@ -264,29 +263,10 @@ describe("desktop layout persistence", () => {
     expect(defaultLayout.descriptors[subagentTabId]).toBeUndefined();
     expect(tabIdsForSplitNode(defaultLayout.surfaces.main.rootNode)).not.toContain(subagentTabId);
 
-    const legacyLayout: PersistedDesktopLayout = {
-      version: 1,
-      surfaces: {
-        main: entry.mainController.serializeState(),
-        rightSidebar: entry.rightSidebarController.serializeState(),
-        bottomPanel: entry.bottomPanelController.serializeState(),
-      },
-      descriptors: {
-        ...conversationLayout.descriptors,
-        [codexTabId]: {
-          kind: "subagent-chat",
-          conversationId: "conversation-subagent",
-          subagentKey: "codex:thread-1",
-          title: "Codex researcher",
-        },
-      },
-      rightSidebarVisible: false,
-      bottomPanelVisible: false,
-    };
-    writeStoredDesktopLayout("legacy-codex-subagent", legacyLayout);
-    const migratedLayout = readStoredDesktopLayout("legacy-codex-subagent")!;
-    expect(migratedLayout.descriptors[codexTabId]).toBeUndefined();
-    expect(tabIdsForSplitNode(migratedLayout.surfaces.main.rootNode)).not.toContain(codexTabId);
+    expect(defaultLayout.descriptors[codexTabId]).toBeUndefined();
+    expect(readStoredDesktopLayout("conversation-subagent")?.descriptors[codexTabId]).toEqual(
+      entry.descriptors[codexTabId],
+    );
   });
 
   it("captures the files tree subview so changes mode round-trips", () => {

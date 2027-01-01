@@ -10,25 +10,86 @@
     subagentStatusLabel,
     type CodexSubagentEntry,
   } from "../../subagents";
-  import type { ToolCall } from "../../types";
+  import type { ToolCall, TranscriptUpdate } from "../../types";
+  import { codexFollowUpMessages } from "../../subagentFollowUp";
+  import SubagentFollowUp from "./SubagentFollowUp.svelte";
+  import { getHostScope } from "../../hostScope";
+  import { TurnMaterializer } from "../../TurnMaterializer";
+  import { toolActivityFrom } from "../SessionEventsState.svelte";
   import SessionEventsRenderer from "../SessionEventsRenderer.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
   import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
 
   interface Props {
+    active?: boolean;
     conversationId: string;
     subagentKey: string;
   }
 
-  let { conversationId, subagentKey }: Props = $props();
-  const chatSession = setACPChatSessionScope(getACPContext(), () => conversationId);
+  let { conversationId, subagentKey, active = true }: Props = $props();
+  const { api, appState } = getHostScope();
+  const acp = getACPContext();
+  const chatSession = setACPChatSessionScope(acp, () => conversationId);
   const registry = getACPAgentRegistryRepo();
 
   let reference = $derived(chatSession.subagents.referenceForKey(subagentKey));
   let claudeEvents = $derived(chatSession.subagents.claudeEvents(subagentKey));
   let codexEntries = $derived(chatSession.subagents.codexEntries(subagentKey));
+  const lastActivity = $derived(codexEntries.at(-1)?.event.toolCallId);
   let running = $derived(subagentStatusIsRunning(reference?.status));
+  const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
+  let history = $state.raw<{ key: string; updates: TranscriptUpdate[] }>();
+  const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
+  const codexEvents = $derived.by(() => {
+    if (history?.key !== historyKey) return;
+    const replies = reference && codexFollowUpMessages(reference, codexEntries, chatSession.events);
+    const transcript = new TurnMaterializer("complete", agentServer);
+    for (const update of history.updates) {
+      const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
+      const text = typeof turn === "string" && replies?.get(turn);
+      if (text && update.sessionUpdate !== "user_message_chunk") {
+        transcript.apply({
+          sessionUpdate: "user_message_chunk",
+          messageId: "follow-up-" + turn,
+          content: { type: "text", text },
+        });
+      }
+      transcript.apply(update);
+    }
+    return [...transcript.events];
+  });
+  const initialInput = $derived(codexEvents?.[0]?.eventKind === "user_message");
+  let scrollElement = $state<HTMLElement>();
+
+  // A background tab should never launch a provider. Read snapshots only
+  // while selected and do one final read when the parent reports completion.
+  $effect(() => {
+    if (!active || !codexThread) return;
+    const params = { conversationId, threadId: codexThread };
+    const key = historyKey;
+    const refresh = running;
+    // A short follow-up can start and finish between renders.
+    void lastActivity;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const page = await api.camberConversationReadSubagent(params);
+        if (disposed) return;
+        history = { key, updates: page.updates as TranscriptUpdate[] };
+      } catch {
+        // Older helpers and ephemeral children may only have parent activity.
+        if (!disposed && history?.key !== key) history = { key, updates: [] };
+      }
+      if (!disposed && refresh) timer = setTimeout(read, 5000);
+    }
+    void read();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  });
   let sourceTool = $derived.by<ToolCall | undefined>(() => {
     const sourceToolCallId = reference?.sourceToolCallId;
     if (!sourceToolCallId) return undefined;
@@ -64,6 +125,7 @@
   function codexEntryLabel(entry: CodexSubagentEntry): string {
     if (entry.activity === "started") return "Started";
     if (entry.activity === "interacted") return "Received input";
+    if (entry.activity === "completed") return "Completed";
     if (entry.activity === "interrupted") return "Interrupted";
     if (entry.action === "spawnAgent") return "Delegated task";
     if (entry.action === "sendInput") return "Sent input";
@@ -75,106 +137,149 @@
 </script>
 
 <div class="bg-psx-background text-psx-foreground flex h-full min-w-0 flex-col">
-  <header class="border-psx-border flex shrink-0 items-center gap-3 border-b px-4 py-3">
-    <span class="text-psx-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
-      <RegistryAgentIcon
-        iconUrl={agentIconUrl}
-        size={18}
-        {...agentIconProps}
-        class={agentIconProps.class}
-      />
-    </span>
-    <div class="min-w-0 flex-1">
-      <h1 class="truncate text-sm font-medium">{reference?.title ?? "Subagent transcript"}</h1>
-      {#if reference}
-        <div class="text-psx-foreground-tertiary flex items-center gap-2 text-xs">
-          <span>{reference.provider === "claude" ? "Claude subagent" : "Codex subagent"}</span>
-          <span aria-hidden="true">·</span>
-          <span>{subagentStatusLabel(reference.status)}</span>
-        </div>
-      {/if}
-    </div>
-  </header>
-
-  <div class="min-h-0 flex-1 overflow-y-auto">
-    <main class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
-      {#if !reference}
-        <div class="border-psx-border bg-psx-editor-background rounded-xl border px-4 py-3">
-          <div class="text-sm font-medium">Transcript unavailable</div>
-          <p class="text-psx-foreground-secondary mt-1 text-sm">
-            This subagent could not be found in the restored conversation history.
-          </p>
-        </div>
-      {:else}
-        {#if reference.prompt}
-          <section aria-label="Delegated task" class="flex flex-col items-end gap-1">
-            <div class="text-psx-foreground-tertiary text-[11px] font-medium uppercase">
-              Delegated task
-            </div>
-            <UserMessageBubble content={delegatedTaskContent(reference.prompt)} />
-          </section>
+  {#if codexThread && !codexEvents}
+    <p class="text-psx-foreground-secondary mx-auto p-5 text-sm" role="status">
+      Loading subagent history…
+    </p>
+  {:else if codexEvents?.length}
+    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={scrollElement}>
+      <main
+        data-chat-transcript-content
+        class="relative mx-auto flex w-full max-w-3xl flex-col gap-2.5 px-4 py-10"
+      >
+        {#if reference?.prompt && !initialInput}
+          <UserMessageBubble content={delegatedTaskContent(reference.prompt)} />
         {/if}
-
-        {#if reference.model || reference.reasoningEffort}
-          <div class="text-psx-foreground-tertiary flex flex-wrap gap-2 text-xs">
-            {#if reference.model}<span class="bg-psx-editor-background rounded px-1.5 py-0.5"
-                >{reference.model}</span
-              >{/if}
-            {#if reference.reasoningEffort}<span
-                class="bg-psx-editor-background rounded px-1.5 py-0.5"
-                >{reference.reasoningEffort} reasoning</span
-              >{/if}
+        {#if scrollElement}
+          <SessionEventsRenderer
+            events={codexEvents}
+            isPrompting={running}
+            toolActivity={toolActivityFrom($appState)}
+            {scrollElement}
+          />
+        {/if}
+      </main>
+    </div>
+  {:else}
+    <header class="border-psx-border flex shrink-0 items-center gap-3 border-b px-4 py-3">
+      <span class="text-psx-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+        <RegistryAgentIcon
+          iconUrl={agentIconUrl}
+          size={18}
+          {...agentIconProps}
+          class={agentIconProps.class}
+        />
+      </span>
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-sm font-medium">{reference?.title ?? "Subagent transcript"}</h1>
+        {#if reference}
+          <div class="text-psx-foreground-tertiary flex items-center gap-2 text-xs">
+            <span>{reference.provider === "claude" ? "Claude subagent" : "Codex subagent"}</span>
+            <span aria-hidden="true">·</span>
+            <span>{subagentStatusLabel(reference.status)}</span>
           </div>
         {/if}
+      </div>
+    </header>
 
-        {#if reference.provider === "claude"}
-          {#if claudeEvents.length > 0}
-            <SessionEventsRenderer
-              events={claudeEvents}
-              isPrompting={running}
-              toolActivity="detailed"
-            />
-          {:else if fallbackResult}
-            <div class="whitespace-pre-wrap text-sm">{fallbackResult}</div>
-          {:else if running}
-            <div class="text-psx-foreground-tertiary flex items-center gap-2 text-sm">
-              <Spinner size={14} aria-hidden />
-              <span>Waiting for subagent output…</span>
-            </div>
-          {:else}
-            <div class="text-psx-foreground-tertiary text-sm">
-              No transcript output was provided by the agent.
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      <main class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
+        {#if !reference && (chatSession.isPreparingSessionOptions || chatSession.loadingOlder)}
+          <p class="text-psx-foreground-secondary text-sm">Loading subagent history…</p>
+        {:else if !reference && acp.getSessionByConversationId(conversationId)?.hasOlder}
+          <button
+            type="button"
+            class="text-psx-link cursor-default text-sm"
+            onclick={() => chatSession.loadOlder()}
+          >
+            Load earlier history to find this subagent
+          </button>
+        {:else if !reference}
+          <div class="border-psx-border bg-psx-editor-background rounded-xl border px-4 py-3">
+            <div class="text-sm font-medium">Transcript unavailable</div>
+            <p class="text-psx-foreground-secondary mt-1 text-sm">
+              This subagent could not be found in the restored conversation history.
+            </p>
+          </div>
+        {:else}
+          {#if reference.prompt}
+            <section aria-label="Delegated task" class="flex flex-col items-end gap-1">
+              <div class="text-psx-foreground-tertiary text-[11px] font-medium uppercase">
+                Delegated task
+              </div>
+              <UserMessageBubble content={delegatedTaskContent(reference.prompt)} />
+            </section>
+          {/if}
+
+          {#if reference.model || reference.reasoningEffort}
+            <div class="text-psx-foreground-tertiary flex flex-wrap gap-2 text-xs">
+              {#if reference.model}<span class="bg-psx-editor-background rounded px-1.5 py-0.5"
+                  >{reference.model}</span
+                >{/if}
+              {#if reference.reasoningEffort}<span
+                  class="bg-psx-editor-background rounded px-1.5 py-0.5"
+                  >{reference.reasoningEffort} reasoning</span
+                >{/if}
             </div>
           {/if}
-        {:else}
-          <p class="text-psx-foreground-tertiary text-xs">
-            Codex currently provides subagent activity and results rather than the full child chat.
-          </p>
-          <ol class="flex flex-col gap-2" aria-label="Subagent activity">
-            {#each codexEntries as entry (`${entry.event.toolCallId}:${entry.index}`)}
-              <li class="border-psx-border bg-psx-editor-background rounded-lg border px-3 py-2.5">
-                <div class="flex items-center gap-2 text-xs">
-                  <Icon name="thread" size={14} aria-hidden="true" />
-                  <span class="font-medium">{codexEntryLabel(entry)}</span>
-                  {#if entry.status}
-                    <span class="text-psx-foreground-tertiary ml-auto"
-                      >{subagentStatusLabel(entry.status)}</span
-                    >
+
+          {#if reference.provider === "claude"}
+            {#if claudeEvents.length > 0}
+              <SessionEventsRenderer
+                events={claudeEvents}
+                isPrompting={running}
+                toolActivity="detailed"
+              />
+            {:else if fallbackResult}
+              <div class="whitespace-pre-wrap text-sm">{fallbackResult}</div>
+            {:else if running}
+              <div class="text-psx-foreground-tertiary flex items-center gap-2 text-sm">
+                <Spinner size={14} aria-hidden />
+                <span>Waiting for subagent output…</span>
+              </div>
+            {:else}
+              <div class="text-psx-foreground-tertiary text-sm">
+                No transcript output was provided by the agent.
+              </div>
+            {/if}
+          {:else}
+            <p class="text-psx-foreground-tertiary text-xs">
+              The full transcript is unavailable. Showing activity recorded by the parent
+              conversation.
+            </p>
+            <ol class="flex flex-col gap-2" aria-label="Subagent activity">
+              {#each codexEntries as entry (`${entry.event.toolCallId}:${entry.index}`)}
+                <li
+                  class="border-psx-border bg-psx-editor-background rounded-lg border px-3 py-2.5"
+                >
+                  <div class="flex items-center gap-2 text-xs">
+                    <Icon name="thread" size={14} aria-hidden="true" />
+                    <span class="font-medium">{codexEntryLabel(entry)}</span>
+                    {#if entry.status}
+                      <span class="text-psx-foreground-tertiary ml-auto"
+                        >{subagentStatusLabel(entry.status)}</span
+                      >
+                    {/if}
+                  </div>
+                  {#if entry.message}
+                    <div class="mt-2 whitespace-pre-wrap text-sm">{entry.message}</div>
                   {/if}
-                </div>
-                {#if entry.message}
-                  <div class="mt-2 whitespace-pre-wrap text-sm">{entry.message}</div>
-                {/if}
-              </li>
-            {/each}
-          </ol>
-          {#if codexEntries.length === 0}
-            <div class="text-psx-foreground-tertiary text-sm">
-              No subagent activity is available.
-            </div>
+                </li>
+              {/each}
+            </ol>
+            {#if codexEntries.length === 0}
+              <div class="text-psx-foreground-tertiary text-sm">
+                No subagent activity is available.
+              </div>
+            {/if}
           {/if}
         {/if}
-      {/if}
-    </main>
-  </div>
+      </main>
+    </div>
+  {/if}
+  {#if reference && reference.provider !== "pool" && !chatSession.isReadOnly}
+    {#key historyKey}
+      <SubagentFollowUp child={reference} missingPrompt={!reference.prompt && !initialInput} />
+    {/key}
+  {/if}
 </div>

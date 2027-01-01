@@ -4674,6 +4674,7 @@
       </PaneProvider>
     {:else if descriptor?.kind === "subagent-chat"}
       <SubagentChatPane
+        active={isSelected}
         conversationId={descriptor.conversationId}
         subagentKey={descriptor.subagentKey}
       />

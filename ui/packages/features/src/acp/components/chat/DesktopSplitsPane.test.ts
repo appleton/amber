@@ -680,6 +680,32 @@ describe("DesktopSplitsPane subagent tabs", () => {
     }
   });
 
+  it("shows the delegated Claude input and queues a follow-up through the busy parent", async () => {
+    const enqueuePrompt = vi.fn();
+    render(Harness, {
+      props: {
+        events: claudeEvents("in_progress"),
+        splitsCache: new DesktopSplitsCache(),
+        enqueuePrompt,
+      },
+    });
+    await fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open subagent transcript: Auth researcher, Running",
+      }),
+    );
+    expect(await screen.findByText("Investigate authentication")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ask for task summary" })).toBeNull();
+    const input = screen.getByRole("textbox", { name: "Follow up with Auth researcher" });
+    await fireEvent.input(input, { target: { value: "Any progress?" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Queue follow-up" }));
+    expect(enqueuePrompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        text: expect.stringMatching(/existing Claude subagent .*task-auth.*\n\nAny progress\?$/),
+      }),
+    );
+  });
+
   it("restores the chat tab's visible state when reselected after a subagent tab", async () => {
     const splitsCache = new DesktopSplitsCache();
     render(Harness, { props: { events: claudeEvents("in_progress"), splitsCache } });

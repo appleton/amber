@@ -1,12 +1,13 @@
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { describe, expect, it } from "vitest";
-import { TurnMaterializer } from "./TurnMaterializer";
+import { codexFollowUpMessages, followUpRequest } from "./subagentFollowUp";
 import {
   buildSubagentTranscriptIndex,
   subagentProvidesTranscript,
   subagentStatusLabel,
   subagentTranscriptRevision,
 } from "./subagents";
+import { TurnMaterializer } from "./TurnMaterializer";
 
 function materialize(updates: SessionUpdate[]) {
   const materializer = new TurnMaterializer();
@@ -50,9 +51,27 @@ describe("buildSubagentTranscriptIndex", () => {
     expect(index.topLevelEvents.map((event) => event.eventKind)).toEqual(["tool_call"]);
     expect(index.claudeEvents("claude:task-a")).toHaveLength(2);
     expect(index.claudeEvents("claude:task-b")).toHaveLength(1);
+    expect(index.referenceForKey("claude:task-b")?.parentKey).toBe("claude:task-a");
     expect(index.referenceForKey("claude:task-a")).toMatchObject({
       title: "Auth researcher",
       prompt: "Investigate auth",
+    });
+  });
+
+  it("marks a native Codex child complete while the parent is still working", () => {
+    const events = materialize(
+      ["started", "completed"].map((activity) => ({
+        sessionUpdate: "tool_call",
+        toolCallId: activity,
+        title: activity,
+        _meta: { codex: { subagent: { threadId: "child", path: "/root/review", activity } } },
+      })),
+    );
+    const index = buildSubagentTranscriptIndex(events, [], { codexTurnActive: true });
+    expect(index.references.size).toBe(1);
+    expect(index.referenceForKey("codex:child")).toMatchObject({
+      title: "review",
+      status: "completed",
     });
   });
 
@@ -228,6 +247,65 @@ describe("buildSubagentTranscriptIndex", () => {
     expect(buildSubagentTranscriptIndex(events).references.size).toBe(0);
   });
 
+  it("recovers the original assignment from collaboration metadata and pairs only confirmed follow-ups", () => {
+    const spawn = {
+      sessionUpdate: "tool_call",
+      toolCallId: "spawn",
+      title: "Delegate",
+      _meta: {
+        codex: {
+          collaboration: {
+            tool: "spawnAgent",
+            receiverThreadIds: ["worker"],
+            prompt: "Inspect the API",
+          },
+        },
+      },
+    } as SessionUpdate;
+    const first = buildSubagentTranscriptIndex(materialize([spawn])).referenceForKey(
+      "codex:worker",
+    )!;
+    expect(first.prompt).toBe("Inspect the API");
+    const events = materialize([
+      spawn,
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: followUpRequest(first, "Which endpoint?") },
+      },
+      ...["interacted", "completed"].map(
+        (activity) =>
+          ({
+            sessionUpdate: "tool_call",
+            toolCallId: "subagent-" + activity + "-turn-2",
+            title: activity,
+            _meta: { codex: { subagent: { threadId: "worker", activity } } },
+          }) as SessionUpdate,
+      ),
+    ]);
+    const index = buildSubagentTranscriptIndex(events);
+    const entries = index.codexEntries(first.key);
+    expect(codexFollowUpMessages(first, entries, events)).toEqual(
+      new Map([["turn-2", "Which endpoint?"]]),
+    );
+    expect(codexFollowUpMessages({ ...first, id: "other" }, entries, events).size).toBe(0);
+    expect(codexFollowUpMessages(first, entries.slice(0, -1), events).size).toBe(0);
+  });
+
+  it("does not treat a later Codex input as the original task", () => {
+    const events = materialize([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "send",
+        title: "Sent input",
+        rawInput: { prompt: "Later request" },
+        _meta: { codex: { collaboration: { tool: "sendInput", receiverThreadIds: ["worker"] } } },
+      },
+    ]);
+    const index = buildSubagentTranscriptIndex(events);
+    expect(index.referenceForKey("codex:worker")?.prompt).toBeUndefined();
+    expect(index.codexEntries("codex:worker")[0]?.prompt).toBe("Later request");
+  });
+
   it("aggregates Codex collaboration and activity by receiver thread", () => {
     const materializer = new TurnMaterializer();
     const updates = [
@@ -317,7 +395,7 @@ describe("buildSubagentTranscriptIndex", () => {
       status: "completed",
     });
     expect(index.codexEntries("codex:thread-1")).toHaveLength(3);
-    expect(subagentProvidesTranscript(index.referenceForKey("codex:thread-1")!)).toBe(false);
+    expect(subagentProvidesTranscript(index.referenceForKey("codex:thread-1")!)).toBe(true);
     expect(subagentStatusLabel(index.referenceForKey("codex:thread-1")?.status)).toBe("Completed");
     expect(index.referencesForTool(events[0] as never)).toHaveLength(1);
     expect(index.topLevelEvents).toHaveLength(3);
