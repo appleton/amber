@@ -23,13 +23,21 @@ export class ChipNodeView extends BaseNodeView<ChipNodeAttrs> {
         fileIconPath: this.attrs.fileIconPath as string | undefined,
         tooltip: (this.attrs.tooltip as string | undefined) ?? this.attrs.value,
         onActivate,
+        onRemove: () => this.remove(),
       },
     });
   }
 
-  // Pressing an interactive chip must leave the caret and focus where they were.
+  private remove() {
+    const pos = this.getPos();
+    if (pos === undefined || !this.view.editable) return;
+    this.view.dispatch(this.view.state.tr.delete(pos, pos + this.node.nodeSize));
+  }
+
+  // Pressing an interactive chip or its remove button must leave the caret and focus where they were.
   stopEvent(event: Event) {
-    if (!this.onActivate || event.type !== "mousedown") return false;
+    const removing = event.target instanceof Element && !!event.target.closest("button");
+    if ((!this.onActivate && !removing) || event.type !== "mousedown") return false;
     event.preventDefault();
     return true;
   }

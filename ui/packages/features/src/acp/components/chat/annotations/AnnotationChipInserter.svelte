@@ -55,8 +55,7 @@
         });
         for (const pos of stale.reverse()) tr.delete(pos, pos + 1);
         for (const item of missing.values()) {
-          // Like other chips, a trailing space gives the caret somewhere to land.
-          tr.insert(tr.selection.to, [schema.nodes.chip.create(register(item)), schema.text(" ")]);
+          tr.insert(tr.selection.to, schema.nodes.chip.create(register(item)));
         }
         if (tr.docChanged) dispatch?.(tr);
         return tr.docChanged;
@@ -64,3 +63,9 @@
     );
   });
 </script>
+
+<style>
+  :global(.chip-node[data-value^="annotation:"]) {
+    margin-inline: 2px;
+  }
+</style>

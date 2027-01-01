@@ -119,7 +119,8 @@ export class AnnotationHighlights {
         } else
           for (const rect of visible) {
             const fill = document.createElement("span");
-            fill.style.cssText = `position:absolute;background:color-mix(in srgb, var(--psx-focus) 32%, transparent);left:${rect.left - origin.left}px;top:${rect.top - origin.top}px;width:${rect.width}px;height:${rect.height}px`;
+            fill.className = "amber-annotation-fill";
+            fill.style.cssText = `position:absolute;left:${rect.left - origin.left}px;top:${rect.top - origin.top}px;width:${rect.width}px;height:${rect.height}px`;
             layer.append(fill);
           }
       });

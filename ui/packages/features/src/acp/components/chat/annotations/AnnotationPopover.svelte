@@ -347,7 +347,7 @@
         <!-- Keep focus in place on press, so the pane cannot dismiss the field it opens. -->
         <button
           type="button"
-          class="highlight-icon bg-psx-panel border-psx-border text-psx-focus hover:bg-psx-chrome-hover pointer-events-auto absolute grid size-7 cursor-pointer place-items-center rounded-full border shadow-sm"
+          class="highlight-icon bg-psx-panel border-psx-border text-psx-focus pointer-events-auto absolute grid size-7 cursor-pointer place-items-center rounded-full border shadow-sm"
           aria-label="Edit annotation"
           title="Edit annotation"
           style:left="min({x}px, 100% - 30px)"
@@ -458,8 +458,22 @@
 {/if}
 
 <style>
+  :global(:root) {
+    /* Mix against the editor surface so the accent stays visible on accent-colored bubbles. */
+    --amber-annotation-background: color-mix(
+      in srgb,
+      var(--psx-focus) 32%,
+      var(--psx-editor-background)
+    );
+  }
   :global(::highlight(amber-annotation)) {
-    background-color: color-mix(in srgb, var(--psx-focus) 32%, transparent);
+    background-color: var(--amber-annotation-background);
+    color: var(--psx-foreground-primary);
+  }
+  :global(.amber-annotation-fill) {
+    /* The fallback overlay sits above the text, so keep its fill translucent. */
+    background-color: color-mix(in srgb, var(--amber-annotation-background) 35%, transparent);
+    box-shadow: inset 0 -2px var(--amber-annotation-background);
   }
   .pill textarea,
   .pill textarea:focus-visible {
@@ -488,6 +502,10 @@
   }
   .pill :global(button:enabled) {
     cursor: pointer !important;
+  }
+  /* The hover colour is translucent, so keep the panel colour under it. */
+  .highlight-icon:hover {
+    background: linear-gradient(var(--psx-chrome-hover), var(--psx-chrome-hover)), var(--psx-panel);
   }
   @media (pointer: coarse) {
     .highlight-icon::after {

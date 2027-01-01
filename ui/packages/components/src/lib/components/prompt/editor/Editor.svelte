@@ -261,7 +261,8 @@
       // min-h-6 keeps an empty editor at one leading-6 line. The paragraph
       // rule below applies the same protection to every line in a multi-line
       // prompt.
-      class: `${customUI ? "font-sans text-foreground-primary max-h-28" : "max-h-[50svh]"} min-h-6 ui-disabled:pointer-events-none ui-disabled:opacity-50 overflow-y-auto isolate focus:outline-hidden`,
+      // The padding, cancelled by the margin, keeps a chip's remove button from being clipped.
+      class: `${customUI ? "font-sans text-foreground-primary max-h-28" : "max-h-[50svh]"} min-h-6 -mt-1.5 -mr-1.5 pt-1.5 pr-1.5 ui-disabled:pointer-events-none ui-disabled:opacity-50 overflow-y-auto isolate focus:outline-hidden`,
       role: "combobox",
       "aria-disabled": `${$disabled}`,
       "aria-autocomplete": "list",

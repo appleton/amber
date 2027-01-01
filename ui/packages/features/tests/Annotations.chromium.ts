@@ -529,6 +529,11 @@ it.each(["desktop", "mobile"] as const)(
       await waitFor(() => expect(annotationChips()).toHaveLength(1));
       expect(f.methods.sendBlocks).not.toHaveBeenCalled();
       const chip = annotationChips()[0]!;
+      // Inserting an annotation does not add whitespace to the draft.
+      const node = chip.closest(".chip-node")!;
+      expect(node.nextSibling?.nodeType).not.toBe(Node.TEXT_NODE);
+      if (assistantHost === "desktop") expect(node.previousSibling?.textContent).toBe(" Draft");
+      else expect(node.previousSibling).toBeNull();
       const highlighted = () => [...(CSS.highlights.get("amber-annotation") ?? [])].map(String);
       await waitFor(() => expect(highlighted()).toEqual(["Keep the existing database."]));
       expect(chip.textContent).toContain("Keep the existing database.");
@@ -545,6 +550,10 @@ it.each(["desktop", "mobile"] as const)(
       // The icon on the highlight opens the same field.
       const highlightIcon = () => container.querySelector('[aria-label="Edit annotation"]');
       await waitFor(() => expect(highlightIcon()).toBeTruthy());
+      container.style.setProperty("--psx-panel", "rgb(1, 2, 3)");
+      container.style.setProperty("--psx-chrome-hover", "rgb(184 184 184 / 31%)");
+      await userEvent.hover(highlightIcon()!);
+      expect(getComputedStyle(highlightIcon()!).backgroundColor).toBe("rgb(1, 2, 3)");
       await userEvent.click(highlightIcon()!);
       await waitFor(() => expect(document.activeElement).toBe(comment()));
       expect(comment()!.value).toBe(original);
@@ -601,13 +610,36 @@ it.each(["desktop", "mobile"] as const)(
         await waitFor(() => expect(annotationChips()).toHaveLength(0));
         expect(document.execCommand("undo")).toBe(true);
         await waitFor(() => expect(annotationChips()).toHaveLength(1));
+
+        // Every kind of chip has a remove button while hovered.
+        for (const icon of ["chats", "skills"]) {
+          const find = () => editor.querySelector<HTMLElement>(`.chip-node[data-icon=${icon}]`);
+          const remove = find()!.querySelector<HTMLElement>('[aria-label^="Remove "]')!;
+          expect(getComputedStyle(remove).display).toBe("none");
+          await userEvent.hover(find()!);
+          expect(getComputedStyle(remove).display).toBe("grid");
+          expect(getComputedStyle(remove.querySelector("svg")!).cursor).toBe("pointer");
+          const button = remove.getBoundingClientRect();
+          const clip = editor.getBoundingClientRect();
+          const label = find()!.querySelector("div")!.getBoundingClientRect();
+          expect(button.right - label.right).toBeCloseTo(6, 0);
+          expect(button.top).toBeGreaterThanOrEqual(clip.top);
+          expect(button.right).toBeLessThanOrEqual(clip.right);
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await userEvent.click(remove);
+          await waitFor(() => expect(find()).toBeNull());
+          expect(document.activeElement).toBe(editor);
+          expect(comment()).toBeNull();
+          if (icon === "chats") await waitFor(() => expect(highlighted()).toEqual([]));
+          expect(document.execCommand("undo")).toBe(true);
+          await waitFor(() => expect(find()).toBeTruthy());
+        }
       }
       if (assistantHost === "mobile") {
         editor.focus();
         // Keep the deletion in its own undo step, as on desktop.
         await new Promise((resolve) => setTimeout(resolve, 600));
-        // The first press removes the space after the chip, like other chips.
-        await userEvent.keyboard("{Backspace}{Backspace}");
+        await userEvent.keyboard("{Backspace}");
         await waitFor(() => expect(annotationChips()).toHaveLength(0));
         expect(highlighted()).toEqual([]);
         editor.focus();

@@ -11,11 +11,21 @@
     tooltipContent?: Snippet;
     // for handling click / Enter
     onActivate?: (e: Event) => void;
+    /** Shows a remove button on hover. */
+    onRemove?: () => void;
     ariaLabel?: string;
   }
 
-  let { label, icon, fileIconPath, tooltip, tooltipContent, onActivate, ariaLabel }: Props =
-    $props();
+  let {
+    label,
+    icon,
+    fileIconPath,
+    tooltip,
+    tooltipContent,
+    onActivate,
+    onRemove,
+    ariaLabel,
+  }: Props = $props();
 
   function isSnippet(value: IconName | Snippet): value is Snippet {
     return typeof value === "function";
@@ -70,10 +80,40 @@
       <Icon name={icon} size={12} class="mr-1 align-middle" />
     {/if}{label}
   </div>
+  {#if onRemove}
+    <!-- Backspace already removes a chip from the keyboard, so stay out of the tab order. -->
+    <span class="relative">
+      <button
+        type="button"
+        class="remove"
+        tabindex="-1"
+        aria-label="Remove {label}"
+        contenteditable="false"
+        onclick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onRemove();
+        }}
+      >
+        <Icon name="cross" size={8} />
+      </button>
+    </span>
+  {/if}
 </ChipTooltip>
 
 <style lang="postcss">
   @reference "#tailwind.css";
+  .remove {
+    @apply absolute -top-1 -right-1.5 z-10 hidden size-4 cursor-pointer! place-items-center rounded-full;
+    @apply border border-psx-border bg-psx-panel text-psx-foreground-secondary shadow-sm hover:text-psx-foreground-primary;
+
+    @media (hover: hover) {
+      :global(.chip-node:hover) & {
+        @apply grid;
+      }
+    }
+  }
+
   div {
     @apply relative isolate inline-block truncate align-middle text-sm select-none;
     @apply max-h-6 max-w-full px-1.5 leading-6;
