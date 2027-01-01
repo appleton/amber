@@ -632,13 +632,14 @@ export function createPrompt({
   });
 
   setContext<ChipsContext>(CHIPS_KEY, {
-    register: (id, { content, onInsert, onRemove }) => {
+    register: (id, { content, onInsert, onRemove, onActivate }) => {
       chips.update(($chips) =>
         $chips.set(id, {
           id,
           content,
           onInsert,
           onRemove,
+          onActivate,
         }),
       );
 

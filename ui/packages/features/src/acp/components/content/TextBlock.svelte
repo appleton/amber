@@ -28,13 +28,15 @@
 </script>
 
 {#if content.length > 0}
-  <MarkdownBlock
-    {content}
-    {isUser}
-    {allowVisualizations}
-    visualizationBasePath={chatSession?.activeWorkspaceCwd ?? undefined}
-    {streaming}
-    {scrollElement}
-    host={markdownHost}
-  />
+  <div class="contents" data-annotatable>
+    <MarkdownBlock
+      {content}
+      {isUser}
+      {allowVisualizations}
+      visualizationBasePath={chatSession?.activeWorkspaceCwd ?? undefined}
+      {streaming}
+      {scrollElement}
+      host={markdownHost}
+    />
+  </div>
 {/if}

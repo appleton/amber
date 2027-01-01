@@ -444,11 +444,8 @@ export class ACPChatSessionScopeWriter {
     this.session?.sendQueuedPrompt(id);
   }
 
-  async steerPrompt(
-    text: string,
-    content: ContentBlock[] = textPromptContent(text),
-  ): Promise<void> {
-    await this.session?.steerPrompt(text, content);
+  async steerPrompt(text: string, content: ContentBlock[] = textPromptContent(text)) {
+    return this.session?.steerPrompt(text, content) ?? null;
   }
 
   async steerQueuedPrompt(id?: string): Promise<void> {
@@ -465,17 +462,12 @@ export class ACPChatSessionScopeWriter {
     newSessionMeta?: Record<string, unknown>,
     cwd = "",
     content: ContentBlock[] = textPromptContent(text),
+    onHandoff?: () => void,
   ): Promise<string | null> {
     const session = this.session;
     if (!session) throw new Error("Cannot send prompt without an active ACP session");
-    const createdSessionId = await session.send(
-      text,
-      sandboxDefinitionId,
-      newSessionMeta,
-      cwd,
-      content,
-    );
-    return createdSessionId;
+    const args = [text, sandboxDefinitionId, newSessionMeta, cwd, content] as const;
+    return onHandoff ? session.send(...args, undefined, onHandoff) : session.send(...args);
   }
 
   async cancel(

@@ -110,10 +110,8 @@ describe("voiceInputStore dictation", () => {
 
   it("transcribes once when the dictation stops", async () => {
     const store = await freshStore();
-    const events: string[] = [];
     let final: string | null | undefined;
     disposeSink = store.registerSink({
-      onDictationStart: () => events.push("<start>"),
       onDictationEnd: (text) => {
         final = text;
       },
@@ -122,7 +120,6 @@ describe("voiceInputStore dictation", () => {
     helperApi.transcribe.mockResolvedValue({ text: " hello there " });
     await store.activate();
     expect(store.phase).toBe("recording");
-    expect(events).toEqual(["<start>"]);
 
     // Nothing is transcribed while speech is still being captured.
     await vi.advanceTimersByTimeAsync(5000);
@@ -138,24 +135,50 @@ describe("voiceInputStore dictation", () => {
   it("delivers dictation to the initially focused prompt across tab switches", async () => {
     const store = await freshStore();
     let first = true;
-    const a = { active: () => first, onDictationStart: vi.fn(), onDictationEnd: vi.fn() };
-    const b = { active: () => !first, onDictationStart: vi.fn(), onDictationEnd: vi.fn() };
+    const a = { active: () => first, onDictationEnd: vi.fn() };
+    const b = { active: () => !first, onDictationEnd: vi.fn() };
     store.registerSink(a);
     store.registerSink(b);
     helperApi.transcribe.mockResolvedValue({ text: "hello" });
     await store.activate();
+    expect(store.phaseFor(a)).toBe("recording");
+    expect(store.phaseFor(b)).toBe("idle");
     first = false;
     await store.activate();
-    expect(a.onDictationStart).toHaveBeenCalledOnce();
     expect(a.onDictationEnd).toHaveBeenCalledWith("hello");
     expect(b.onDictationEnd).not.toHaveBeenCalled();
+  });
+
+  it("uses explicit button targets independently of shortcut focus and releases the owner", async () => {
+    const store = await freshStore();
+    const prompt = { active: () => false, onDictationEnd: vi.fn() };
+    const comment = { active: () => true, onDictationEnd: vi.fn() };
+    const removePrompt = store.registerSink(prompt);
+    const removeComment = store.registerSink(comment);
+    try {
+      helperApi.transcribe.mockResolvedValue({ text: "hello" });
+      await store.activate(prompt);
+      expect(store.phaseFor(prompt)).toBe("recording");
+      expect(store.phaseFor(comment)).toBe("idle");
+      await store.activate(comment);
+      expect(recorder.stop).not.toHaveBeenCalled();
+      await store.activate(prompt);
+      expect(prompt.onDictationEnd).toHaveBeenCalledWith("hello");
+      await store.activate();
+      expect(store.phaseFor(comment)).toBe("recording");
+      await store.activate();
+      expect(comment.onDictationEnd).toHaveBeenCalledWith("hello");
+      expect(store.owns(comment)).toBe(false);
+    } finally {
+      removeComment();
+      removePrompt();
+    }
   });
 
   it("reports null for recordings below the accidental-tap threshold", async () => {
     const store = await freshStore();
     let final: string | null | undefined;
     disposeSink = store.registerSink({
-      onDictationStart: () => {},
       onDictationEnd: (text) => {
         final = text;
       },
@@ -173,7 +196,6 @@ describe("voiceInputStore dictation", () => {
   it("cancels an active dictation when its sink unregisters", async () => {
     const store = await freshStore();
     const dispose = store.registerSink({
-      onDictationStart: () => {},
       onDictationEnd: () => {},
     });
 

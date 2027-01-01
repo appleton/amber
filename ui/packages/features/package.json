@@ -97,6 +97,7 @@
     "@camber/lib": "workspace:*",
     "@camber/rpc": "workspace:*",
     "@camber/splits": "workspace:*",
+    "@floating-ui/dom": "^1.7.4",
     "@iconify-json/logos": "^1.2.11",
     "@iconify/svelte": "^5.2.2",
     "@melt-ui/svelte": "catalog:",

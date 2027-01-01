@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createPrompt } from "./context/prompt.js";
-  import { writable } from "svelte/store";
+  import { TextSelection } from "prosemirror-state";
+  import { get, writable } from "svelte/store";
   import type { Snippet } from "svelte";
   import type { ClassValue } from "svelte/elements";
 
@@ -91,6 +92,19 @@
   export const reset = () => prompt.reset();
   export const restore = (text: string) => prompt.restore(text);
   export const setValue = (text: string) => prompt.setValue(text);
+  // Append in place so inline chip nodes, undo history and normal draft
+  // updates survive. Re-parsing the serialized prompt would drop chip identity.
+  export function appendText(text: string) {
+    get(prompt.editor)?.executeCommand((state, dispatch) => {
+      const end = TextSelection.atEnd(state.doc);
+      const before = end.$from.nodeBefore;
+      const space = before && !before.text?.match(/\s$/) ? " " : "";
+      const tr = state.tr.insertText(space + text, end.from);
+      tr.setSelection(TextSelection.atEnd(tr.doc));
+      dispatch?.(tr.scrollIntoView());
+      return true;
+    });
+  }
   export const menus = prompt.menus;
 </script>
 

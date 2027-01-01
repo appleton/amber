@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PaneProvider from "../PaneProvider.svelte";
   import { setElicitationContext, type ElicitationRepository } from "../../../../elicitation";
   import { setNotificationContext } from "../../../features/NotificationRepository.svelte";
   import { setACPConversationStatusContext } from "../../../features/ConversationStatusRepository.svelte";
@@ -12,9 +13,10 @@
      * rebuilt, the app-level repository is not.
      */
     mounted?: boolean;
+    shortcutsActive?: boolean;
   }
 
-  const { onReady, mounted = true }: Props = $props();
+  const { onReady, mounted = true, shortcutsActive = true }: Props = $props();
 
   const notificationRepo = setNotificationContext(
     () => {},
@@ -28,5 +30,7 @@
 </script>
 
 {#if mounted}
-  <ElicitationPrompt />
+  <PaneProvider isSurfaceVisible isActiveConversation isSelected isFocused={shortcutsActive}>
+    <ElicitationPrompt />
+  </PaneProvider>
 {/if}

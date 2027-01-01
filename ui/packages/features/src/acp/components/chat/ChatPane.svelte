@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { getPaneContext } from "./PaneProvider.svelte";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
+  import AnnotationPopover from "./annotations/AnnotationPopover.svelte";
+  import { createAnnotations } from "./annotations/createAnnotations.svelte";
   import Prompt from "./Prompt.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
@@ -139,15 +142,13 @@
     promptFooterLeading?: Snippet;
     activeConversationId?: string | null;
     onActiveConversationIdChange?: (key: string | null) => void;
-    markReadWhenVisible?: boolean;
-    shortcutsActive?: boolean;
-    promptTarget?: boolean;
     /** Focus the composer when the pane opens (mobile new-conversation flow). */
     autofocusPrompt?: boolean;
     /** Transcript-only presentation for modal inspection of archived conversations. */
     readOnlyPreview?: boolean;
   }
 
+  const pane = getPaneContext();
   let {
     chrome,
     onNewConversation,
@@ -163,9 +164,6 @@
     promptFooterLeading,
     activeConversationId = null,
     onActiveConversationIdChange,
-    markReadWhenVisible = true,
-    shortcutsActive = true,
-    promptTarget = shortcutsActive,
     autofocusPrompt = false,
     readOnlyPreview = false,
   }: Props = $props();
@@ -911,14 +909,14 @@
     const sessionId = chatSession.sessionId;
     const agentServer = chatSession.sessionAgentServer;
     if (!sessionId || !agentServer) return;
-    if (!markReadWhenVisible) return;
+    if (!pane.markReadWhenVisible) return;
     if (!$appState.isEditorFocused) return;
     if (acp.getConversationStatus(sessionId, agentServer).unread) {
       acp.clearUnread(sessionId, agentServer);
     }
   });
 
-  // While this pane is the visible chat surface (markReadWhenVisible mirrors
+  // While this pane is the visible chat surface (pane.markReadWhenVisible mirrors
   // the desktop chat tab's selection), keep the active conversation's session
   // on the responsive visible transcript flush cadence. Sessions no pane displays —
   // background conversations streaming from other surfaces, or everything
@@ -926,13 +924,14 @@
   // once on their way back on screen.
   $effect(() => {
     const conversationId = activeConversationId;
-    if (!conversationId || !markReadWhenVisible) return;
+    if (!conversationId || !pane.markReadWhenVisible) return;
     // untrack: claiming can synchronously flush a pending hidden-cadence
     // publish, whose deep reads of session.events/metadata would otherwise
     // become dependencies of this effect and re-run it on every later flush.
     return untrack(() => acp.claimVisibleConversation(conversationId));
   });
 
+  const annotations = createAnnotations({ draftKey: () => promptDraftKey });
   let transcriptContent = $state<HTMLElement>();
   let promptContainer = $state<HTMLElement>();
 
@@ -1025,14 +1024,14 @@
   $effect.pre(() => {
     const id = activeConversationId;
     hiddenTranscript =
-      !markReadWhenVisible && untrack(() => hasLiveDesktopTranscript(id))
+      !pane.markReadWhenVisible && untrack(() => hasLiveDesktopTranscript(id))
         ? untrack(readTranscript)
         : undefined;
   });
 
   $effect.pre(() => {
     const id = activeConversationId;
-    const visible = markReadWhenVisible;
+    const visible = pane.markReadWhenVisible;
     if (untrack(() => hasLiveDesktopTranscript(id))) return;
     const identity = isDesktop && visible && id && untrack(() => acp.previewIdentity?.(id));
     const host = scrollEl;
@@ -1090,7 +1089,7 @@
   $effect.pre(() => {
     const id = activeConversationId;
     const host = scrollEl;
-    if (!isDesktop || !markReadWhenVisible || !id || !host) return;
+    if (!isDesktop || !pane.markReadWhenVisible || !id || !host) return;
     const session = acp.getSessionByConversationId(id);
     const seq = session?.appliedSeq;
     if (!session || !seq) return;
@@ -1215,7 +1214,7 @@
   );
   $effect(() => {
     const host = scrollEl;
-    if (!preparingTranscript || !host || !buildLive || !markReadWhenVisible) return;
+    if (!preparingTranscript || !host || !buildLive || !pane.markReadWhenVisible) return;
     const id = activeConversationId;
     const filling = openingSession?.fillingInitialWindow;
     const manager = scrollManager;
@@ -1343,7 +1342,7 @@
   // ResizeObserver fires after layout. Reconcile the pinned edge in the
   // prepend flush so even the first frame with older rows keeps its place.
   $effect(() => {
-    if (!chatSession.timelinePrependCount || !markReadWhenVisible) return;
+    if (!chatSession.timelinePrependCount || !pane.markReadWhenVisible) return;
     const manager = scrollManager;
     const id = activeConversationId;
     void tick().then(() => {
@@ -1359,7 +1358,7 @@
   };
   let hiddenScroll: HiddenScroll | null = null;
   $effect.pre(() => {
-    if (markReadWhenVisible) return;
+    if (pane.markReadWhenVisible) return;
     if (untrack(() => hasLiveDesktopTranscript(activeConversationId))) return;
     const el = scrollEl;
     if (!el) return;
@@ -1371,7 +1370,7 @@
     };
   });
   $effect(() => {
-    if (!markReadWhenVisible) return;
+    if (!pane.markReadWhenVisible) return;
     const saved = hiddenScroll;
     if (!saved) return;
     hiddenScroll = null;
@@ -1616,6 +1615,12 @@
   }
 
   let remoteDisconnected = $derived(Boolean($appState.environment.isRemote && acp.disconnected));
+
+  async function scrollToRow(key: string, offsetPx: number) {
+    // Stop following new messages, which would pull the reader back down.
+    if (scrollEl) scrollManager?.restoreDetached(scrollEl.scrollTop);
+    return (await renderer?.scrollToKey(key, offsetPx)) ?? false;
+  }
 
   function onSubmit() {
     if (draftId) projects.draftWorkspaceProgress?.delete(draftId);
@@ -2110,6 +2115,9 @@
         ? `${conversationAreaHeight}px`
         : undefined}
     >
+      {#key annotations.draft}
+        <AnnotationPopover {annotations} root={transcriptContent} {scrollToRow} />
+      {/key}
       <!-- For a fresh draft, the transcript's top auto margin and the composer's
              bottom auto margin split the free pane height around the complete stack.
              When the stack outgrows a short pane, the empty-state scroller's
@@ -2233,7 +2241,7 @@
                          conversation switches, so this only defers the very first
                          mount by a frame. A hidden mobile transcript can still
                          unmount and restore its scroll position when shown. -->
-                  {#if scrollEl && (markReadWhenVisible || hiddenTranscript) && buildLive}
+                  {#if scrollEl && (pane.markReadWhenVisible || hiddenTranscript) && buildLive}
                     <SessionEventsRenderer
                       bind:this={renderer}
                       {...transcript}
@@ -2299,7 +2307,7 @@
                     <PermissionRequest
                       {request}
                       {toolCallContext}
-                      shortcutsActive={shortcutsActive && index === 0}
+                      shortcutsActive={pane.shortcutsActive && index === 0}
                     />
                   </Boundary>
                 {/each}
@@ -2777,6 +2785,7 @@
                   <!-- In editor-panel hosts /new must open a new panel like the header
                        button; elsewhere the prompt swaps the conversation in place. -->
                   <Prompt
+                    {annotations}
                     fileContextAvailable={ownsDraftWorkspace}
                     persistDraftOnInput={ownsDraftWorkspace}
                     previewingSubmission={!!pendingRemotePrompt}
@@ -2813,9 +2822,8 @@
                     {promptCommandItems}
                     {promptMenus}
                     footerLeading={promptFooterLeading}
-                    {shortcutsActive}
-                    desktopFilePromptChipTarget={markReadWhenVisible &&
-                      promptTarget &&
+                    desktopFilePromptChipTarget={pane.markReadWhenVisible &&
+                      pane.promptTarget &&
                       !workspaceSetupPending}
                     autofocus={autofocusPrompt &&
                       !workspaceSetupPending &&

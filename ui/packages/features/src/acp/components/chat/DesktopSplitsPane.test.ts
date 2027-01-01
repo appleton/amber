@@ -95,11 +95,11 @@ describe("DesktopSplitsPane subagent tabs", () => {
     controller.focusPane(other);
     expect(onActiveConversationIdChange).toHaveBeenCalledWith("second");
     await view.rerender({ activeConversationId: "second" });
-    await waitFor(() =>
-      expect(
-        screen.getAllByTestId("chat-mark-read").filter((el) => el.dataset.markRead === "true"),
-      ).toHaveLength(2),
-    );
+    await waitFor(() => {
+      const chats = screen.getAllByTestId("chat-mark-read");
+      expect(chats.filter((el) => el.dataset.markRead === "true")).toHaveLength(2);
+      expect(chats.filter((el) => el.dataset.promptTarget === "true")).toHaveLength(1);
+    });
     expect(closeButtons()).toHaveLength(2);
     const shortcut = new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true });
     window.dispatchEvent(shortcut);
@@ -206,8 +206,13 @@ describe("DesktopSplitsPane subagent tabs", () => {
     controller.focusPane(split);
     await waitFor(() => {
       const chat = screen.getByTestId("chat-mark-read");
+      expect(chat.dataset.markRead).toBe("true");
       expect(chat.dataset.promptTarget).toBe("true");
       expect(chat.dataset.shortcutsActive).toBe("false");
+    });
+    controller.focusPane(main);
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-mark-read").dataset.shortcutsActive).toBe("true");
     });
   });
 

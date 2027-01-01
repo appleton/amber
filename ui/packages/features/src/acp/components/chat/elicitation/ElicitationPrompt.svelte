@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getPaneContext } from "../PaneProvider.svelte";
   import { Button } from "@camber/components/button";
   import { insideModalOverlay, isAppleUser } from "@camber/components";
   import Kbd from "@camber/components/kbd";
@@ -13,6 +14,8 @@
   import { createForm } from "@tanstack/svelte-form";
   import type { SessionId } from "@agentclientprotocol/sdk";
   import Field from "./fields/Field.svelte";
+
+  const pane = getPaneContext();
 
   interface Props {
     /**
@@ -41,7 +44,7 @@
 
   // Desktop splits keep background tabs mounted (content-visibility: hidden in
   // PaneContainer), so every open chat's prompt listens on the window. Only
-  // the visibly rendered form may claim the Escape key — otherwise Escape in
+  // the visibly rendered form may claim keyboard shortcuts — otherwise Escape in
   // the focused chat would decline a hidden tab's elicitation and never reach
   // the focused chat's own handlers. checkVisibility is missing in jsdom,
   // where the form counts as visible.
@@ -74,10 +77,19 @@
 
 <svelte:window
   onkeydowncapture={(e) => {
-    if (!elicitationId || !formVisible()) return;
+    if (!pane.shortcutsActive || !elicitationId || !formVisible()) return;
     // Keystrokes inside a modal overlay (e.g. the conversation search) belong
     // to that overlay: Escape there closes it, it must not decline the form.
     if (insideModalOverlay(e.target)) return;
+    // The composer is a sibling of the form, so handle its shortcut here too.
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      if (e.isComposing || e.defaultPrevented || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat)
+        formElement?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+      return;
+    }
     if (e.code === "Escape") {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -134,12 +146,6 @@
     onsubmit={(e) => {
       e.preventDefault();
       void form.handleSubmit();
-    }}
-    onkeydown={(e) => {
-      if (e.code === "Enter" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        void form.handleSubmit();
-      }
     }}
   >
     {#if message}

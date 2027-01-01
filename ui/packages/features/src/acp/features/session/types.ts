@@ -100,6 +100,7 @@ export type ACPSessionSendArgs = [
     commandId: string;
     draftConfig: import("@camber/helperapi/schemas").ConversationDraftConfig;
   },
+  onHandoff?: () => void,
 ];
 
 export interface ACPSessionLoadState {

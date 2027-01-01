@@ -2,6 +2,7 @@
   import Icon from "@camber/components/icon";
   import {
     AcpChatPane,
+    PaneProvider,
     AssistantTerminalView,
     getAssistantTerminalRepo,
     MobileConversationActions,
@@ -466,24 +467,25 @@
                mobile — the pane must not stack its own "Chatting with …" bar
                under it. No sidebar/terminal chrome either: the shell owns the
                mobile terminal panel above. -->
-          <AcpChatPane
-            editorSurface
-            chrome={{ header: "none", frame: "plain" }}
-            onNewConversation={newConversation}
-            onAddProject={() => {}}
-            onShowAgentSettings={() => {}}
-            activeConversationId={core.activeConversationId}
-            onActiveConversationIdChange={(id) => {
-              core.activeConversationId = id;
-            }}
-            markReadWhenVisible={!terminalOpen}
-            {autofocusPrompt}
-          >
-            {#snippet promptBanners()}
-              <AssistantConfigErrorBanner />
-              <ACPAgentUpdateBanner />
-            {/snippet}
-          </AcpChatPane>
+          <PaneProvider isActiveConversation isSelected isFocused isSurfaceVisible={!terminalOpen}>
+            <AcpChatPane
+              editorSurface
+              chrome={{ header: "none", frame: "plain" }}
+              onNewConversation={newConversation}
+              onAddProject={() => {}}
+              onShowAgentSettings={() => {}}
+              activeConversationId={core.activeConversationId}
+              onActiveConversationIdChange={(id) => {
+                core.activeConversationId = id;
+              }}
+              {autofocusPrompt}
+            >
+              {#snippet promptBanners()}
+                <AssistantConfigErrorBanner />
+                <ACPAgentUpdateBanner />
+              {/snippet}
+            </AcpChatPane>
+          </PaneProvider>
         </div>
       {:else if page === "file"}
         <MobileTopBar title={fileName} onBack={goBack} backLabel="Back to conversation" />

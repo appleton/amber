@@ -3,13 +3,9 @@
   import type { ToolCall } from "../../types";
   import SubagentToolCall from "../events/tool/SubagentToolCall.svelte";
 
-  interface Props {
-    markReadWhenVisible?: boolean;
-    promptTarget?: boolean;
-    shortcutsActive?: boolean;
-  }
+  import { getPaneContext } from "./PaneProvider.svelte";
+  const pane = getPaneContext();
 
-  let { markReadWhenVisible = true, promptTarget, shortcutsActive }: Props = $props();
   const chatSession = getACPChatSessionScope();
   let subagentTool = $derived(
     chatSession.events.find(
@@ -21,9 +17,9 @@
 
 <div
   data-testid="chat-mark-read"
-  data-prompt-target={promptTarget}
-  data-shortcuts-active={shortcutsActive}
-  data-mark-read={markReadWhenVisible ? "true" : "false"}
+  data-prompt-target={pane.promptTarget}
+  data-shortcuts-active={pane.shortcutsActive}
+  data-mark-read={pane.markReadWhenVisible ? "true" : "false"}
 ></div>
 {#if subagentTool}
   <SubagentToolCall event={subagentTool} workspaceFolders={[]} />

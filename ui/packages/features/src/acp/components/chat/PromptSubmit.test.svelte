@@ -23,7 +23,7 @@
     push: (_value: string) => void _value,
   };
 
-  function submit(callback = onSubmit): void {
+  export function submit(callback = onSubmit): void {
     if (callback?.(value) === false) return;
     clear();
   }
