@@ -73,7 +73,7 @@
     openTerminal,
     actions,
     sessions,
-    expandedSubagents = new SvelteSet<string>(),
+    collapsedSubagents = new SvelteSet<string>(),
     archive,
     restore,
     git,
@@ -90,7 +90,7 @@
     openTerminal: () => void;
     actions?: WorkspaceActions;
     sessions: ACPConversationSummary[];
-    expandedSubagents?: SvelteSet<string>;
+    collapsedSubagents?: SvelteSet<string>;
     archive: ACPConversationSummary[];
     restore: (session: ACPConversationSummary) => Promise<ACPConversationSummary | undefined>;
     git?: GitStatusOutput;
@@ -465,7 +465,7 @@
       {#snippet conversation(node: ConversationNode<(typeof rows)[number]>, nested: boolean)}
         {@const { session, row, native } = node.item}
         {@const count = nested ? 0 : subagentCount(node)}
-        {@const expanded = nested || expandedSubagents.has(session.id)}
+        {@const expanded = nested || !collapsedSubagents.has(session.id)}
         {@const agentName = workspace.sidebar.getAgentName(session.agentServer)}
         {#snippet subtitle()}
           {@const model = conversationModel(session)}
@@ -508,8 +508,8 @@
                 aria-label={`${count} ${count === 1 ? "subagent" : "subagents"} for ${session.title || "Untitled Conversation"}`}
                 aria-expanded={expanded}
                 onclick={() => {
-                  if (expanded) expandedSubagents.delete(session.id);
-                  else expandedSubagents.add(session.id);
+                  if (expanded) collapsedSubagents.add(session.id);
+                  else collapsedSubagents.delete(session.id);
                 }}
               >
                 {count}

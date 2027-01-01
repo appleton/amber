@@ -1186,7 +1186,6 @@ describe("DesktopSideBar workspace conversations", () => {
           archiveSession,
         },
       });
-      await fireEvent.click(screen.getByRole("button", { name: "2 subagents for Title p" }));
       await middleClick("Title m");
       await waitFor(() => expect(archivedIds(archiveSession)).toEqual(["m", "g"]));
     });
@@ -1221,7 +1220,6 @@ describe("DesktopSideBar workspace conversations", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(archivedIds(archiveSession)).toEqual(["p"]);
       await waitFor(() => expect(present("Title p")).toBe(true));
-      await fireEvent.click(screen.getByRole("button", { name: "1 subagent for Title p" }));
       expect(present("Title c")).toBe(true);
     });
   });
@@ -1311,17 +1309,21 @@ describe("Workspace conversation rows", () => {
     await fireEvent.keyDown(page, { key: "ArrowDown" });
     expect(first).toHaveFocus();
     await fireEvent.keyDown(first, { key: "j" });
+    const worker = home.getByRole("button", { name: /^Title worker/ });
+    expect(worker).toHaveFocus();
+    await fireEvent.keyDown(worker, { key: "j" });
     expect(last).toHaveFocus();
     await fireEvent.keyDown(last, { key: "ArrowDown" });
     expect(last).toHaveFocus();
-    await fireEvent.click(home.getByRole("button", { name: "1 subagent for Title a" }));
     await fireEvent.keyDown(last, { key: "k" });
-    const worker = home.getByRole("button", { name: /^Title worker/ });
     expect(worker).toHaveFocus();
     await fireEvent.keyDown(worker, { key: "ArrowUp" });
     expect(first).toHaveFocus();
     await fireEvent.keyDown(first, { key: "k" });
     expect(first).toHaveFocus();
+    await fireEvent.keyDown(first, { key: "h" });
+    await fireEvent.keyDown(first, { key: "j" });
+    expect(last).toHaveFocus();
   });
 
   it("opens and closes only the focused conversation’s subagents with h/l and the arrow keys", async () => {
@@ -1339,6 +1341,8 @@ describe("Workspace conversation rows", () => {
     other.focus();
     expect(await fireEvent.keyDown(other, { key: "ArrowRight" })).toBe(true);
     parent.focus();
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await fireEvent.keyDown(parent, { key: "h" });
     expect(await fireEvent.keyDown(parent, { key: "l", metaKey: true })).toBe(true);
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     for (const [open, close] of [
@@ -1391,9 +1395,7 @@ describe("Workspace conversation rows", () => {
     const home = within(screen.getByRole("region", { name: "Workspace home" }));
     const disclosure = home.getByRole("button", { name: "5 subagents for Title parent" });
     expect(home.getAllByRole("button", { name: /subagents for/ })).toHaveLength(1);
-    expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    expect(home.queryByRole("list")).toBeNull();
-    await fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
     const agentList = home.getAllByRole("list")[0]!;
     expect(agentList.previousElementSibling).toHaveTextContent("Title parent");
     expect(agentList.children).toHaveLength(3);

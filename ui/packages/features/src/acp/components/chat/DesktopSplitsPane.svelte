@@ -816,8 +816,8 @@
     }
   });
 
-  // Home unmounts when a conversation tab replaces it.
-  const expandedSubagents = new SvelteSet<string>();
+  // Remember explicit collapses while Home is unmounted behind another tab.
+  const collapsedSubagents = new SvelteSet<string>();
   const homeActions = $derived(
     isDesktopChatLayoutKey(layoutKey)
       ? undefined
@@ -4644,7 +4644,7 @@
           openFiles={openWorkspaceFiles}
           openTerminal={() => createDesktopTerminalTab(surface, paneId)}
           actions={homeActions}
-          {expandedSubagents}
+          {collapsedSubagents}
           sessions={workspaceSessions}
           archive={workspaceArchive}
           restore={(row) => conversations.restoreConversation(workspacePathFor(row), row)}

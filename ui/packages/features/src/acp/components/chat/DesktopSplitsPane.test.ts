@@ -780,7 +780,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const disclosure = await screen.findByRole("button", {
       name: "1 subagent for Other conversation",
     });
-    await fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
     const button = await screen.findByRole("button", { name: "reviewer" });
     await fireEvent.click(button, { metaKey: true });
     expect(home).toHaveAttribute("aria-selected", "true");
@@ -841,6 +841,12 @@ describe("DesktopSplitsPane subagent tabs", () => {
         title: "reviewer",
       },
     ]);
+    await fireEvent.click(home);
+    const group = { name: "1 subagent for Other conversation" };
+    await fireEvent.click(await screen.findByRole("button", group));
+    await fireEvent.click(tab);
+    await fireEvent.click(home);
+    expect(await screen.findByRole("button", group)).toHaveAttribute("aria-expanded", "false");
   });
 
   it("shows the delegated Claude input and queues a follow-up through the busy parent", async () => {
