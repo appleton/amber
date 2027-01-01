@@ -742,6 +742,10 @@ export class DesktopHost {
     return await systemSymbolDataUri(name);
   }
 
+  async formatConversationTimes(timestamps: number[]): Promise<{ label: string; title: string }[]> {
+    return await invoke("format_conversation_times", { timestamps });
+  }
+
   // Native OS counterparts of the webview ConfirmationDialog, advertised via
   // the `nativeConfirmDialog` capability. The webview cannot keep a native
   // dialog open while an action runs, so failures report through

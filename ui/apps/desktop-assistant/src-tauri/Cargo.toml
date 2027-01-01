@@ -159,9 +159,13 @@ objc2-foundation = { version = "0.3", features = [
   # Builds and measures the SELECTED pill's attributed string for the native
   # menu rows (see src/native_menu.rs).
   "NSAttributedString",
+  "NSCalendar",
   "NSData",
+  "NSDate",
+  "NSDateFormatter",
   "NSDictionary",
   "NSError",
+  "NSFormatter",
   "NSGeometry",
   # Observes NSSystemColorsDidChangeNotification for live accent updates
   # (see src/system_accent.rs).

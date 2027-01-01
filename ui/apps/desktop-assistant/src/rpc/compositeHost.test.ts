@@ -4,7 +4,7 @@ import type { DesktopHost } from "./host";
 
 const localMethods =
   `getFileIconDefinition openExternalURL showInfoMessage openSettings selectProjectIconFile saveTextFile
- getDesktopSettings getDesktopAppVersion ready reportError reportEvent setColorTheme
+ getDesktopSettings getDesktopAppVersion formatConversationTimes ready reportError reportEvent setColorTheme
  showDesktopFileTreeContextMenu showDesktopContextMenu showDesktopQuotaPopover
  updateDesktopQuotaPopover closeDesktopQuotaPopover showDesktopSystemContextMenu showNativeConfirmDialog showNativeErrorDialog
  fileUrlPasteboardHasFiles openAcpChat setWebviewFocus writeToClipboard writeImageDataToPasteboard`.split(
