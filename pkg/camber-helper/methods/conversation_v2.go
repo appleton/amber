@@ -10,6 +10,8 @@ import (
 
 const (
 	ConversationOpenMethod                 = "camber/conversation/open"
+	ConversationReadPreviewsMethod         = "camber/conversation/readPreviews"
+	ConversationReadSubagentMethod         = "camber/conversation/readSubagent"
 	ConversationReadTurnsMethod            = "camber/conversation/readTurns"
 	ConversationSubscribeV2Method          = "camber/conversation/subscribeV2"
 	ConversationActivateSubscriptionMethod = "camber/conversation/activateSubscription"
@@ -135,6 +137,23 @@ type ConversationOpenResult struct {
 	State    ConversationSessionState `json:"state"`
 	ReadOnly bool                     `json:"readOnly"`
 	Revision int64                    `json:"revision" minimum:"0" maximum:"9007199254740991"`
+}
+
+type ConversationReadPreviews struct {
+	ConversationIDs []string `json:"conversationIds" minItems:"1" maxItems:"32" nullable:"false"`
+}
+
+type ConversationPreviews struct {
+	Previews map[string]string `json:"previews" nullable:"false"`
+}
+
+type ConversationReadSubagent struct {
+	ConversationID string `json:"conversationId" minLength:"1"`
+	ThreadID       string `json:"threadId" format:"uuid"`
+}
+
+type ConversationSubagentHistory struct {
+	Updates []map[string]any `json:"updates" nullable:"false"`
 }
 
 // Cursor is absent on open. PreviousCursor selects an older window; NextCursor

@@ -328,6 +328,30 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 				return true, nil, conversationError(methods.ConversationReasonStaleRevision)
 			}
 		}
+	case methods.ConversationReadPreviewsMethod:
+		p, err := decodeDesktop[methods.ConversationReadPreviews](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		previews, err := h.acpNavHandler.ReadConversationPreviews(ctx, p.ConversationIDs)
+		return true, methods.ConversationPreviews{Previews: previews}, conversationReadError(err)
+	case methods.ConversationReadSubagentMethod:
+		p, err := decodeDesktop[methods.ConversationReadSubagent](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		parent, err := h.acpNavHandler.ControlConversation(ctx, p.ConversationID)
+		if err != nil || parent.SessionID == "" {
+			return true, nil, conversationError(methods.ConversationReasonNotFound)
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		cfg := h.activeACPAgentServers(readCtx)[parent.AgentServer]
+		updates, err := acpproxy.ReadCodexSubagent(readCtx, cfg, parent.SessionID, p.ThreadID)
+		if err != nil {
+			return true, nil, conversationReadError(err)
+		}
+		return true, methods.ConversationSubagentHistory{Updates: updates}, nil
 	case methods.ConversationReadTurnsMethod:
 		p, err := decodeDesktop[methods.ConversationReadTurns](req.Params)
 		if err != nil {

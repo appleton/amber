@@ -84,8 +84,11 @@ import type {
   ConversationOpenResult,
   ConversationOverview,
   ConversationOverviewResult,
+  ConversationPreviews,
   ConversationReadPayload,
   ConversationReadPayloadResult,
+  ConversationReadPreviews,
+  ConversationReadSubagent,
   ConversationReadTurns,
   ConversationRename,
   ConversationRespond,
@@ -94,6 +97,7 @@ import type {
   ConversationSendBlocks,
   ConversationSetPresence,
   ConversationStageHandoff,
+  ConversationSubagentHistory,
   ConversationSubscribe,
   ConversationSubscribeV2,
   ConversationSubscription,
@@ -695,6 +699,22 @@ export const camberConversationReadPayload = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/conversation/readPayload"),
     conversationReadPayload,
+  );
+};
+export const camberConversationReadPreviews = async (
+  conversationReadPreviews: NonReadonly<ConversationReadPreviews>,
+): Promise<ConversationPreviews> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/readPreviews"),
+    conversationReadPreviews,
+  );
+};
+export const camberConversationReadSubagent = async (
+  conversationReadSubagent: NonReadonly<ConversationReadSubagent>,
+): Promise<ConversationSubagentHistory> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/readSubagent"),
+    conversationReadSubagent,
   );
 };
 export const camberConversationReadTurns = async (
