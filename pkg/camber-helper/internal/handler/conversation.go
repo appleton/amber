@@ -334,7 +334,7 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 			return true, nil, err
 		}
 		previews, err := h.acpNavHandler.ReadConversationPreviews(ctx, p.ConversationIDs)
-		return true, methods.ConversationPreviews{Previews: previews}, conversationReadError(err)
+		return true, previews, conversationReadError(err)
 	case methods.ConversationReadSubagentMethod:
 		p, err := decodeDesktop[methods.ConversationReadSubagent](req.Params)
 		if err != nil {

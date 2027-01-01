@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -12,37 +13,43 @@ import (
 
 // ReadConversationPreviews reads the committed log without creating a session,
 // subscribing to a stream, changing presence, or acknowledging unread messages.
-func (s *Server) ReadConversationPreviews(ctx context.Context, ids []string) (map[string]string, error) {
+func (s *Server) ReadConversationPreviews(ctx context.Context, ids []string) (methods.ConversationPreviews, error) {
 	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return methods.ConversationPreviews{}, err
 	}
 	defer tx.Rollback()
-	out := make(map[string]string, len(ids))
+	out := methods.ConversationPreviews{
+		Previews: make(map[string]string, len(ids)),
+		Tools:    make(map[string][]methods.ConversationPreviewTool),
+	}
 	for _, id := range ids {
-		if _, seen := out[id]; seen {
+		if _, seen := out.Previews[id]; seen {
 			continue
 		}
 		t := OwnedTx{ctx: ctx, tx: tx, id: id}
-		text, err := t.conversationPreview()
+		text, tools, err := t.conversationPreview()
 		if err != nil {
-			return nil, err
+			return methods.ConversationPreviews{}, err
 		}
-		out[id] = text
+		out.Previews[id] = text
+		if len(tools) > 0 {
+			out.Tools[id] = tools
+		}
 	}
 	return out, nil
 }
 
-func (t *OwnedTx) conversationPreview() (string, error) {
+func (t *OwnedTx) conversationPreview() (string, []methods.ConversationPreviewTool, error) {
 	var active bool
 	err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(s.status,'idle') IN ('running','cancelling')
  FROM conversations c LEFT JOIN owned_summary s ON s.conversation_id=c.id
  WHERE c.id=? AND c.archived=0`, t.id).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	// Scan backwards only as far as the start of the last reply or action.
@@ -50,17 +57,18 @@ func (t *OwnedTx) conversationPreview() (string, error) {
 	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,kind,CASE WHEN kind='acp' THEN data_json END FROM conversation_events
  WHERE conversation_id=? ORDER BY seq DESC LIMIT 512`, t.id)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer rows.Close()
 	const previewBytes = 1536
 	budget := 1 << 20
 	var key, text string
+	var tools []methods.ConversationPreviewTool
 	for rows.Next() {
 		var e methods.ConversationEvent
 		var raw []byte
 		if err := rows.Scan(&e.Seq, &e.Kind, &raw); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if e.Kind == "historyRebased" || e.Kind == "legacyLeg" || e.Kind == "turnStarted" && (active || key != "") {
 			break
@@ -78,7 +86,7 @@ func (t *OwnedTx) conversationPreview() (string, error) {
 		budget -= size
 		e.Data = raw
 		if err := t.HydrateOwnedEvent(&e); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		var frame ownedProjectionFrame
 		if json.Unmarshal(e.Data, &frame) != nil || frame.Method != "session/update" {
@@ -107,6 +115,15 @@ func (t *OwnedTx) conversationPreview() (string, error) {
 			break
 		}
 		key = next
+		if key == "tools" {
+			tools = u.mergeTool(tools)
+			if len(tools) == maxPreviewTools && !slices.ContainsFunc(tools, func(tool methods.ConversationPreviewTool) bool {
+				return tool.Title == ""
+			}) {
+				break
+			}
+			continue
+		}
 		text = part + text
 		if len(text) > previewBytes {
 			if active {
@@ -115,18 +132,22 @@ func (t *OwnedTx) conversationPreview() (string, error) {
 			}
 			text = text[:previewBytes]
 		}
-		if active && (key == "plan" || strings.HasPrefix(key, "title:")) {
+		if key == "plan" {
 			break
 		}
 	}
-	return strings.TrimSpace(strings.ToValidUTF8(text, "")), rows.Err()
+	if len(tools) > 0 {
+		// Keep a plain title for clients that only render text previews.
+		text = tools[0].Title
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(text, "")), tools, rows.Err()
 }
 
 type previewUpdate struct {
-	SessionUpdate, MessageID, ToolCallID, Title string
-	Content                                     json.RawMessage
-	Entries                                     []struct{ Status, Content string }
-	Meta                                        struct {
+	SessionUpdate, MessageID, ToolCallID, Title, Kind, Status string
+	Content                                                   json.RawMessage
+	Entries                                                   []struct{ Status, Content string }
+	Meta                                                      struct {
 		ClaudeCode struct{ ParentToolUseID string }
 		StepID     string `json:"camber/step_id"`
 	} `json:"_meta"`
@@ -148,26 +169,8 @@ func (u previewUpdate) preview(active bool) (string, string) {
 	}
 	switch u.SessionUpdate {
 	case "tool_call", "tool_call_update":
-		var blocks []struct {
-			Type, Path string
-			Content    struct{ Type, Text string }
-		}
-		var text strings.Builder
-		if json.Unmarshal(u.Content, &blocks) == nil {
-			for _, b := range blocks {
-				if b.Type == "content" && b.Content.Type == "text" {
-					text.WriteString(b.Content.Text)
-				}
-				if b.Type == "diff" && b.Path != "" {
-					text.WriteString(b.Path + "\n")
-				}
-			}
-		}
-		if text.Len() > 0 {
-			return "tool:" + u.ToolCallID, text.String()
-		}
-		if u.Title != "" {
-			return "title:" + u.ToolCallID, u.Title
+		if u.ToolCallID != "" {
+			return "tools", ""
 		}
 	case "plan":
 		for _, entry := range u.Entries {
@@ -177,4 +180,35 @@ func (u previewUpdate) preview(active bool) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// Two visible calls and one more to animate off the top of the list.
+const maxPreviewTools = 3
+
+// Events arrive newest first. A status-only update can precede the original
+// call in this scan, so only backfill fields we haven't seen yet. Never put
+// tool inputs, output blocks or diffs in the list.
+func (u previewUpdate) mergeTool(tools []methods.ConversationPreviewTool) []methods.ConversationPreviewTool {
+	i := 0
+	for i < len(tools) && tools[i].ToolCallID != u.ToolCallID {
+		i++
+	}
+	if i == maxPreviewTools {
+		return tools
+	}
+	if i == len(tools) {
+		tools = append(tools, methods.ConversationPreviewTool{ToolCallID: u.ToolCallID})
+	}
+	tool := &tools[i]
+	if tool.Title == "" {
+		title := strings.TrimSpace(u.Title)
+		tool.Title = strings.ToValidUTF8(title[:min(256, len(title))], "")
+	}
+	if tool.Kind == "" {
+		tool.Kind = u.Kind
+	}
+	if tool.Status == "" {
+		tool.Status = u.Status
+	}
+	return tools
 }

@@ -145,6 +145,15 @@ type ConversationReadPreviews struct {
 
 type ConversationPreviews struct {
 	Previews map[string]string `json:"previews" nullable:"false"`
+	// Recent tool activity for running conversations, newest first.
+	Tools map[string][]ConversationPreviewTool `json:"tools,omitempty"`
+}
+
+type ConversationPreviewTool struct {
+	ToolCallID string `json:"toolCallId"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind,omitempty"`
+	Status     string `json:"status,omitempty"`
 }
 
 type ConversationReadSubagent struct {

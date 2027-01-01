@@ -343,6 +343,8 @@ export * from "./conversationPayloadReference";
 export * from "./conversationPendingApproval";
 export * from "./conversationPreviews";
 export * from "./conversationPreviewsPreviews";
+export * from "./conversationPreviewsTools";
+export * from "./conversationPreviewTool";
 export * from "./conversationQueueChanged";
 export * from "./conversationQueueChangedAction";
 export * from "./conversationQueueChangedV2";

@@ -5,9 +5,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { ConversationPreviewsPreviews } from "./conversationPreviewsPreviews";
+import type { ConversationPreviewsTools } from "./conversationPreviewsTools";
 
 export interface ConversationPreviews {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   previews: ConversationPreviewsPreviews;
+  tools?: ConversationPreviewsTools;
 }

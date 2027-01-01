@@ -1,9 +1,11 @@
 package acpnav
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,8 +19,8 @@ func TestConversationPreviews(t *testing.T) {
 		t.Helper()
 		out, err := s.ReadConversationPreviews(t.Context(), []string{"chat", "missing"})
 		require.NoError(t, err)
-		assert.Empty(t, out["missing"])
-		return out["chat"]
+		assert.Empty(t, out.Previews["missing"])
+		return out.Previews["chat"]
 	}
 	add("turnStarted", `{"turnId":"one"}`)
 	add("userMessage", `{"text":"Private request","commandId":"one","dispatch":"start"}`)
@@ -31,7 +33,7 @@ func TestConversationPreviews(t *testing.T) {
 	assert.Equal(t, "Run tests", preview())
 	update(`{"sessionUpdate":"tool_call_update","toolCallId":"build","content":[{"type":"content","content":{"type":"text","text":"Test "}}]}`)
 	update(`{"sessionUpdate":"tool_call_update","toolCallId":"build","content":[{"type":"content","content":{"type":"text","text":"passed"}}]}`)
-	assert.Equal(t, "Test passed", preview())
+	assert.Equal(t, "Run tests", preview())
 	update(`{"sessionUpdate":"agent_message_chunk","_meta":{"claudeCode":{"parentToolUseId":"nested"}},"content":{"type":"text","text":"Child reply"}}`)
 	add("turnEnded", `{"turnId":"one","status":"completed"}`)
 	assert.Equal(t, "New reply.\nMore text.", preview())
@@ -52,4 +54,38 @@ func TestConversationPreviews(t *testing.T) {
 	_, err := s.store.db.Exec("UPDATE conversations SET archived=1 WHERE id='chat'")
 	require.NoError(t, err)
 	assert.Empty(t, preview())
+}
+
+func TestConversationPreviewTools(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	update := func(body string) {
+		add("acp", `{"method":"session/update","params":{"sessionId":"s","update":`+body+`}}`)
+	}
+	tools := func() []methods.ConversationPreviewTool {
+		t.Helper()
+		out, err := s.ReadConversationPreviews(t.Context(), []string{"chat", "missing"})
+		require.NoError(t, err)
+		assert.Empty(t, out.Tools["missing"])
+		return out.Tools["chat"]
+	}
+	add("turnStarted", `{"turnId":"one"}`)
+	update(`{"sessionUpdate":"tool_call","toolCallId":"a","kind":"read","title":"Read main.go","status":"pending"}`)
+	update(`{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}`)
+	update(`{"sessionUpdate":"tool_call","toolCallId":"b","kind":"execute","title":"Run tests","rawInput":{"secret":"hidden"}}`)
+	update(`{"sessionUpdate":"tool_call_update","toolCallId":"b","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"private"}}]}`)
+	update(`{"sessionUpdate":"tool_call","toolCallId":"nested","title":"Subagent","_meta":{"claudeCode":{"parentToolUseId":"b"}}}`)
+	assert.Equal(t, []methods.ConversationPreviewTool{
+		{ToolCallID: "b", Kind: "execute", Title: "Run tests", Status: "in_progress"},
+		{ToolCallID: "a", Kind: "read", Title: "Read main.go", Status: "completed"},
+	}, tools())
+	update(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}`)
+	assert.Empty(t, tools())
+	for i := 0; i <= maxPreviewTools; i++ {
+		update(fmt.Sprintf(`{"sessionUpdate":"tool_call","toolCallId":"id%d","title":"Read file"}`, i))
+	}
+	recent := tools()
+	require.Len(t, recent, maxPreviewTools)
+	assert.Equal(t, "id1", recent[len(recent)-1].ToolCallID)
+	add("turnEnded", `{"turnId":"one","status":"completed"}`)
+	assert.Empty(t, tools())
 }
