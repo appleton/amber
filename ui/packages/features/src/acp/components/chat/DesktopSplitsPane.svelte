@@ -5641,12 +5641,7 @@
     --splits-tab-bar-background: transparent;
     --splits-tab-bar-separator-display: none;
     --splits-tab-background: transparent;
-    --splits-tab-hover-visual-background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--psx-foreground-primary) 5%, transparent) 0%,
-      color-mix(in srgb, var(--psx-foreground-primary) 2.5%, transparent) 58%,
-      transparent 100%
-    );
+    --splits-tab-hover-visual-background: transparent;
     --splits-tab-hover-background: color-mix(
       in srgb,
       var(--psx-foreground-primary) 5%,
@@ -5812,6 +5807,16 @@
 
   .desktop-splits-frame :global(.splits-tab-bar) {
     --splits-tab-foreground: var(--splits-active-tab-foreground);
+  }
+
+  .desktop-splits-frame :global(.splits-tab[aria-selected="false"]:hover::before) {
+    content: "";
+    position: absolute;
+    inset: 3px 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--psx-foreground-primary) 9%, transparent);
+    pointer-events: none;
   }
 
   .desktop-splits-frame
