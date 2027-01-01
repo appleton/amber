@@ -2931,6 +2931,10 @@
     background: var(--psx-editor-background);
   }
 
+  [data-chat-drop-zone]:has(:global([data-attachment-prompt][data-attachment-hover])) {
+    background-color: color-mix(in srgb, var(--psx-highlight-background) 60%, transparent);
+  }
+
   .desktop-main-panel {
     position: relative;
     z-index: 10;
