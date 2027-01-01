@@ -319,6 +319,17 @@
     }
   }
 
+  async function disableAgent(agent: ACPRegistryAgent): Promise<void> {
+    if (busyAgentId) throw new Error("Another agent change is in progress. Wait, then retry.");
+    busyAgentId = agent.id;
+    saveError = null;
+    try {
+      await removeAgentServer(agent.id);
+    } finally {
+      busyAgentId = null;
+    }
+  }
+
   async function toggleAgent(agent: ACPRegistryAgent): Promise<void> {
     if (busyAgentId) {
       return;
@@ -1117,7 +1128,7 @@
       confirmLabel="Disable"
       onCancel={() => (disableCandidate = null)}
       onConfirm={async () => {
-        await toggleAgent(agent);
+        await disableAgent(agent);
         disableCandidate = null;
       }}
     />

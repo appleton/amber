@@ -295,6 +295,11 @@ func (a *AgentServers) RemoveAgentServer(ctx context.Context, params *methods.Ap
 		return methods.AppRemoveAgentServerOutput{}, pkgerrors.New("agentServer is required")
 	}
 	name = acpproxy.NormalizeAgentServerName(name)
+	if a.conversations != nil {
+		if err := a.conversations.nav.CheckAgentRemoval(ctx, name); err != nil {
+			return methods.AppRemoveAgentServerOutput{}, err
+		}
+	}
 	removed, err := a.edit(ctx, g, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) (bool, error) {
 		if _, exists := set.AgentServers[name]; !exists {
 			return false, pkgerrors.Errorf("agent %q is not configured", name)

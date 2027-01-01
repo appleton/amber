@@ -34,7 +34,7 @@ func TestOwnedActions(t *testing.T) {
 	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper"))
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	counter := filepath.Join(root, "calls")
-	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})
+	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"unused": transportObject{"type": "custom", "command": agent}, "fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), cfg, 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
@@ -146,7 +146,16 @@ func TestOwnedActions(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, string(blocks), string(restored))
 	checkCLI(start.TurnID)
-	require.ErrorContains(t, peer.conn.Call(ctx, methods.AppRemoveAgentServerMethod, transportObject{"agentServer": "fixture"}, nil), "BUSY")
+	require.ErrorContains(t, peer.conn.Call(ctx, methods.AppRemoveAgentServerMethod, transportObject{"agentServer": "fixture"}, nil), "Stop it or wait for it to finish")
+	// An active turn on fixture must not block removal of an unrelated definition.
+	require.NoError(t, peer.conn.Call(ctx, methods.AppRemoveAgentServerMethod, transportObject{"agentServer": "unused"}, nil))
+	// Other destructive definition mutations retain their global live-turn guard.
+	require.ErrorContains(t, peer.conn.Call(ctx, methods.AppSaveCustomAgentServerMethod, transportObject{"agentServer": "fixture", "command": agent}, nil), "BUSY")
+	require.ErrorContains(t, peer.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "agents.edit", "args": transportObject{"agentServer": "fixture", "command": agent}}, nil), "BUSY")
+	// Removal reaches its existing caller authorization instead of the global guard.
+	err = helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "agents.remove", "args": transportObject{"agentServer": "unused"}}, nil)
+	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
+
 	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(root, "prompt-received.reached")); return err == nil }, 5*time.Second, time.Millisecond)
 	var cursor *string
 	var imageSeen bool

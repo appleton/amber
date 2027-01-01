@@ -4,15 +4,23 @@ import { appState } from "../hostAdapter";
 import { nativeProviders } from "../nativeProviders";
 import AgentConfigurationSection from "./AgentConfigurationSection.svelte";
 
-const { openExternalURL, recheck, refreshCachedConfig, applyNative, nativeOffers } = vi.hoisted(
-  () => ({
-    applyNative: vi.fn(),
-    nativeOffers: [] as { provider: string; action: string; agentServer: string }[],
-    openExternalURL: vi.fn(),
-    recheck: vi.fn(),
-    refreshCachedConfig: vi.fn(),
-  }),
-);
+const {
+  openExternalURL,
+  recheck,
+  refreshCachedConfig,
+  applyNative,
+  nativeOffers,
+  removeAgent,
+  archiveAgent,
+} = vi.hoisted(() => ({
+  removeAgent: vi.fn(),
+  archiveAgent: vi.fn((_name, remove) => remove()),
+  applyNative: vi.fn(),
+  nativeOffers: [] as { provider: string; action: string; agentServer: string }[],
+  openExternalURL: vi.fn(),
+  recheck: vi.fn(),
+  refreshCachedConfig: vi.fn(),
+}));
 
 vi.mock("../hostRpc", () => ({ rpc: { openExternalURL } }));
 vi.mock("@camber/helperapi", () => ({
@@ -43,7 +51,7 @@ vi.mock("../features/AgentUpdateRepository.svelte", () => ({
   }),
 }));
 vi.mock("../features/ConversationRepository.svelte", () => ({
-  getACPConversationRepo: () => ({}),
+  getACPConversationRepo: () => ({ archiveAgentServer: archiveAgent }),
 }));
 vi.mock("../features/AgentServersRepository.svelte", () => ({
   getACPAgentServersRepo: () => ({
@@ -54,7 +62,13 @@ vi.mock("../features/AgentServersRepository.svelte", () => ({
 }));
 vi.mock("../features/SessionRepository.svelte", () => ({
   getACPSessionRepo: () => ({
-    agents: { installedVersionFor: vi.fn(), refreshCachedConfig, authRequiredForAgent: () => true },
+    agents: {
+      loadCachedConfigFromStore: vi.fn(async () => {}),
+      removeAgentServer: removeAgent,
+      installedVersionFor: vi.fn(),
+      refreshCachedConfig,
+      authRequiredForAgent: () => true,
+    },
   }),
 }));
 
@@ -148,4 +162,54 @@ describe("Local agents", () => {
       expect(recheck).toHaveBeenCalledOnce();
     },
   );
+});
+
+it("keeps disable rejection in the confirmation and allows retry", async () => {
+  appState.update((state) => ({
+    ...state,
+    environment: {
+      ...state.environment,
+      nativeProvidersEnabled: false,
+      capabilities: { ...state.environment.capabilities, nativeConfirmDialog: false },
+    },
+    userSettings: { ...state.userSettings, acpAgentServers: { "codex-acp": { command: "codex" } } },
+  }));
+  removeAgent.mockRejectedValueOnce({
+    code: -32040,
+    message: "Stop the active conversation or wait for it to finish, then retry.",
+  });
+  render(AgentConfigurationSection);
+  await fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+  const dialog = screen.getByRole("dialog");
+  await fireEvent.click(within(dialog).getByRole("button", { name: "Disable" }));
+  expect(await within(dialog).findByText(/Stop the active conversation.*then retry/)).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Disable" })).toBeEnabled();
+  removeAgent.mockResolvedValueOnce({ state: { agentServers: {} } });
+  await fireEvent.click(within(dialog).getByRole("button", { name: "Disable" }));
+  expect(removeAgent).toHaveBeenCalledTimes(2);
+});
+
+it("only removes when the definition disappears while disable confirmation is open", async () => {
+  appState.update((state) => ({
+    ...state,
+    environment: {
+      ...state.environment,
+      nativeProvidersEnabled: false,
+      capabilities: { ...state.environment.capabilities, nativeConfirmDialog: false },
+    },
+    userSettings: { ...state.userSettings, acpAgentServers: { "codex-acp": { command: "codex" } } },
+  }));
+  render(AgentConfigurationSection);
+  await fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+  appState.update((state) => ({
+    ...state,
+    userSettings: { ...state.userSettings, acpAgentServers: {} },
+  }));
+  removeAgent.mockRejectedValueOnce({ message: "Agent is no longer configured" });
+  await fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Disable" }),
+  );
+  expect(await screen.findByText("Agent is no longer configured")).toBeVisible();
+  expect(removeAgent).toHaveBeenCalledExactlyOnceWith("codex-acp");
+  expect(refreshCachedConfig).not.toHaveBeenCalled();
 });

@@ -194,6 +194,12 @@ func conversationError(reason string) error {
 	return e
 }
 
+func agentRemovalAdmissionBusy() error {
+	e := &jsonrpc2.WireError{Code: methods.ConversationErrorCode, Message: "Another conversation or settings operation is in progress. Wait a moment, then retry disabling the agent."}
+	e.SetError(methods.ConversationErrorData{Reason: methods.ConversationReasonBusy})
+	return e
+}
+
 func decodeDesktop[T any](raw json.RawMessage) (T, error) {
 	p, err := methods.DecodeConversationV2[T](raw)
 	if err != nil {
@@ -597,10 +603,13 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 	// reservation and target conversation locks live in withIdleWorktree.
 	if exclusive {
 		if !mode.admissions.TryLock() {
+			if cliParams.Command == "agents.remove" {
+				return nil, agentRemovalAdmissionBusy()
+			}
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 		defer mode.admissions.Unlock()
-		if (cliParams.Command == "agents.edit" || cliParams.Command == "agents.remove") && sessions.HasLiveTurns() {
+		if cliParams.Command == "agents.edit" && sessions.HasLiveTurns() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 	} else if r.Method == methods.ACPNavRemoveWorktreeMethod || cliParams.Command == "worktrees.remove" {
