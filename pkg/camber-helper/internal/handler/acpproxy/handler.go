@@ -100,8 +100,8 @@ type Handler struct {
 	callers callerTokens
 	// skillCatalog renders the installed skills for the host context.
 	// Set once at wiring time.
-	skillCatalog func(workspacePath string) string
-	// sentSkills is promptSessionKey -> SHA-256 digest of the catalog sent to that session.
+	skillCatalog func(workspacePath, prompt string) string
+	// sentSkills is promptSessionKey -> catalog digest or a resend marker.
 	sentSkills sync.Map
 	// closed is set by Close, before it stops the processes. A session call
 	// that arrives during shutdown must not restart an agent (see
@@ -154,7 +154,7 @@ func (h *Handler) SetApprovals(store *approvals.Store) {
 }
 
 // SetSkillCatalog installs the installed-skill listing sent with host context.
-func (h *Handler) SetSkillCatalog(catalog func(workspacePath string) string) {
+func (h *Handler) SetSkillCatalog(catalog func(workspacePath, prompt string) string) {
 	h.skillCatalog = catalog
 }
 
@@ -1099,17 +1099,13 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	origin := h.promptControlContext(ctx, serverName, string(sessionID))
 	if origin != nil {
 		defer h.expirePromptToken(origin.CallerToken)
-		origin.skills = h.skillCatalogForPrompt(serverName, string(sessionID), origin.WorkspacePath)
+		origin.skills = h.skillCatalogForPrompt(serverName, string(sessionID), origin.WorkspacePath, req.Prompt)
 	}
 	req.Prompt = withControlContext(req.Prompt, origin, embeddedContext)
 
 	resp, promptErr := conn.Prompt(promptCtx, req)
-	if promptErr != nil {
-		h.clearSkillCatalogCache(serverName, string(sessionID))
-		if origin != nil && origin.skills == emptySkillCatalog {
-			// Retry the replacement because the provider may still have the old list.
-			h.sentSkills.Store(promptSessionKey{normalizeServerName(serverName), string(sessionID)}, [32]byte{})
-		}
+	if promptErr != nil && origin != nil {
+		h.retrySkillCatalog(serverName, string(sessionID), origin.skills)
 	}
 	if proc.claudeSettlesSteeredPromptEarly() {
 		h.markPromptReturned(turn)

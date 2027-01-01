@@ -122,11 +122,11 @@ func TestControlContextCarriesResolvableCallerToken(t *testing.T) {
 func TestSkillCatalogSentOncePerSessionUntilItChangesOrCompacts(t *testing.T) {
 	catalog := "skills v1"
 	h := NewHandler(nil, nil, nil)
-	h.SetSkillCatalog(func(workspace string) string {
+	h.SetSkillCatalog(func(workspace, prompt string) string {
 		assert.Equal(t, "/w", workspace)
 		return catalog
 	})
-	next := func(session string) string { return h.skillCatalogForPrompt("agent", session, "/w") }
+	next := func(session string) string { return h.skillCatalogForPrompt("agent", session, "/w", nil) }
 
 	assert.Equal(t, "skills v1", next("s-a"))
 	assert.Empty(t, next("s-a"))
@@ -148,4 +148,18 @@ func TestSkillCatalogSentOncePerSessionUntilItChangesOrCompacts(t *testing.T) {
 	assert.Empty(t, next("s-a"))
 	assert.Empty(t, next("new-session"))
 
+}
+
+func TestFailedUnchangedPromptRetainsSkillReplacement(t *testing.T) {
+	h := &Handler{}
+	catalog := "installed"
+	h.SetSkillCatalog(func(string, string) string { return catalog })
+	next := func() string { return h.skillCatalogForPrompt("agent", "session", "/w", nil) }
+	require.Equal(t, catalog, next())
+	update := next()
+	require.Empty(t, update)
+	h.retrySkillCatalog("agent", "session", update)
+	catalog = ""
+	require.Equal(t, emptySkillCatalog, next())
+	require.Empty(t, next())
 }

@@ -76,12 +76,19 @@ func (h *Handler) promptControlContext(ctx context.Context, serverName, sessionI
 }
 
 // skillCatalogForPrompt returns the skill catalog if this session does not have it yet,
-// and records it as sent. Compaction and failed prompts forget the record.
-func (h *Handler) skillCatalogForPrompt(serverName, sessionID, workspacePath string) string {
+// and records it as sent. A failed prompt forces a retry.
+func (h *Handler) skillCatalogForPrompt(serverName, sessionID, workspacePath string, prompt []acpsdk.ContentBlock) string {
 	if h.skillCatalog == nil {
 		return ""
 	}
-	catalog := h.skillCatalog(workspacePath)
+	var text strings.Builder
+	for _, block := range prompt {
+		if block.Text != nil {
+			text.WriteString(block.Text.Text)
+			text.WriteByte('\n')
+		}
+	}
+	catalog := h.skillCatalog(workspacePath, text.String())
 	key := promptSessionKey{normalizeServerName(serverName), sessionID}
 	if catalog == "" {
 		if _, sent := h.sentSkills.LoadAndDelete(key); sent {
@@ -95,6 +102,17 @@ func (h *Handler) skillCatalogForPrompt(serverName, sessionID, workspacePath str
 		return ""
 	}
 	return catalog
+}
+
+// A failed turn may leave the provider with a previous catalog even when
+// this prompt carried no update. Keep that information until replacement.
+func (h *Handler) retrySkillCatalog(serverName, sessionID, update string) {
+	key := promptSessionKey{normalizeServerName(serverName), sessionID}
+	if update == emptySkillCatalog {
+		h.sentSkills.LoadOrStore(key, struct{}{})
+	} else if previous, ok := h.sentSkills.Load(key); ok {
+		h.sentSkills.CompareAndSwap(key, previous, struct{}{})
+	}
 }
 
 func (h *Handler) clearSkillCatalogCache(serverName, sessionID string) {
