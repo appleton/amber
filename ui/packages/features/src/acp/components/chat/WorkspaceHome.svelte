@@ -425,10 +425,10 @@
     </header>
     <WorkspaceGitSummary {path} {git} pr={actions?.githubStatus} {reviewDiff} {iconStyle} />
     <div class="border-psx-border mt-7 flex items-center justify-between gap-2 border-b pb-2">
-      <h2 class="text-[14px] font-medium">Conversations</h2>
+      <h2 class="text-[15px] font-medium">Conversations</h2>
       <button
         type="button"
-        class="hover:bg-psx-menu-hover-background text-psx-foreground-secondary flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px]"
+        class="hover:bg-psx-menu-hover-background text-psx-foreground-secondary flex items-center gap-1.5 rounded-md px-2 py-1 text-[14px]"
         onclick={create}
       >
         <Icon name="new" size={14} /> New conversation
@@ -470,19 +470,6 @@
         {#snippet subtitle()}
           {@const model = conversationModel(session)}
           {@const preview = previews.get(session.id)}
-          <span class="flex min-w-0 items-center gap-1 overflow-hidden">
-            <RegistryAgentIcon
-              iconUrl={workspace.sidebar.getAgentIconUrl(session.agentServer)}
-              size={12}
-            />
-            <span class="truncate">{model.name || agentName}</span>
-            {#if model.fast}
-              <Icon name="bolt" size={11} class="shrink-0" role="img" aria-label="Fast mode" />
-            {/if}
-            {#if model.effort}
-              <span class="shrink-0 truncate">{model.effort}</span>
-            {/if}
-          </span>
           {#if node.item.active && preview?.tools?.length}
             <WorkspaceToolPreview
               tools={preview.tools}
@@ -492,36 +479,50 @@
             />
           {:else if node.item.active}
             <span
-              class="text-psx-foreground-secondary my-[3px] flex h-7 flex-col justify-end overflow-hidden"
+              class="text-psx-foreground-secondary my-px flex h-8 flex-col justify-end overflow-hidden"
             >
-              <span class="min-h-7 shrink-0 [overflow-wrap:anywhere]">{preview?.text ?? ""}</span>
+              <span class="min-h-8 shrink-0 [overflow-wrap:anywhere]">{preview?.text ?? ""}</span>
             </span>
           {:else if session.sessionId}
-            <span class="text-psx-foreground-secondary line-clamp-2 h-7 [overflow-wrap:anywhere]"
+            <span class="text-psx-foreground-secondary line-clamp-2 h-8 [overflow-wrap:anywhere]"
               >{preview?.text ?? ""}</span
             >
           {/if}
-          {#if count}
-            <button
-              type="button"
-              class="hover:text-psx-foreground-primary focus-visible:outline-psx-focus relative z-10 inline-flex shrink-0 cursor-default items-center gap-1 self-start rounded focus-visible:-outline-offset-1"
-              aria-label={`${count} ${count === 1 ? "subagent" : "subagents"} for ${session.title || "Untitled Conversation"}`}
-              aria-expanded={expanded}
-              onclick={() => {
-                if (expanded) expandedSubagents.delete(session.id);
-                else expandedSubagents.add(session.id);
-              }}
-            >
-              {count}
-              {count === 1 ? "subagent" : "subagents"}
-              <Icon
-                name="chevron"
-                size={12}
-                class={expanded ? "" : "-rotate-90"}
-                aria-hidden="true"
-              />
-            </button>
-          {/if}
+          <span class="flex min-w-0 items-center gap-1 overflow-hidden">
+            <RegistryAgentIcon
+              iconUrl={workspace.sidebar.getAgentIconUrl(session.agentServer)}
+              size={10}
+            />
+            <span class="truncate">{model.name || agentName}</span>
+            {#if model.fast}
+              <Icon name="bolt" size={11} class="shrink-0" role="img" aria-label="Fast mode" />
+            {/if}
+            {#if model.effort}
+              <span class="shrink-0 truncate">{model.effort}</span>
+            {/if}
+            {#if count}
+              <span class="mx-0.5 shrink-0" aria-hidden="true">•</span>
+              <button
+                type="button"
+                class="hover:text-psx-foreground-primary focus-visible:outline-psx-focus relative z-10 inline-flex shrink-0 cursor-default items-center gap-1 rounded focus-visible:-outline-offset-1"
+                aria-label={`${count} ${count === 1 ? "subagent" : "subagents"} for ${session.title || "Untitled Conversation"}`}
+                aria-expanded={expanded}
+                onclick={() => {
+                  if (expanded) expandedSubagents.delete(session.id);
+                  else expandedSubagents.add(session.id);
+                }}
+              >
+                {count}
+                {count === 1 ? "subagent" : "subagents"}
+                <Icon
+                  name="chevron"
+                  size={12}
+                  class={expanded ? "" : "-rotate-90"}
+                  aria-hidden="true"
+                />
+              </button>
+            {/if}
+          </span>
         {/snippet}
         <div class={["home-conversation group rounded-md", nested ? "-mx-2 py-1 pr-2" : "-mx-7"]}>
           <ConversationRow
@@ -560,11 +561,11 @@
           {@render conversation(root, false)}
         </div>
       {:else}
-        <p class="text-psx-foreground-secondary py-3 text-[13px]">No conversations yet</p>
+        <p class="text-psx-foreground-secondary py-3 text-[14px]">No conversations yet</p>
       {/each}
     {/if}
     {#if archive.length}
-      <div class="text-psx-foreground-secondary pt-3 text-[13px]">
+      <div class="text-psx-foreground-secondary pt-3 text-[14px]">
         <button
           type="button"
           aria-expanded={archiveExpanded}
@@ -586,9 +587,9 @@
               iconUrl={actions?.sidebar.getAgentIconUrl(session.agentServer)}
               size={16}
             />
-            <span class="min-w-0 flex-1 truncate text-[14px]" {title}>{title}</span>
+            <span class="min-w-0 flex-1 truncate text-[15px]" {title}>{title}</span>
             {#if session.updatedAt}
-              <ConversationTime timestamp={session.updatedAt} />
+              <ConversationTime timestamp={session.updatedAt} class="tabular-nums" />
             {/if}
             <button
               type="button"

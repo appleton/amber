@@ -47,7 +47,7 @@
       in:fly={{ y: 18, duration }}
       class={[
         "max-w-1/3 flex h-4 shrink-0 items-center gap-1 rounded-full",
-        tools.length === 1 && "my-auto",
+        tools.length === 1 && "mb-auto",
         running && "text-psx-foreground-primary",
         failed && "text-psx-error-foreground",
       ]}

@@ -76,6 +76,13 @@
   const sidebar = $derived(controller);
   const renaming = $derived(!subagent && sidebar.isRenamingConversation(session.id, host?.id));
   const title = $derived(subagent?.title || session.title || "Untitled Conversation");
+  const titleSize = $derived(
+    subtitle
+      ? "text-[14px]/[18px]"
+      : home || subagent || desktop
+        ? "text-[13px]/[16px]"
+        : "text-sm",
+  );
   // A draft (not-yet-started) conversation has no session id yet.
   const isDraft = $derived(!subagent && session.sessionId === null);
   const showDraftIcon = $derived(!subagent && session.draftPromptPresent === true);
@@ -120,7 +127,7 @@
     <span
       class={[
         "flex min-w-0 items-center gap-1",
-        desktop || subtitle ? "text-[13px]/[16px]" : "text-sm",
+        titleSize,
         working && !waitingForUser && !desktop && !titleClass && "font-semibold",
         isDraft && "text-psx-foreground-secondary",
         titleClass,
@@ -143,7 +150,7 @@
     <RenamableLabel
       value={title}
       ariaLabel={`Rename ${title}`}
-      class={subtitle ? "h-4! text-[13px]/4" : desktop ? "text-[13px]/[16px]" : "text-sm"}
+      class={titleSize}
       onSubmit={(name) => sidebar.commitRename(name)}
       onCancel={() => sidebar.cancelRename()}
     />
@@ -176,7 +183,7 @@
   {/snippet}
   {#snippet detailedLabel(detail: Snippet)}
     <span
-      class="flex min-w-0 flex-1 flex-col gap-[3px] px-5 pb-1 pt-[5px] text-[11px]/[14px] tracking-normal"
+      class="flex min-w-0 flex-1 flex-col gap-[3px] px-5 pb-1 pt-[5px] text-[12px]/[16px] tracking-normal"
     >
       <span
         class="pointer-events-none absolute left-[7px] top-[5px] flex w-4 flex-col items-center gap-0.5"
@@ -262,7 +269,7 @@
       {#if waitingForUser || working || unread}
         <ConversationStatus {waitingForUser} {working} {unread} prominent />
       {:else if timestamp}
-        <ConversationTime {timestamp} />
+        <ConversationTime {timestamp} class="text-[14px] tabular-nums" />
       {/if}
     </span>
   {:else if subagent}
@@ -275,7 +282,7 @@
         prominent
       />
     {:else if subagent.status && subagent.status !== "completed"}
-      <span class="text-psx-foreground-secondary shrink-0 text-[12px]"
+      <span class="text-psx-foreground-secondary shrink-0 text-[13px]"
         >{subagentStatusLabel(subagent.status)}</span
       >
     {/if}
