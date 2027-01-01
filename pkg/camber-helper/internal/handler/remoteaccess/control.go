@@ -4,9 +4,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"unicode/utf8"
 
 	pkgerrors "github.com/pkg/errors"
+
+	"github.com/appleton/camber/pkg/common/stringutil"
 )
 
 type ControlEvent struct {
@@ -313,9 +314,6 @@ func truncateMarked(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return fmt.Sprintf("%s\n[truncated %d of %d bytes]", s[:cut], len(s)-cut, len(s))
+	truncated := stringutil.TruncateUTF8(s, limit)
+	return fmt.Sprintf("%s\n[truncated %d of %d bytes]", truncated, len(s)-len(truncated), len(s))
 }

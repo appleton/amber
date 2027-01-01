@@ -5,12 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
-	"unicode/utf8"
 
 	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
+
+	"github.com/appleton/camber/pkg/common/stringutil"
 )
 
 const (
@@ -177,9 +178,6 @@ func capString(s string) string {
 	if len(s) <= listStringCap {
 		return s
 	}
-	cut := listStringCap
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return strings.TrimRightFunc(s[:cut], func(r rune) bool { return r == ' ' }) + "…"
+	truncated := stringutil.TruncateUTF8(s, listStringCap)
+	return strings.TrimRightFunc(truncated, func(r rune) bool { return r == ' ' }) + "…"
 }

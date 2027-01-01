@@ -3,9 +3,11 @@ package handler
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -14,6 +16,8 @@ import (
 
 	protocol "github.com/appleton/camber/pkg/camber-helper/gopls/pkg/protocol"
 	"github.com/appleton/camber/pkg/common/userconfig"
+
+	"github.com/appleton/camber/pkg/common/stringutil"
 )
 
 type ListSkillsParams struct{}
@@ -41,6 +45,81 @@ func installedSkills(workspacePaths []string) []SkillSummary {
 		homeDir = ""
 	}
 	return discoverSkills(skillRoots(homeDir, userconfig.Directory(), workspacePaths))
+}
+
+// agentSkillCatalog renders the installed skills for the host context.
+// Entries are JSON so workspace-authored text cannot close the surrounding tag.
+func agentSkillCatalog(workspacePath, prompt string) string {
+	var workspacePaths []string
+	if workspacePath != "" {
+		workspacePaths = []string{workspacePath}
+	}
+	return renderSkillCatalog(installedSkills(workspacePaths), prompt)
+}
+
+const (
+	maxSkillDescriptionBytes = 512
+	maxSkillCatalogBytes     = 16 * 1024
+)
+
+var skillMention = regexp.MustCompile(`\$([a-zA-Z0-9_][a-zA-Z0-9_.-]*)`)
+
+func renderSkillCatalog(skills []SkillSummary, prompt string) string {
+	const header = "\nSkills installed in Amber (this list replaces any earlier one). When the user explicitly writes $name, use the provider's skill if it has that name. Otherwise read and follow the listed file at path before starting. Resolve relative paths from that file's directory.\n"
+	mentioned := make(map[string]bool)
+	for _, match := range skillMention.FindAllStringSubmatch(prompt, -1) {
+		mentioned[strings.TrimRight(match[1], ".")] = true
+	}
+
+	type catalogEntry struct {
+		skill     *SkillSummary
+		line      []byte
+		requested bool
+	}
+	entries := make([]catalogEntry, 0, len(skills))
+	totalBytes, requestedBytes := len(header), len(header)
+	for i := range skills {
+		skill := &skills[i]
+		line, _ := json.Marshal(map[string]string{
+			"name":        skill.Name,
+			"path":        filepath.Join(skill.DirPath, "SKILL.md"),
+			"description": stringutil.TruncateUTF8(skill.Description, maxSkillDescriptionBytes),
+		})
+		requested := mentioned[skill.Name]
+		entries = append(entries, catalogEntry{skill: skill, line: line, requested: requested})
+		totalBytes += len(line) + 1
+		if requested {
+			requestedBytes += len(line) + 1
+		}
+	}
+
+	// Keep the digest stable when all entries fit.
+	if totalBytes > maxSkillCatalogBytes && requestedBytes > len(header) {
+		sort.SliceStable(entries, func(i, j int) bool {
+			return entries[i].requested && !entries[j].requested
+		})
+	}
+
+	var catalog strings.Builder
+	catalog.WriteString(header)
+	for _, entry := range entries {
+		line := entry.line
+		if entry.requested && requestedBytes > maxSkillCatalogBytes {
+			line, _ = json.Marshal(map[string]string{
+				"name": entry.skill.Name,
+				"path": filepath.Join(entry.skill.DirPath, "SKILL.md"),
+			})
+		}
+		if catalog.Len()+len(line)+1 > maxSkillCatalogBytes {
+			continue
+		}
+		catalog.Write(line)
+		catalog.WriteByte('\n')
+	}
+	if catalog.Len() == len(header) {
+		return ""
+	}
+	return catalog.String()
 }
 
 func (h *CamberHandler) workspaceFolderPaths() []string {
