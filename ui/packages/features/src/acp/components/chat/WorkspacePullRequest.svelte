@@ -7,6 +7,7 @@
     type GitHubPRDetail,
     type GitHubPRStatus,
   } from "../../github/githubStatus";
+  import ProgressRing from "../ui/ProgressRing.svelte";
   import TwoLineLabel, { type LabelIconStyle } from "../ui/TwoLineLabel.svelte";
   import { checkGroups, checkTiming, openedLabel, runLink } from "./workspacePullRequest";
 
@@ -118,18 +119,7 @@
     {:else if status === "failure"}
       <Icon name="cross" size={15} weight={1.8} class="text-psx-error-foreground" />
     {:else if status === "pending"}
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-        <circle
-          class="running-check"
-          cx="6"
-          cy="6"
-          r="5"
-          pathLength="4"
-          stroke="#d99a00"
-          stroke-width="2"
-          stroke-dasharray="3 1"
-        />
-      </svg>
+      <ProgressRing color="#d99a00" />
     {:else if status === "queued"}
       <Icon name="clock" size={13} />
     {:else}
@@ -360,18 +350,6 @@
   @container (width < 370px) {
     .timing {
       display: none;
-    }
-  }
-
-  /* WebKit can freeze sibling transform animations inside the scrolling checks list. */
-  @media (prefers-reduced-motion: no-preference) {
-    .running-check {
-      animation: check-running 1s linear infinite;
-    }
-  }
-  @keyframes check-running {
-    to {
-      stroke-dashoffset: -4;
     }
   }
 </style>

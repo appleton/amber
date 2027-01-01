@@ -37,7 +37,7 @@
   import { sidebarOpensViewLabel, sidebarRenameLabel } from "./sidebar/menuLabels";
   import MobileActionSheet, { type MobileSheetItem } from "./sidebar/MobileActionSheet.svelte";
   import RenameDialog from "./sidebar/RenameDialog.svelte";
-  import StreamingSequenceLoader from "./ui/StreamingSequenceLoader.svelte";
+  import ProgressRing from "./ui/ProgressRing.svelte";
 
   interface Props {
     activeConversationId: string | null;
@@ -470,8 +470,8 @@
             aria-label="Waiting for your input"
           ></span>
         {:else if row.working}
-          <span class="text-psx-info-foreground">
-            <StreamingSequenceLoader size={16} ariaLabel="Conversation responding" />
+          <span class="flex size-4 items-center justify-center">
+            <ProgressRing label="Conversation responding" />
           </span>
         {:else if row.unread}
           <span

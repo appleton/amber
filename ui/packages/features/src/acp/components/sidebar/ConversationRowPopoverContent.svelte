@@ -7,7 +7,7 @@
   import { rpc } from "../../hostRpc";
   import { selectedValueName } from "../chat/menus/config/configOptions";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
-  import DotsLoader from "../ui/DotsLoader.svelte";
+  import ProgressRing from "../ui/ProgressRing.svelte";
   import Gauge from "../ui/Gauge.svelte";
   import MarkdownInline from "../ui/MarkdownInline.svelte";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
@@ -292,12 +292,13 @@
         {@const visibleValues = row.values.slice(-TIMELINE_VALUE_LIMIT)}
         <div class="flex gap-3 pb-3 last:pb-0">
           <div class="flex flex-col items-center">
-            <div class="flex h-4 items-center">
-              <DotsLoader
-                size={14}
-                color="var(--color-psx-foreground-secondary)"
-                animate={liveSession?.isPrompting ?? false}
-              />
+            <div class="flex h-4 w-3.5 items-center justify-center">
+              {#if liveSession?.isPrompting}
+                <ProgressRing label="Conversation responding" />
+              {:else}
+                <span class="border-psx-border size-3 rounded-full border-2" aria-hidden="true"
+                ></span>
+              {/if}
             </div>
             <div
               class="from-psx-border to-psx-border/0 mt-2 min-h-4 w-px flex-1 rounded-full bg-gradient-to-b"

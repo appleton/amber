@@ -1,5 +1,5 @@
 <script lang="ts">
-  import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
+  import ProgressRing from "../ui/ProgressRing.svelte";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { getWorkspaceActions } from "../hosts/workspaceActions.svelte";
   import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
@@ -4478,7 +4478,7 @@
       data-status={status}
     >
       {#if status === "working"}
-        <StreamingSequenceLoader size={16} ariaLabel="Conversation responding" />
+        <ProgressRing label="Conversation responding" />
       {:else}
         <span
           class={[
