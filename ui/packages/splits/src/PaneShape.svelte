@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { enqueuePaneShapeReveal } from "./internal/paneShapeRevealQueue.js";
 
   interface PaneShapeFrame {
@@ -54,6 +54,7 @@
   let localMotionTimer: number | undefined;
 
   const inMotion = $derived(animating || localMotion);
+  let wasInMotion = false;
 
   const clipPathId = $derived(`splits-pane-shape-clip-${safeId(paneId)}`);
   const outerClipPathId = $derived(`splits-pane-shape-outer-clip-${safeId(paneId)}`);
@@ -92,6 +93,8 @@
     const contentElement = paneContentElement;
     const selectedTabId = tabId;
     const motion = inMotion;
+    const settling = wasInMotion && !motion;
+    wasInMotion = motion;
 
     if (!element || !selectedTabId) {
       // Nothing valid to draw — the box-shadow fallback must take over.
@@ -212,15 +215,21 @@
         if (shapeFrame) shapeVisible = true;
         trackFrame = requestAnimationFrame(track);
       };
-      trackFrame = requestAnimationFrame(track);
+      // A divider move updates layout inside rAF, often after this pane's
+      // previous tracking callback. Measure the committed DOM now so the new
+      // pane width never stretches the previous frame's SVG viewBox. Keep
+      // shapeFrame reads out of the effect's dependencies.
+      untrack(track);
+    } else if (settling && untrack(() => shapeVisible)) {
+      // Pointerup can commit a final position and end motion together.
+      // Settle the mounted SVG before this paint, including that last move.
+      measureShape(true);
     } else {
       void tick().then(() => {
         if (cancelled) return;
         // Keep any existing shape visible while re-measuring: this path runs
-        // on every layout-version bump (tab retitles, selection changes) and
-        // on the motion→rest handoff, where geometry is usually already drawn
-        // and hiding would flash the box-shadow fallback. The reveal queue
-        // swaps the re-measured frame in a single paint.
+        // on layout-version bumps (tab retitles, selection changes), where
+        // hiding the shape would flash the box-shadow fallback.
         if (!shapeFrame) shapeVisible = false;
         measureFrame = requestAnimationFrame(() => {
           measureFrame = undefined;

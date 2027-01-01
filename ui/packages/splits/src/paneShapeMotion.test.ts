@@ -129,8 +129,7 @@ describe("pane shape motion", () => {
       });
   }
 
-  async function mountSettledHarness() {
-    const controller = new SplitsController();
+  async function mountSettledHarness(controller = new SplitsController()) {
     const component = mount(PaneShapeMotionHarness, { target, props: { controller } });
     flushSync();
     stubRects();
@@ -234,6 +233,40 @@ describe("pane shape motion", () => {
     void unmount(component);
   });
 
+  it("updates the tab outline in the same frame as each divider move", async () => {
+    const controller = new SplitsController();
+    controller.splitPane("horizontal");
+    const component = await mountSettledHarness(controller);
+    const svg = shadowLayer()!;
+    const divider = target.querySelector<HTMLElement>(".splits-divider")!;
+    divider.parentElement!.getBoundingClientRect = () =>
+      domRect({ left: 0, top: 0, right: 1280, bottom: 400, width: 1280, height: 400 });
+    const pointer = (type: string, clientX: number) =>
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY: 200 });
+
+    // The layout changes inside the divider's rAF, after any already queued
+    // motion callback. The SVG must match before another frame is pumped.
+    const unsubscribe = controller.subscribe(({ rootNode }) => {
+      if (rootNode.type === "split") geometry.paneWidth = rootNode.split.dividerPosition * 1280;
+    });
+    divider.dispatchEvent(pointer("pointerdown", 640));
+    try {
+      for (const x of [680, 740, 620]) {
+        window.dispatchEvent(pointer("pointermove", x));
+        flushSync();
+        pumpFrame();
+        expect(svg.getAttribute("viewBox")).toBe(`0 0 ${x} 401`);
+      }
+      window.dispatchEvent(pointer("pointerup", 600));
+      flushSync();
+      expect(svg.getAttribute("viewBox")).toBe("0 0 600 401");
+    } finally {
+      window.dispatchEvent(pointer("pointercancel", 600));
+      unsubscribe();
+      void unmount(component);
+    }
+  });
+
   it("settles back to rounded geometry and the full filter after motion ends", async () => {
     const component = await mountSettledHarness();
     const svg = shadowLayer()!;
@@ -246,8 +279,7 @@ describe("pane shape motion", () => {
     component.setAnimating(false);
     flushSync();
     await tick();
-    pumpFrame(); // rounded re-measure
-    pumpFrame(); // reveal queue
+    pumpFrame();
     expect(shadowLayer(), "SVG survives the settle handoff").toBe(svg);
     expect(svg.classList.contains("splits-pane-shape-in-motion")).toBe(false);
     expect(svg.getAttribute("viewBox")).toBe("0 0 520 401");
