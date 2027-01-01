@@ -5874,7 +5874,7 @@
     top: 50%;
     left: calc(100% + var(--psx-hairline, 1px) + var(--splits-tab-spacing) / 2);
     transform: translate(-50%, -50%);
-    width: 2px;
+    width: 1px;
     height: 16px;
     border-radius: 1px;
     background: color-mix(in srgb, var(--splits-foreground) 16%, transparent);
