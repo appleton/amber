@@ -164,7 +164,7 @@ describe("Local agents", () => {
   );
 });
 
-it("keeps disable rejection in the confirmation and allows retry", async () => {
+it("closes the confirmation and shows a BUSY rejection in Settings", async () => {
   appState.update((state) => ({
     ...state,
     environment: {
@@ -176,17 +176,15 @@ it("keeps disable rejection in the confirmation and allows retry", async () => {
   }));
   removeAgent.mockRejectedValueOnce({
     code: -32040,
-    message: "Stop the active conversation or wait for it to finish, then retry.",
+    message: "BUSY",
   });
   render(AgentConfigurationSection);
   await fireEvent.click(screen.getByRole("button", { name: "Disable" }));
   const dialog = screen.getByRole("dialog");
   await fireEvent.click(within(dialog).getByRole("button", { name: "Disable" }));
-  expect(await within(dialog).findByText(/Stop the active conversation.*then retry/)).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Disable" })).toBeEnabled();
-  removeAgent.mockResolvedValueOnce({ state: { agentServers: {} } });
-  await fireEvent.click(within(dialog).getByRole("button", { name: "Disable" }));
-  expect(removeAgent).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText("BUSY")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Disable" })).toBeEnabled();
 });
 
 it("only removes when the definition disappears while disable confirmation is open", async () => {

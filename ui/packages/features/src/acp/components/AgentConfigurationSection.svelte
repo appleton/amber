@@ -1128,8 +1128,13 @@
       confirmLabel="Disable"
       onCancel={() => (disableCandidate = null)}
       onConfirm={async () => {
-        await disableAgent(agent);
-        disableCandidate = null;
+        try {
+          await disableAgent(agent);
+        } catch (error) {
+          saveError = errorMessage(error, "Failed to disable agent");
+        } finally {
+          disableCandidate = null;
+        }
       }}
     />
   </div>
