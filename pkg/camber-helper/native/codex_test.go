@@ -18,6 +18,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestReadCodexSubagent(t *testing.T) {
+	d, h, ctx := codexFake(t, "history")
+	binary := d.(*codexDriver).binary
+	_, err := ReadCodexSubagent(ctx, binary, os.Environ(), "another-parent", "child")
+	require.Error(t, err)
+	assert.NotContains(t, h.trace(t), "thread/turns/list")
+	updates, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "child")
+	require.NoError(t, err)
+	require.Len(t, updates, 2)
+	assert.Equal(t, "user_message_chunk", updates[0]["sessionUpdate"])
+	assert.Equal(t, "agent_message_chunk", updates[1]["sessionUpdate"])
+	assert.Equal(t, "second", updates[1]["_meta"].(codexObject)["camber/codexTurnId"])
+	assert.Equal(t, "prior answer", updates[1]["content"].(codexObject)["text"])
+	log := h.trace(t)
+	assert.Equal(t, 2, strings.Count(log, "thread/turns/list"))
+	for _, method := range []string{"thread/resume", "thread/start", "turn/start", "account/read"} {
+		assert.NotContains(t, log, method)
+	}
+}
+
 func TestCodexInitializeProbeAndAuth(t *testing.T) {
 	d, h, ctx := codexFake(t, "probe")
 	var init acpsdk.InitializeResponse
@@ -481,13 +501,15 @@ func TestCodexFakeCLI(t *testing.T) {
 		case "thread/goal/set":
 			notify("thread/goal/updated", codexObject{"goal": codexObject{"status": "paused", "objective": "sample"}})
 			reply(codexObject{})
+		case "thread/read":
+			reply(json.RawMessage(`{"thread":{"id":"child","parentThreadId":"parent"}}`))
 		case "thread/turns/list":
 			if scenario == "activity" {
 				reply(codexObject{"data": []codexObject{{"items": activityItems}, {"items": activityItems[1:]}}})
 				continue
 			}
 			if strings.Contains(string(f.Params), `"cursor"`) {
-				reply(json.RawMessage(`{"data":[{"items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
+				reply(json.RawMessage(`{"data":[{"id":"second","items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
 			} else {
 				reply(json.RawMessage(`{"data":[{"items":[{"type":"userMessage","id":"u","content":[{"type":"text","text":"prior question"},{"type":"text","text":"<context ref=\"camber://host-context.md\">private origin</context>"}]}]}],"nextCursor":"next"}`))
 			}

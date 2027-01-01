@@ -93,7 +93,7 @@ func (d *codexDriver) Handle(ctx context.Context, method string, raw json.RawMes
 		defer cancel()
 		defer context.AfterFunc(d.ctx, cancel)()
 		check := &codexSession{host: d.host, probe: true, requests: make(map[string]context.CancelFunc)}
-		if err := check.start(d.binary, ""); err != nil {
+		if err := check.start(d.binary, "", nil); err != nil {
 			return nil, err
 		}
 		defer check.rpc.close()
@@ -252,7 +252,7 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 	defer stop()
 	defer cancel()
 	s := &codexSession{host: d.host, probe: probe, requests: make(map[string]context.CancelFunc)}
-	if err := s.start(d.binary, p.Cwd); err != nil {
+	if err := s.start(d.binary, p.Cwd, nil); err != nil {
 		return nil, fmt.Errorf("start Codex: %w", err)
 	}
 	defer func() {
@@ -303,7 +303,7 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 	s.id = id
 	s.mu.Unlock()
 	if operation == "session/load" {
-		if err := s.replay(ctx); err != nil {
+		if err := s.replay(ctx, &s.rpc); err != nil {
 			return nil, err
 		}
 	}
@@ -329,12 +329,16 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 	return response, nil
 }
 
-func (s *codexSession) initialize(ctx context.Context) error {
+func (s *codexSession) handshake(ctx context.Context) error {
 	params := codexObject{"clientInfo": codexObject{"name": "amber-codex", "title": "Amber", "version": "1"}, "capabilities": codexObject{"experimentalApi": true, "requestAttestation": false}}
 	if err := s.rpc.call(ctx, "initialize", params, nil); err != nil {
 		return err
 	}
-	if err := s.rpc.send(codexObject{"method": "initialized", "params": codexObject{}}); err != nil {
+	return s.rpc.send(codexObject{"method": "initialized", "params": codexObject{}})
+}
+
+func (s *codexSession) initialize(ctx context.Context) error {
+	if err := s.handshake(ctx); err != nil {
 		return err
 	}
 	var auth struct {

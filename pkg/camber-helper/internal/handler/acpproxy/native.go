@@ -1,12 +1,15 @@
 package acpproxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/appleton/camber/pkg/camber-helper/native"
 )
 
 // NativeAvailable checks the launch environment without running the CLI.
@@ -17,6 +20,23 @@ func NativeAvailable(name string, overrides map[string]string) bool {
 	}
 	_, ok := nativeExecutable(name, profile)
 	return ok
+}
+
+// ReadCodexSubagent uses the parent's configured CLI and profile, including
+// CODEX_HOME, even when its interactive provider process is no longer loaded.
+func ReadCodexSubagent(ctx context.Context, cfg AgentServerConfig, parent, child string) ([]map[string]any, error) {
+	if cfg.Type != "native" || cfg.Command != "codex" {
+		return nil, errors.New("native Codex history unavailable")
+	}
+	env, err := buildProcessEnv(startConfig{native: true, binary: "codex", env: cfg.Env})
+	if err != nil {
+		return nil, err
+	}
+	binary, ok := nativeExecutable("codex", env)
+	if !ok {
+		return nil, errors.New("Codex CLI unavailable")
+	}
+	return native.ReadCodexSubagent(ctx, binary, env, parent, child)
 }
 
 func nativeExecutable(provider string, env []string) (string, bool) {
