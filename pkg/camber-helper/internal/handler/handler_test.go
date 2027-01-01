@@ -444,6 +444,15 @@ func TestRequestContextDeadlines(t *testing.T) {
 	assert.False(t, sawNoDeadline)
 }
 
+func TestConversationReadSubagentDeadline(t *testing.T) {
+	h := New()
+	ctx, cancel := h.newRequestContext(methods.ConversationReadSubagentMethod)
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	assert.Greater(t, time.Until(deadline), 20*time.Second)
+}
+
 func TestConversationOpenHasNoRequestDeadline(t *testing.T) {
 	h := New()
 	h.desktopOwned.Store(&desktopConversations{})
