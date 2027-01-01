@@ -417,10 +417,15 @@
     host?: WorkspaceHost;
     name: string;
   } | null>(null);
-  let exitingConversationIds = $state(new Set<string>());
+  const exitingConversationIds = new SvelteMap<string, "archive" | "delete">();
   let exitingWorktreePaths = $state(new Set<string>());
   let rowExitAnimating = $derived(rowExitAnimation.animating);
-  const conversationArchiveCountdown = new UndoCountdown(() => {});
+  // Selecting any tab covered by an undoable archive keeps that conversation.
+  // Remove the action before expiry starts the irreversible provider request.
+  const pendingArchives = new SvelteMap<string, { keys: string[]; cancel: () => void }>();
+  const conversationArchiveCountdown = new UndoCountdown((key, remaining) => {
+    if (remaining === undefined) pendingArchives.delete(key);
+  });
   const worktreeRemovalCountdown = new UndoCountdown(() => {});
   type SelectionRollback = {
     replacementConversationId: string | null | Promise<string | null>;
@@ -688,6 +693,10 @@
         : host
           ? federation?.model.statusFor(host.id, path)
           : github.worktreeStatusFor(path);
+    function pendingArchive(id: string) {
+      const key = host ? remoteConversationKey(host.id, id) : id;
+      return [...pendingArchives.values()].find((pending) => pending.keys.includes(key));
+    }
     return {
       sidebar,
       host,
@@ -697,11 +706,17 @@
         : undefined,
       githubColorMode: github.colorMode,
       githubStatus: status?.status,
-      isArchiving: (id) =>
-        host
-          ? exitingRemote.has(remoteConversationKey(host.id, id))
-          : exitingConversationIds.has(id),
+      conversationExit: (id) => {
+        const reason = host
+          ? exitingRemote.has(remoteConversationKey(host.id, id)) && "archive"
+          : exitingConversationIds.get(id);
+        if (!reason) return;
+        if (reason === "delete") return "deleting";
+        return pendingArchive(id) ? "pending-archive" : "archiving";
+      },
+      cancelPendingArchive: (id) => pendingArchive(id)?.cancel(),
       archive: (row, event, immediate) => {
+        if (!immediate && collapsed) onCollapsedChange(false);
         if (host) archiveRemote(host, row, event, immediate);
         else if (immediate) handleArchiveSessionNow(row, event);
         else handleArchiveSession(row, event);
@@ -941,6 +956,7 @@
     ) {
       event.preventDefault();
       if (
+        !conversationSearchOpen &&
         event.key.toLowerCase() === "t" &&
         !window.dispatchEvent(new CustomEvent(DESKTOP_NEW_TAB_EVENT, { cancelable: true }))
       ) {
@@ -1107,7 +1123,7 @@
     for (const key of exitingRemote) sidebarToasts.dismiss(conversationArchiveToastId(key));
     worktreeRemovalCountdown.destroy();
     for (const key of exitingRemoteWorktrees) sidebarToasts.dismiss(worktreeDeleteToastId(key));
-    for (const conversationId of exitingConversationIds) {
+    for (const conversationId of exitingConversationIds.keys()) {
       sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     }
     for (const path of exitingWorktreePaths) {
@@ -1234,13 +1250,10 @@
     return `worktree-delete:${path}`;
   }
 
-  function setConversationExiting(conversationId: string, exiting: boolean) {
-    if (exitingConversationIds.has(conversationId) === exiting) return;
-    const next = new Set(exitingConversationIds);
-    if (exiting) next.add(conversationId);
-    else next.delete(conversationId);
-    exitingConversationIds = next;
-    if (exiting) rowExitAnimation.hold();
+  function startConversationExit(id: string, reason: "archive" | "delete") {
+    if (exitingConversationIds.has(id)) return;
+    exitingConversationIds.set(id, reason);
+    rowExitAnimation.hold();
   }
 
   function setWorktreeExiting(path: string, exiting: boolean) {
@@ -1785,7 +1798,7 @@
   ): Promise<Set<string> | undefined> {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
-    setConversationExiting(conversationId, true);
+    startConversationExit(conversationId, "archive");
     try {
       if (sessionToCancel) {
         await sessionToCancel.cancel();
@@ -1804,7 +1817,7 @@
       return undefined;
     } finally {
       conversationSelectionRollbacks.delete(conversationId);
-      setConversationExiting(conversationId, false);
+      exitingConversationIds.delete(conversationId);
     }
   }
 
@@ -1824,7 +1837,7 @@
     );
     if (descendants.length === 0) return descendants;
     cascadedArchives.set(session.id, descendants);
-    for (const child of descendants) setConversationExiting(child.id, true);
+    for (const child of descendants) startConversationExit(child.id, "archive");
     return descendants;
   }
 
@@ -1872,20 +1885,20 @@
       const spawned = collectSubAgentDescendants(navSessions, session.id).filter(
         (child) => !known.has(child.id) && !exitingConversationIds.has(child.id),
       );
-      for (const child of spawned) setConversationExiting(child.id, true);
+      for (const child of spawned) startConversationExit(child.id, "archive");
       const remaining = [...cascaded, ...spawned].filter((child) => {
         if (!archived.has(child.id)) return true;
-        setConversationExiting(child.id, false);
+        exitingConversationIds.delete(child.id);
         closeConversationForRemoval(child);
         return false;
       });
       await archiveCascadedDescendants(remaining);
     } else {
-      for (const child of cascaded) setConversationExiting(child.id, false);
+      for (const child of cascaded) exitingConversationIds.delete(child.id);
     }
   }
 
-  function handleArchiveSession(session: ACPConversationSummary, event?: MouseEvent) {
+  function handleArchiveSession(session: ACPConversationSummary, event?: Event) {
     event?.preventDefault();
     event?.stopPropagation();
     const agentServer = getSessionAgentServer(session);
@@ -1894,7 +1907,7 @@
       : null;
     // Before the parent starts exiting: an exiting parent no longer hosts nested rows.
     const cascaded = beginCascade(session);
-    setConversationExiting(session.id, true);
+    startConversationExit(session.id, "archive");
     const selectionRollback = closeConversationForRemoval(session);
     if (selectionRollback) {
       conversationSelectionRollbacks.set(session.id, selectionRollback);
@@ -1907,6 +1920,10 @@
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
       { label: "Cancel", onClick: () => undoArchiveSession(session.id) },
     );
+    pendingArchives.set(session.id, {
+      keys: [session.id, ...cascaded.map((child) => child.id)],
+      cancel: () => undoArchiveSession(session.id),
+    });
     conversationArchiveCountdown.start(session.id, () => {
       cascadedArchives.delete(session.id);
       void archiveWithDescendants(
@@ -1919,7 +1936,7 @@
     });
   }
 
-  function handleArchiveSessionNow(session: ACPConversationSummary, event: MouseEvent) {
+  function handleArchiveSessionNow(session: ACPConversationSummary, event: Event) {
     event.preventDefault();
     event.stopPropagation();
     const agentServer = getSessionAgentServer(session);
@@ -1935,9 +1952,9 @@
   function undoArchiveSession(conversationId: string) {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
-    setConversationExiting(conversationId, false);
+    exitingConversationIds.delete(conversationId);
     for (const child of cascadedArchives.get(conversationId) ?? []) {
-      setConversationExiting(child.id, false);
+      exitingConversationIds.delete(child.id);
     }
     cascadedArchives.delete(conversationId);
     const selectionRollback = conversationSelectionRollbacks.get(conversationId);
@@ -1967,7 +1984,7 @@
 
   async function handleDeleteSession(session: ACPConversationSummary) {
     const agentServer = getSessionAgentServer(session);
-    setConversationExiting(session.id, true);
+    startConversationExit(session.id, "delete");
     try {
       if (shouldInterruptSelectedSession(session.sessionId, agentServer)) {
         await sidebar.cancelActiveSession();
@@ -1979,7 +1996,7 @@
         InfoMessageType.error,
       );
     } finally {
-      setConversationExiting(session.id, false);
+      exitingConversationIds.delete(session.id);
     }
   }
 
@@ -2606,7 +2623,7 @@
   function archiveRemote(
     host: WorkspaceHost,
     session: ACPConversationSummary,
-    event?: MouseEvent,
+    event?: Event,
     immediate = false,
   ) {
     event?.preventDefault();
@@ -2656,6 +2673,7 @@
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
       { label: "Cancel", onClick: cancel },
     );
+    pendingArchives.set(key, { keys, cancel });
     conversationArchiveCountdown.start(key, archive);
   }
 
@@ -2850,7 +2868,7 @@
   {remoteItems}
   {remoteArchive}
   projects={navProjects}
-  excludedConversationIds={[...exitingConversationIds]}
+  excludedConversationIds={[...exitingConversationIds.keys()]}
   {activeConversationId}
   fileHost={federation?.fileHostId
     ? (federation.model.runtimes.get(federation.fileHostId)?.host ?? null)

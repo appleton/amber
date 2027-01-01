@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ReadCodexSubagent replays a persisted child without resuming either thread.
@@ -26,18 +27,12 @@ func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent,
 	if err := reader.handshake(ctx); err != nil {
 		return nil, "", err
 	}
-	var result struct {
-		Thread struct{ ID, ParentThreadID string }
-	}
-	if err := reader.rpc.call(ctx, "thread/read", codexObject{"threadId": child, "includeTurns": false}, &result); err != nil {
+	if err := verifyCodexDescendant(ctx, &reader.rpc, parent, child); err != nil {
 		return nil, "", err
-	}
-	if result.Thread.ID != child || result.Thread.ParentThreadID != parent {
-		return nil, "", errors.New("requested Codex thread does not belong to this conversation")
 	}
 	// Only replayed items can enter this detached transcript. Unsolicited
 	// notifications on the reader's connection never reach the parent.
-	history := &codexHistoryHost{updates: []codexObject{}, remaining: 8 << 20, skip: skip}
+	history := &codexHistoryHost{updates: []codexObject{}, remaining: historyPageBytes, skip: skip}
 	replay := &codexSession{id: child, host: history}
 	next, err := replay.replayPage(ctx, &reader.rpc, page)
 	if errors.Is(err, errHistoryPageFull) {
@@ -54,6 +49,31 @@ func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent,
 	}
 	return history.updates, next, nil
 }
+
+// Only the bound root is trusted. Verify each link with the same provider
+// before replaying a descendant, including on cursor requests.
+func verifyCodexDescendant(ctx context.Context, rpc *codexRPC, root, child string) error {
+	seen := make(map[string]bool)
+	for id := child; id != "" && !seen[id] && len(seen) < 32; {
+		seen[id] = true
+		var result struct {
+			Thread struct{ ID, ParentThreadID string }
+		}
+		if err := rpc.call(ctx, "thread/read", codexObject{"threadId": id, "includeTurns": false}, &result); err != nil {
+			return err
+		}
+		if result.Thread.ID != id {
+			break
+		}
+		id = result.Thread.ParentThreadID
+		if id == root {
+			return nil
+		}
+	}
+	return errors.New("requested Codex thread does not belong to this conversation")
+}
+
+const historyPageBytes = 8 << 20
 
 // A single provider page (even one turn) can exceed the remote transport
 // limit. Resume within that page by replaying its prefix without emitting it.
@@ -92,10 +112,6 @@ func (h *codexHistoryHost) Notify(method string, params any) error {
 		meta["camber/codexTurnId"] = h.nextTurnID
 		h.nextTurnID = ""
 	}
-	if h.skip > 0 {
-		h.skip--
-		return nil
-	}
 	// A replay uses the same completed item for start and finish. Send
 	// command output once, in the completion's display content, instead of
 	// also embedding it in both raw payloads and the start's content.
@@ -118,13 +134,39 @@ func (h *codexHistoryHost) Notify(method string, params any) error {
 	if err != nil {
 		return err
 	}
-	if len(raw)+1 > h.remaining {
-		if len(h.updates) == 0 {
-			return errors.New("individual Codex history update exceeds the page limit")
+	if len(raw)+1 <= historyPageBytes {
+		return h.appendUpdate(update, len(raw)+1)
+	}
+	// A single update can include a large diff, MCP result or image. Preserve
+	// its exact JSON across transport slices. Escaping an already encoded
+	// UTF-8 string at most doubles its size, leaving room for the envelope.
+	for len(raw) > 0 {
+		end := min(len(raw), 3<<20)
+		for end < len(raw) && !utf8.RuneStart(raw[end]) {
+			end--
 		}
+		part := codexObject{"historyFragment": string(raw[:end]), "final": end == len(raw)}
+		encoded, err := json.Marshal(part)
+		if err != nil {
+			return err
+		}
+		if err := h.appendUpdate(part, len(encoded)+1); err != nil {
+			return err
+		}
+		raw = raw[end:]
+	}
+	return nil
+}
+
+func (h *codexHistoryHost) appendUpdate(update codexObject, size int) error {
+	if h.skip > 0 {
+		h.skip--
+		return nil
+	}
+	if size > h.remaining {
 		return errHistoryPageFull
 	}
-	h.remaining -= len(raw) + 1
+	h.remaining -= size
 	h.updates = append(h.updates, update)
 	return nil
 }

@@ -101,9 +101,7 @@
         archive={[]}
         restore={async () => undefined}
         {actions}
-        sessions={repo.sessions.filter(
-          (s) => (s.workspacePath || s.cwd) === home?.path && !actions?.isArchiving(s.id),
-        )}
+        sessions={repo.sessions.filter((s) => (s.workspacePath || s.cwd) === home?.path)}
         open={noop}
         {openSubagent}
         create={noop}

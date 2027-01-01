@@ -159,7 +159,7 @@
     <button
       type="button"
       data-testid="acp-conversation-row"
-      data-home-conversation={home || subagent ? "" : undefined}
+      data-home-conversation={home ? session.id : subagent ? "" : undefined}
       class={[
         "outline-hidden focus-visible:outline-psx-focus flex min-w-0 cursor-default select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
         subtitle ? "flex-1" : compact ? "h-5 flex-1" : "flex-1 py-1.5",

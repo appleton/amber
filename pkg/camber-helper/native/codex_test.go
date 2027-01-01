@@ -43,6 +43,55 @@ func TestReadCodexSubagent(t *testing.T) {
 	}
 }
 
+func TestReadNestedCodexSubagent(t *testing.T) {
+	d, h, ctx := codexFake(t, "history")
+	binary := d.(*codexDriver).binary
+	for _, id := range []string{"cycle", "foreign", "mismatch"} {
+		_, _, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", id, "")
+		require.Error(t, err)
+	}
+	assert.NotContains(t, h.trace(t), "thread/turns/list")
+	updates, _, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "grandchild", "")
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	assert.Contains(t, h.trace(t), `"threadId":"child"`)
+}
+
+func TestCodexHistoryFragmentsOversizedDiff(t *testing.T) {
+	diff := strings.Repeat("🪵a", 1<<20)
+	raw, err := json.Marshal(codexObject{"type": "fileChange", "id": "large", "changes": []codexObject{{"path": "a.txt", "diff": diff}}})
+	require.NoError(t, err)
+	var joined strings.Builder
+	var skip int
+	for {
+		history := &codexHistoryHost{remaining: historyPageBytes, skip: skip}
+		replay := &codexSession{host: history}
+		err := replay.item(&codexTurn{}, raw, true)
+		require.NotEmpty(t, history.updates)
+		data, marshalErr := json.Marshal(history.updates)
+		require.NoError(t, marshalErr)
+		assert.LessOrEqual(t, len(data), historyPageBytes)
+		for _, item := range history.updates {
+			part, ok := item["historyFragment"].(string)
+			require.True(t, ok)
+			joined.WriteString(part)
+			skip++
+		}
+		if err == nil {
+			assert.Equal(t, true, history.updates[len(history.updates)-1]["final"])
+			break
+		}
+		require.ErrorIs(t, err, errHistoryPageFull)
+		require.Less(t, skip, 10)
+	}
+	var restored struct {
+		RawOutput struct{ Changes []struct{ Diff string } }
+	}
+	require.NoError(t, json.Unmarshal([]byte(joined.String()), &restored))
+	require.Len(t, restored.RawOutput.Changes, 1)
+	assert.Equal(t, diff, restored.RawOutput.Changes[0].Diff)
+}
+
 func TestCodexHistorySendsCommandOutputOnce(t *testing.T) {
 	history := &codexHistoryHost{remaining: 1024}
 	replay := &codexSession{host: history}
@@ -77,10 +126,7 @@ func TestCodexHistoryPageResumesInsideTurn(t *testing.T) {
 	assert.NotContains(t, second.updates[0], "_meta")
 	_, _, err = parseHistoryCursor("-1:bad")
 	require.Error(t, err)
-	replay.host = &codexHistoryHost{remaining: 10}
-	err = replay.chunk("agent_message_chunk", "b", "too large")
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, errHistoryPageFull)
+
 }
 
 func TestCodexInitializeProbeAndAuth(t *testing.T) {
@@ -547,7 +593,13 @@ func TestCodexFakeCLI(t *testing.T) {
 			notify("thread/goal/updated", codexObject{"goal": codexObject{"status": "paused", "objective": "sample"}})
 			reply(codexObject{})
 		case "thread/read":
-			reply(json.RawMessage(`{"thread":{"id":"child","parentThreadId":"parent"}}`))
+			var p struct{ ThreadID string }
+			require.NoError(t, json.Unmarshal(f.Params, &p))
+			parent := map[string]string{"child": "parent", "grandchild": "child", "cycle": "cycle"}[p.ThreadID]
+			if p.ThreadID == "mismatch" {
+				p.ThreadID, parent = "other", "parent"
+			}
+			reply(codexObject{"thread": codexObject{"id": p.ThreadID, "parentThreadId": parent}})
 		case "thread/turns/list":
 			if scenario == "activity" {
 				reply(codexObject{"data": []codexObject{{"items": activityItems}, {"items": activityItems[1:]}}})

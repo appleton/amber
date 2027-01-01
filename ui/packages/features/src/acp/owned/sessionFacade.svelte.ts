@@ -754,7 +754,15 @@ export class OwnedChatSession implements PublicSession {
     return this.model.queuedPrompts;
   }
   send(...args: Parameters<PublicSession["send"]>) {
-    const result = this.serial.then(() => this.sendCore(...args));
+    return this.scheduleSend(true, ...args);
+  }
+  async sendFollowUp(text: string) {
+    // A child composer can queue more input as soon as this turn is admitted.
+    // Subsequent turn failures are still projected on the parent session.
+    return (await this.scheduleSend(false, text, undefined)) !== null;
+  }
+  private scheduleSend(waitForTurn: boolean, ...args: Parameters<PublicSession["send"]>) {
+    const result = this.serial.then(() => this.sendCore(waitForTurn, ...args));
     this.serial = result.then(
       () => {},
       () => {},
@@ -794,6 +802,7 @@ export class OwnedChatSession implements PublicSession {
     await this.stream.waitFor(() => this.stream.cursor >= ack.seq, signal);
   }
   private async sendCore(
+    waitForTurn: boolean,
     text: string,
     sandboxDefinitionId: string | undefined,
     newSessionMeta?: Record<string, unknown>,
@@ -899,14 +908,14 @@ export class OwnedChatSession implements PublicSession {
         };
         this.setup = false;
         submitted = true;
-        await this.sendPrepared(args, first.content, !routed, (id) => {
+        await this.sendPrepared(args, first.content, waitForTurn && !routed, (id) => {
           // This can be the first reply or a rejection discovered while
           // recovering a lost reply. Both belong to this prompt alone.
           if (!this.echoes.some((e) => e.messageId === id)) return;
           if (draft) this.failedDraft = id;
           else this.retryUnsent = send;
         });
-        return routed ? this.conversationId : draft ? this.sessionId : null;
+        return routed || !waitForTurn ? this.conversationId : draft ? this.sessionId : null;
       } catch (error) {
         if (routed && ownedErrorReason(error) === "AGENT_REJECTED") {
           this.echoes = this.echoes.filter((echo) => echo.messageId !== cmd.commandId);

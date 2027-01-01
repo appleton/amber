@@ -60,6 +60,30 @@ func TestConversationPreviews(t *testing.T) {
 	assert.Empty(t, preview())
 }
 
+func TestConversationPreviewAcrossSteer(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	update := func(body string) {
+		add("acp", `{"method":"session/update","params":{"sessionId":"s","update":`+body+`}}`)
+	}
+	add("turnStarted", `{"turnId":"one"}`)
+	update(`{"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"Same "}}`)
+	add("userMessage", `{"text":"Steer","commandId":"one","dispatch":"steer"}`)
+	update(`{"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"reply"}}`)
+	out, err := s.ReadConversationPreviews(t.Context(), []string{"chat"})
+	require.NoError(t, err)
+	assert.Equal(t, "Same reply", out.Previews["chat"])
+
+	update(`{"sessionUpdate":"tool_call","toolCallId":"build","title":"Run tests","kind":"execute"}`)
+	update(`{"sessionUpdate":"tool_call","toolCallId":"other","title":"Earlier tool"}`)
+	add("userMessage", `{"text":"Steer again","commandId":"two","dispatch":"steer"}`)
+	update(`{"sessionUpdate":"tool_call_update","toolCallId":"build","status":"in_progress"}`)
+	out, err = s.ReadConversationPreviews(t.Context(), []string{"chat"})
+	require.NoError(t, err)
+	assert.Equal(t, []methods.ConversationPreviewTool{
+		{ToolCallID: "build", Title: "Run tests", Kind: "execute", Status: "in_progress"},
+	}, out.Tools["chat"])
+}
+
 func TestConversationPreviewTools(t *testing.T) {
 	s, add := newTurnPageTestServer(t)
 	update := func(body string) {

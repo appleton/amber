@@ -64,19 +64,18 @@ func (t *OwnedTx) conversationPreview() (string, []methods.ConversationPreviewTo
 	budget := 1 << 20
 	var key, text string
 	var tools []methods.ConversationPreviewTool
+	// Past a steer, only look up missing labels for calls already in progress.
+	backfill := false
 	for rows.Next() {
 		var e methods.ConversationEvent
 		var raw []byte
 		if err := rows.Scan(&e.Seq, &e.Kind, &raw); err != nil {
 			return "", nil, err
 		}
-		if e.Kind == "userMessage" && key != "" {
-			break
-		}
 		if e.Kind == "historyRebased" || e.Kind == "legacyLeg" || e.Kind == "turnStarted" && (active || key != "") {
 			break
 		}
-		if e.Kind != "acp" {
+		if e.Kind != "acp" && e.Kind != "userMessage" {
 			continue
 		}
 		size := len(raw)
@@ -91,19 +90,43 @@ func (t *OwnedTx) conversationPreview() (string, []methods.ConversationPreviewTo
 		if err := t.HydrateOwnedEvent(&e); err != nil {
 			return "", nil, err
 		}
-		var frame ownedProjectionFrame
-		if json.Unmarshal(e.Data, &frame) != nil || frame.Method != "session/update" {
-			continue
-		}
 		var u previewUpdate
-		if json.Unmarshal(frame.Params.Update, &u) != nil {
+		if e.Kind == "userMessage" {
+			u.SessionUpdate = "user_message_chunk"
+		} else {
+			var frame ownedProjectionFrame
+			if json.Unmarshal(e.Data, &frame) != nil || frame.Method != "session/update" {
+				continue
+			}
+			if json.Unmarshal(frame.Params.Update, &u) != nil {
+				continue
+			}
+			if u.Meta.ClaudeCode.ParentToolUseID != "" {
+				continue
+			}
+		}
+		if u.SessionUpdate == "user_message_chunk" {
+			// Providers may continue streaming the same message ID across
+			// a steer. Only ID-less replies need this extra boundary.
+			if key == "message:" {
+				break
+			}
+			backfill = key == "tools"
 			continue
 		}
-		if u.Meta.ClaudeCode.ParentToolUseID != "" {
+		if backfill {
+			if u.SessionUpdate == "tool_call" || u.SessionUpdate == "tool_call_update" {
+				for i := range tools {
+					if tools[i].ToolCallID == u.ToolCallID {
+						u.fillTool(&tools[i])
+						break
+					}
+				}
+			}
+			if !slices.ContainsFunc(tools, func(tool methods.ConversationPreviewTool) bool { return tool.Title == "" }) {
+				break
+			}
 			continue
-		}
-		if u.SessionUpdate == "user_message_chunk" && key != "" {
-			break
 		}
 		// Providers without message IDs can send separate replies on either
 		// side of a tool call in a single turn.
@@ -202,7 +225,11 @@ func (u previewUpdate) mergeTool(tools []methods.ConversationPreviewTool) []meth
 	if i == len(tools) {
 		tools = append(tools, methods.ConversationPreviewTool{ToolCallID: u.ToolCallID})
 	}
-	tool := &tools[i]
+	u.fillTool(&tools[i])
+	return tools
+}
+
+func (u previewUpdate) fillTool(tool *methods.ConversationPreviewTool) {
 	if tool.Title == "" {
 		title := strings.TrimSpace(u.Title)
 		tool.Title = strings.ToValidUTF8(title[:min(256, len(title))], "")
@@ -213,5 +240,4 @@ func (u previewUpdate) mergeTool(tools []methods.ConversationPreviewTool) []meth
 	if tool.Status == "" {
 		tool.Status = u.Status
 	}
-	return tools
 }

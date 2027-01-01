@@ -4,12 +4,11 @@
   import ReorderDragPreview from "./ReorderDragPreview.svelte";
   import { ReorderMotion } from "./ReorderMotion.svelte";
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
-  import { fly } from "svelte/transition";
   import type { Snippet } from "svelte";
   import {
     handleWorktreeOutroEnd,
     handleWorktreeOutroStart,
-    worktreeExit,
+    rowExit,
   } from "./rowExitAnimation.svelte";
 
   interface Props {
@@ -57,7 +56,7 @@
       <div
         data-reorderable-item
         class="relative flow-root"
-        out:fly|global={worktreeExit(isExiting(row))}
+        out:rowExit|global={isExiting(row)}
         onoutrostart={(event) => isExiting(row) && handleWorktreeOutroStart(event)}
         onoutroend={handleWorktreeOutroEnd}
       >

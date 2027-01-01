@@ -17,8 +17,9 @@
     branchContextMenu?: (event: MouseEvent, rename: (edit: BranchRename) => void) => void;
     githubStatus?: GitHubPRStatus;
     githubColorMode: GitHubColorMode;
-    isArchiving: (id: string) => boolean;
-    archive: (row: ACPConversationSummary, event: MouseEvent, immediate?: boolean) => void;
+    conversationExit: (id: string) => "pending-archive" | "archiving" | "deleting" | undefined;
+    cancelPendingArchive?: (id: string) => void;
+    archive: (row: ACPConversationSummary, event: Event, immediate?: boolean) => void;
     contextMenu: (row: ACPConversationSummary, event: MouseEvent) => void;
   }
 </script>
@@ -26,11 +27,13 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import type { GitStatusOutput } from "@camber/helperapi";
+  import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { InfoMessageType } from "@camber/rpc";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { mergeConfigSelections } from "../../features/session/configOptions";
+  import { dedupeConversationSummaries } from "../../navTypes";
   import { getHostScope } from "../../hostScope";
   import { shortenHomeDirectoryInText } from "../../shared/paths";
   import HostAppIcon from "../hosts/HostAppIcon.svelte";
@@ -44,6 +47,7 @@
   } from "../../subagents";
   import ConversationRow from "../sidebar/ConversationRow.svelte";
   import ConversationTime from "../sidebar/ConversationTime.svelte";
+  import { rowExit } from "../sidebar/rowExitAnimation.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import { workspacePreviews } from "./workspacePreviews.svelte";
   import WorkspaceToolPreview from "./WorkspaceToolPreview.svelte";
@@ -74,7 +78,7 @@
     actions,
     sessions,
     collapsedSubagents = new SvelteSet<string>(),
-    archive,
+    archive: archived,
     restore,
     git,
     reviewDiff,
@@ -110,7 +114,16 @@
   // A stationary pointer can still match :hover when returning to Home.
   let pointerMoved = $state(false);
 
-  function navigateConversations(event: KeyboardEvent) {
+  function conversationButtons() {
+    // Svelte keeps outgoing threads in the DOM but marks them inert.
+    return Array.from(
+      page.querySelectorAll<HTMLButtonElement>(
+        "button[data-home-conversation]:enabled:not([inert] *)",
+      ),
+    );
+  }
+
+  async function navigateConversations(event: KeyboardEvent) {
     if (
       !shortcutsActive ||
       event.defaultPrevented ||
@@ -125,7 +138,7 @@
     const up = event.key === "ArrowUp" || event.key === "k";
     const expand = event.key === "ArrowRight" || event.key === "l";
     const collapse = event.key === "ArrowLeft" || event.key === "h";
-    if (!down && !up && !expand && !collapse && event.key !== "Enter") return;
+    if (!down && !up && !expand && !collapse && event.key !== "Enter" && event.key !== "e") return;
 
     // Tab selection can leave focus on the content wrapper or the document.
     // Leave other panes, editors, menus and dialogs in charge of their keys.
@@ -148,11 +161,23 @@
 
     // Use the rendered order so expanded children and live reordering follow
     // the same keyboard path as their parent conversations.
-    const buttons = Array.from(
-      page.querySelectorAll<HTMLButtonElement>("button[data-home-conversation]:enabled"),
-    );
+    const buttons = conversationButtons();
     if (!buttons.length) return;
     const current = buttons.findIndex((button) => button === target);
+    if (event.key === "e") {
+      // Native subagents are navigable but have no conversation of their own.
+      const id = buttons[current]?.dataset.homeConversation;
+      if (!id || event.repeat || !actions || !host.online) return;
+      const session = sessions.find((row) => row.id === id);
+      if (!session) return;
+      pointerMoved = false;
+      actions.archive(session, event);
+      // The archive may remove an entire thread. Stay at the same list position.
+      await tick();
+      const remaining = conversationButtons();
+      focusConversation(remaining[current] ?? remaining.at(-1));
+      return;
+    }
     if (expand || collapse) {
       if (current < 0) return;
       const thread = target.closest(".home-thread");
@@ -182,15 +207,29 @@
       : current < 0
         ? buttons.length - 1
         : Math.max(current - 1, 0);
-    const button = buttons[next]!;
+    focusConversation(buttons[next]);
+  }
+
+  function focusConversation(button: HTMLButtonElement | undefined) {
+    if (!button) return;
     button.focus({ preventScroll: true });
     button.closest(".home-conversation")?.scrollIntoView?.({ block: "nearest" });
   }
+
+  // Pending rows still belong to the live snapshot until the helper commits.
+  const archive = $derived.by(() => {
+    const pending = sessions.filter((session) => {
+      const exit = actions?.conversationExit(session.id);
+      return exit === "pending-archive" || exit === "archiving";
+    });
+    return pending.length ? dedupeConversationSummaries([...archived, ...pending]) : archived;
+  });
 
   const rows = $derived.by(() => {
     const workspace = actions;
     if (!workspace) return [];
     return sessions
+      .filter((session) => !workspace.conversationExit(session.id))
       .map((session) => {
         const row = workspace.host ? remoteRowState(session) : workspace.sidebar.rowState(session);
         const active = row.working || row.waitingForUser;
@@ -288,6 +327,11 @@
   }
 
   async function restoreSession(session: ACPConversationSummary) {
+    const exit = actions?.conversationExit(session.id);
+    if (exit) {
+      if (exit === "pending-archive") actions?.cancelPendingArchive?.(session.id);
+      return;
+    }
     if (restoring.has(session.id)) return;
     restoring.add(session.id);
     try {
@@ -548,7 +592,13 @@
         {#if expanded && (node.children.length || native.length)}
           <ul class="subagents">
             {#each node.children as child (child.item.id)}
-              <li>{@render conversation(child, true)}</li>
+              <!-- The last child takes its list with it. Animate the subtree only once. -->
+              <li
+                out:rowExit|global={!!workspace.conversationExit(child.item.id) &&
+                  !workspace.conversationExit(session.id)}
+              >
+                {@render conversation(child, true)}
+              </li>
             {/each}
             {#each native as child (child.item.key)}
               {@render nativeRow(session, child)}
@@ -557,11 +607,16 @@
         {/if}
       {/snippet}
       {#each roots as root (root.item.id)}
-        <div class="home-thread mx-5 py-[3px]">
+        <div
+          class="home-thread mx-5 py-[3px]"
+          out:rowExit={!!workspace.conversationExit(root.item.id)}
+        >
           {@render conversation(root, false)}
         </div>
       {:else}
-        <p class="text-psx-foreground-secondary py-3 text-[14px]">No conversations yet</p>
+        <p class="home-empty text-psx-foreground-secondary py-3 text-[14px]">
+          No conversations yet
+        </p>
       {/each}
     {/if}
     {#if archive.length}
@@ -595,7 +650,8 @@
               type="button"
               class="hover:bg-psx-menu-hover-background text-psx-foreground-primary cursor-default rounded-md px-2 py-1 disabled:opacity-50"
               aria-label={`Restore ${title}`}
-              disabled={restoring.has(session.id)}
+              disabled={restoring.has(session.id) ||
+                actions?.conversationExit(session.id) === "archiving"}
               onclick={() => restoreSession(session)}>Restore</button
             >
           </div>
@@ -618,6 +674,10 @@
   .home-thread {
     color: var(--psx-foreground-primary);
     border-bottom: 1px solid var(--psx-border);
+  }
+  /* Keep the empty state hidden until the last slide finishes. */
+  section:has(.home-thread) .home-empty {
+    display: none;
   }
   :global(.vscode-light) .home-thread {
     --psx-foreground-primary: #262626;

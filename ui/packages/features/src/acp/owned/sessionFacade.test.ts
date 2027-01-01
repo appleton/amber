@@ -1291,6 +1291,40 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it("releases a follow-up when admitted so another can queue during the same turn", async () => {
+    const f = fixture();
+    await f.open();
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+      f.append("turnStarted", { turnId: "turn" });
+      return { commandId: p.commandId, seq: f.message(p.commandId, p.text) };
+    });
+    expect(await f.scope.sendFollowUp("one")).toBe(true);
+    expect(f.scope.isSending).toBe(false);
+    expect(f.scope.isPrompting).toBe(true);
+    expect(f.scope.canEnqueuePrompt).toBe(true);
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => ({
+      commandId: p.commandId,
+      seq: f.append("queueChanged", {
+        action: "added",
+        commandId: p.commandId,
+        itemId: "two",
+        text: p.text,
+        content: p.content,
+        revision: 1,
+      }),
+    }));
+    expect(
+      await f.scope.enqueuePrompt({
+        text: "two",
+        content: [{ type: "text", text: "two" }],
+        cwd: "/repo",
+      }),
+    ).toBe(true);
+    expect(f.methods.sendBlocks.mock.calls[1]?.[0].dispatch).toBe("queue");
+    f.append("turnEnded", { turnId: "turn", status: "completed" });
+    f.repo.dispose();
+  });
+
   it("reports a rejected queue admission to the caller", async () => {
     const f = fixture();
     await f.open();

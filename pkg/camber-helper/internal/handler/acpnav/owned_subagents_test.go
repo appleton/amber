@@ -45,6 +45,10 @@ func TestOwnedCodexSubagentStates(t *testing.T) {
 		check(map[string]string{"alpha": "completed", "beta": "running", "gamma": "running"})
 		projectTestEvent(t, tx, "turnEnded", json.RawMessage(`{"turnId":"two","status":"interrupted"}`), false)
 		check(map[string]string{"alpha": "completed", "beta": "running", "gamma": "interrupted"})
+		projectTestEvent(t, tx, "turnStarted", json.RawMessage(`{"turnId":"three"}`), false)
+		update(`{"sessionUpdate":"tool_call","toolCallId":"retry","_meta":{"codex":{"subagent":{"threadId":"c","activity":"interacted"}}}}`)
+		projectTestEvent(t, tx, "turnEnded", json.RawMessage(`{"turnId":"three","status":"failed"}`), false)
+		check(map[string]string{"alpha": "completed", "beta": "running", "gamma": "interrupted"})
 		return nil
 	}))
 }

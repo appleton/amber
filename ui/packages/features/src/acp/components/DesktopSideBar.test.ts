@@ -14,6 +14,7 @@ import { showDesktopSystemContextMenu } from "./chat/desktopSystemContextMenu";
 import Harness from "./DesktopSideBar.test.svelte";
 import { FederatedWorkspaces } from "./hosts/FederatedWorkspaces.svelte";
 import { WorkspaceCreation } from "./hosts/WorkspaceCreation.svelte";
+import { ROW_EXIT_DURATION_MS } from "./sidebar/rowExitTransition";
 import * as menuSpec from "./ui/menuSpec";
 
 vi.mock("./chat/desktopSystemContextMenu", () => ({ showDesktopSystemContextMenu: vi.fn() }));
@@ -902,6 +903,7 @@ describe("federated sidebar", () => {
     expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull();
     await fireEvent.keyDown(window, { metaKey: true, key: "p" });
     expect(await screen.findByRole("dialog", { name: "Search conversations" })).toBeVisible();
+    await fireEvent.keyDown(window, { metaKey: true, key: "t" });
     expect(open).toHaveBeenCalledOnce();
   });
 
@@ -1339,6 +1341,82 @@ describe("Workspace conversation rows", () => {
     expect(last).toHaveFocus();
   });
 
+  it("archives the focused Home conversation with e and lets ⌘Z cancel the countdown", async () => {
+    const archiveSession = vi.fn(async () => []);
+    const onCollapsedChange = vi.fn();
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("a", "/repo", { age: 1 }),
+          child("worker", "/repo", "a"),
+          conv("b", "/repo", { age: 2 }),
+        ],
+        collapsed: true,
+        onCollapsedChange,
+        archiveSession,
+      },
+    });
+    const page = screen.getByRole("region", { name: "Workspace home" });
+    const home = within(page);
+    const first = home.getByRole("button", { name: /^Title a/ });
+    const next = home.getByRole("button", { name: /^Title b/ });
+    expect(await fireEvent.keyDown(page, { key: "e" })).toBe(true);
+    first.focus();
+    expect(await fireEvent.keyDown(first, { key: "e", metaKey: true })).toBe(true);
+    const animate = vi.spyOn(first.closest(".home-thread")!, "animate");
+    await fireEvent.keyDown(first, { key: "e" });
+    expect(animate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ duration: ROW_EXIT_DURATION_MS }),
+    );
+    expect(onCollapsedChange).toHaveBeenCalledWith(false);
+    expect(screen.getByText("Archiving 2 conversations...")).toBeInTheDocument();
+    expect(home.queryByText("Title a")).toBeNull();
+    expect(home.queryByText("Title worker")).toBeNull();
+    expect(next).toHaveFocus();
+    await fireEvent.keyDown(next, { key: "e", repeat: true });
+    expect(next).toHaveFocus();
+    const archive = home.getByRole("button", { name: "2 archived conversations" });
+    await fireEvent.click(archive);
+    expect(home.getByRole("button", { name: "Restore Title a" })).toBeEnabled();
+    expect(home.getByRole("button", { name: "Restore Title worker" })).toBeEnabled();
+
+    await fireEvent.keyDown(next, { key: "z", metaKey: true });
+    expect(archive).not.toBeInTheDocument();
+    expect(screen.queryByText("Archiving 2 conversations...")).toBeNull();
+    expect(home.getByText("Title a")).toBeVisible();
+    expect(home.getByText("Title worker")).toBeVisible();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("restores a pending archive from Home before it reaches the helper", async () => {
+    const archiveSession = vi.fn(async () => []);
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo"), child("worker", "/repo", "a")],
+        archiveSession,
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const worker = home.getByRole("button", { name: /^Title worker/ });
+    const animate = vi.spyOn(worker.closest("li")!, "animate");
+    worker.focus();
+    await fireEvent.keyDown(worker, { key: "e" });
+    expect(animate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ duration: ROW_EXIT_DURATION_MS }),
+    );
+    await fireEvent.click(home.getByRole("button", { name: "1 archived conversation" }));
+    await fireEvent.click(home.getByRole("button", { name: "Restore Title worker" }));
+    expect(home.getByRole("button", { name: /^Title worker/ })).toBeVisible();
+    expect(screen.queryByText("Archiving conversation...")).toBeNull();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
   it("opens and closes only the focused conversation’s subagents with h/l and the arrow keys", async () => {
     render(Harness, {
       props: {
@@ -1444,6 +1522,8 @@ describe("Workspace conversation rows", () => {
     expect(home.getByText("Review tests")).toBeVisible();
     const nested = home.getByRole("button", { name: "Check links" });
     nested.focus();
+    expect(await fireEvent.keyDown(nested, { key: "e" })).toBe(true);
+    expect(nested).toHaveFocus();
     await fireEvent.keyDown(nested, { key: "ArrowLeft" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(home.getByRole("button", { name: /^Title parent/ })).toHaveFocus();

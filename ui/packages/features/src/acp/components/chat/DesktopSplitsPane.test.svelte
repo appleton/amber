@@ -57,6 +57,7 @@
     enqueuePrompt?: (prompt: { text: string }) => Promise<boolean>;
     loadOlder?: () => Promise<void>;
     archiving?: string[];
+    cancelPendingArchive?: (id: string) => void;
     splitsCache: DesktopSplitsCache;
   }
 
@@ -66,6 +67,7 @@
     enqueuePrompt,
     loadOlder,
     archiving = [],
+    cancelPendingArchive,
     draftIds = [],
     rows = [],
     archived = [],
@@ -116,7 +118,10 @@
     get activeTurnStartIndex() {
       return this.isPrompting ? 0 : null;
     },
-    send: (text: string) => sendPrompt?.(text),
+    sendFollowUp: async (text: string) => {
+      await sendPrompt?.(text);
+      return true;
+    },
     get canEnqueuePrompt() {
       return !!enqueuePrompt;
     },
@@ -163,7 +168,8 @@
         getAgentName: () => "Test agent",
         getAgentIconUrl: () => undefined,
       },
-      isArchiving: (id: string) => archiving.includes(id),
+      conversationExit: (id: string) => (archiving.includes(id) ? "pending-archive" : undefined),
+      cancelPendingArchive,
     }) as unknown as WorkspaceActions;
 
   _setACPContextForTests(sessionRepo);

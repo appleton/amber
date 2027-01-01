@@ -1,4 +1,5 @@
 import { cubicIn } from "svelte/easing";
+import { fly } from "svelte/transition";
 import { ROW_EXIT_DURATION_MS, rowExitDurationMs } from "./rowExitTransition";
 
 // Covers scheduling slop between marking a row as exiting and its outro
@@ -59,8 +60,9 @@ class RowExitAnimationState {
 
 export const rowExitAnimation = new RowExitAnimationState();
 
-export function worktreeExit(exiting: boolean) {
-  return { x: -32, opacity: 0, duration: rowExitDurationMs(exiting), easing: cubicIn };
+export function rowExit(node: Element, exiting: boolean) {
+  const duration = rowExitDurationMs(exiting);
+  return duration ? fly(node, { x: -32, opacity: 0, duration, easing: cubicIn }) : { duration: 0 };
 }
 
 // Svelte can start the same element's outro twice in one removal, but only

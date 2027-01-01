@@ -7,11 +7,17 @@
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import {
+    buildSubagentTranscriptIndex,
     subagentStatusIsRunning,
     subagentStatusLabel,
     type CodexSubagentEntry,
   } from "../../subagents";
   import type { ToolCall, TranscriptUpdate } from "../../types";
+  import { codexHistoryUpdates, readCodexHistory, type CodexHistory } from "./codexHistory";
+  import {
+    getOptionalSubagentTranscriptNavigation,
+    setSubagentTranscriptNavigation,
+  } from "./subagentTranscriptNavigation";
   import { codexFollowUpMessages } from "../../subagentFollowUp";
   import SubagentFollowUp from "./SubagentFollowUp.svelte";
   import { getHostScope } from "../../hostScope";
@@ -40,29 +46,32 @@
   const lastActivity = $derived(codexEntries.at(-1)?.event.toolCallId);
   let running = $derived(subagentStatusIsRunning(reference?.status));
   const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
-  type HistoryPage = { revision?: string; updates: TranscriptUpdate[] };
-  let history = $state.raw<{ key: string; pages: Map<string, HistoryPage> }>();
+  let history = $state.raw<{ key: string; pages: CodexHistory; updates: TranscriptUpdate[] }>();
   const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
   const codexEvents = $derived.by(() => {
     if (history?.key !== historyKey) return;
     const replies = reference && codexFollowUpMessages(reference, codexEntries, chatSession.events);
     const transcript = new TurnMaterializer("complete", agentServer);
-    for (const page of history.pages.values()) {
-      for (const update of page.updates) {
-        const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
-        const text = typeof turn === "string" && replies?.get(turn);
-        if (text && update.sessionUpdate !== "user_message_chunk") {
-          transcript.apply({
-            sessionUpdate: "user_message_chunk",
-            messageId: "follow-up-" + turn,
-            content: { type: "text", text },
-          });
-        }
-        transcript.apply(update);
+    for (const update of history.updates) {
+      const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
+      const text = typeof turn === "string" && replies?.get(turn);
+      if (text && update.sessionUpdate !== "user_message_chunk") {
+        transcript.apply({
+          sessionUpdate: "user_message_chunk",
+          messageId: "follow-up-" + turn,
+          content: { type: "text", text },
+        });
       }
+      transcript.apply(update);
     }
     return [...transcript.events];
   });
+  // Child histories have their own tool IDs and delegations. Keep navigation
+  // anchored to the root conversation while resolving rows in this transcript.
+  const navigation = getOptionalSubagentTranscriptNavigation();
+  const childIndex = $derived(codexEvents && buildSubagentTranscriptIndex(codexEvents));
+  if (navigation)
+    setSubagentTranscriptNavigation({ open: navigation.open, index: () => childIndex });
   const initialInput = $derived(codexEvents?.[0]?.eventKind === "user_message");
   let scrollElement = $state<HTMLElement>();
 
@@ -77,39 +86,30 @@
     void lastActivity;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    async function read(poll = false) {
+      let nextPoll = true;
       try {
         const previous = untrack(() => (history?.key === key ? history.pages : undefined));
-        const pages = new Map<string, HistoryPage>();
-        let changed = false;
-        let cursor = "";
-        do {
-          if (pages.has(cursor)) throw new Error("Repeated subagent history cursor");
-          const cached = previous?.get(cursor);
-          const page = await api.camberConversationReadSubagent({
-            ...params,
-            ...(cursor && { cursor }),
-            ...(cached?.revision && { knownRevision: cached.revision }),
-          });
-          if (disposed) return;
-          const updates = page.updates as TranscriptUpdate[];
-          if (page.append && cached && !updates.length) {
-            pages.set(cursor, cached);
-          } else {
-            changed = true;
-            pages.set(cursor, {
-              revision: page.revision,
-              updates: page.append && cached ? cached.updates.concat(updates) : updates,
-            });
-          }
-          cursor = page.nextCursor ?? "";
-        } while (cursor);
-        if (changed || pages.size !== previous?.size) history = { key, pages };
+        const pages = await readCodexHistory(
+          (cursor, knownRevision) =>
+            api.camberConversationReadSubagent({
+              ...params,
+              ...(cursor && { cursor }),
+              ...(knownRevision && { knownRevision }),
+            }),
+          previous,
+          poll,
+          () => disposed,
+        );
+        if (disposed) return;
+        if (pages && pages !== previous)
+          history = { key, pages, updates: [...codexHistoryUpdates(pages)] };
       } catch {
-        // Older helpers and ephemeral children may only have parent activity.
-        if (!disposed && history?.key !== key) history = { key, pages: new Map() };
+        // Retry from the beginning if the provider invalidated a cached cursor.
+        nextPoll = false;
+        if (!disposed && history?.key !== key) history = { key, pages: new Map(), updates: [] };
       }
-      if (!disposed && refresh) timer = setTimeout(read, 5000);
+      if (!disposed && refresh) timer = setTimeout(() => void read(nextPoll), 5000);
     }
     void read();
     return () => {
@@ -161,6 +161,16 @@
     if (entry.action === "closeAgent") return "Closed";
     return entry.event.title || "Activity";
   }
+  // An interaction or completion can be loaded before the original spawn.
+  const missingDelegation = $derived(
+    !reference ||
+      (codexThread &&
+        !reference.prompt &&
+        !initialInput &&
+        !codexEntries.some(
+          (entry) => entry.action === "spawnAgent" || entry.activity === "started",
+        )),
+  );
   const canRecover = $derived(
     chatSession.isPreparingSessionOptions ||
       chatSession.loadingOlder ||
@@ -193,7 +203,7 @@
         data-chat-transcript-content
         class="relative mx-auto flex w-full max-w-3xl flex-col gap-2.5 px-4 py-10"
       >
-        {#if !reference && canRecover}
+        {#if missingDelegation && canRecover}
           {@render recoverReference()}
         {/if}
         {#if reference?.prompt && !initialInput}
@@ -233,16 +243,17 @@
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <main class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
-        {#if !reference && canRecover}
+        {#if missingDelegation && canRecover}
           {@render recoverReference()}
-        {:else if !reference}
+        {/if}
+        {#if !reference && !canRecover}
           <div class="border-psx-border bg-psx-editor-background rounded-xl border px-4 py-3">
             <div class="text-sm font-medium">Transcript unavailable</div>
             <p class="text-psx-foreground-secondary mt-1 text-sm">
               This subagent could not be found in the restored conversation history.
             </p>
           </div>
-        {:else}
+        {:else if reference}
           {#if reference.prompt}
             <section aria-label="Delegated task" class="flex flex-col items-end gap-1">
               <div class="text-psx-foreground-tertiary text-[11px] font-medium uppercase">

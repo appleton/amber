@@ -777,7 +777,7 @@
       const row = chatSummary(d.conversationId);
       // Keep background tabs in their original panes until the archive commits.
       // Cancelling the countdown then needs no layout or focus rollback.
-      if (row && homeActions?.isArchiving(d.conversationId)) continue;
+      if (row && homeActions?.conversationExit(d.conversationId)) continue;
       // A draft can move via the global project picker while its old layout is cached.
       if (
         d.conversationId !== activeConversationId &&
@@ -824,15 +824,15 @@
       ? undefined
       : workspaceActions?.(hostId, terminalWorktreePath),
   );
-  const workspaceSessions = $derived(
+  const listedWorkspaceSessions = $derived(
     conversations.sessions
       .filter(
-        (row) =>
-          isListedWorkspaceConversation(row) &&
-          !homeActions?.isArchiving(row.id) &&
-          belongsToWorkspace(layoutKey, row.id, row),
+        (row) => isListedWorkspaceConversation(row) && belongsToWorkspace(layoutKey, row.id, row),
       )
       .sort(sortConversationSummaries),
+  );
+  const workspaceSessions = $derived(
+    listedWorkspaceSessions.filter((row) => !homeActions?.conversationExit(row.id)),
   );
   const workspaceArchive = $derived(
     conversations.archived
@@ -3354,6 +3354,21 @@
     if (!currentEntry || !closedTab) return false;
 
     currentEntry.lastClosedTab = undefined;
+    const { descriptor } = closedTab;
+    if (descriptor.kind === "chat" || descriptor.kind === "subagent-chat") {
+      const id = descriptor.conversationId;
+      // A closed tab can be archived, deleted or moved from Home before reopen.
+      const row = chatSummary(id);
+      if (
+        conversations.archived.some((item) => item.id === id) ||
+        (!row &&
+          id !== activeConversationId &&
+          !isDraft(id) &&
+          conversations.refreshState?.status !== "loading") ||
+        (row && !belongsToWorkspace(currentEntry.cacheKey, id, row))
+      )
+        return false;
+    }
     if (closedTab.descriptor.kind === "chat") {
       const id = closedTab.descriptor.conversationId;
       // Reuse an existing draft slot with the original conversation ID.
@@ -3545,6 +3560,12 @@
     if (!surface || entry !== targetEntry) return;
     targetEntry.lastFocusedTab = tabId;
     const descriptor = targetEntry.descriptors[tabId];
+    if (
+      (descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat") &&
+      descriptor.conversationId
+    ) {
+      homeActions?.cancelPendingArchive?.(descriptor.conversationId);
+    }
     if (descriptor?.kind === "chat" && descriptor.conversationId) {
       targetEntry.lastChatTab = tabId;
       if (activeConversationId && descriptor.conversationId !== activeConversationId)
@@ -4665,7 +4686,7 @@
           openTerminal={() => createDesktopTerminalTab(surface, paneId)}
           actions={homeActions}
           {collapsedSubagents}
-          sessions={workspaceSessions}
+          sessions={listedWorkspaceSessions}
           archive={workspaceArchive}
           restore={(row) => conversations.restoreConversation(workspacePathFor(row), row)}
           git={gitViewAvailability.status}

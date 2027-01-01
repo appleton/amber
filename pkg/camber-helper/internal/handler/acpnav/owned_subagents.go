@@ -99,9 +99,10 @@ func (t *OwnedTx) ownedSubagents(parent string) ([]ownedSubagent, error) {
 			err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(json_extract(data_json,'$.status'),'') FROM conversation_events
      WHERE conversation_id=? AND `+structuralPredicate+` AND kind='turnEnded' AND seq>? ORDER BY seq LIMIT 1`, t.id, item.statusSeq).Scan(&status)
 			if err == nil {
+				// SessionProjection cancels open tools on every non-successful turn.
 				item.Status = "completed"
-				if status == "interrupted" {
-					item.Status = status
+				if status != "completed" {
+					item.Status = "interrupted"
 				}
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return nil, err

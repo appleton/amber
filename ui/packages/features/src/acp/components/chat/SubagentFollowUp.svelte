@@ -36,9 +36,8 @@
         });
         if (!accepted)
           throw new Error(parent.promptError?.error.message ?? "Could not queue follow-up.");
-      } else {
-        await parent.send(text, undefined);
-        if (parent.promptError) throw new Error(parent.promptError.error.message);
+      } else if (!(await parent.sendFollowUp(text))) {
+        throw new Error(parent.promptError?.error.message ?? "Could not send follow-up.");
       }
       draft = "";
     } catch (reason) {
