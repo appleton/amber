@@ -56,7 +56,7 @@
   import PastedAttachments from "./PastedAttachments.svelte";
   import DictationWaveform from "./speech/DictationWaveform.svelte";
   import SpeechButton from "./speech/SpeechButton.svelte";
-  import { getVoiceInputStore } from "./speech/voiceInputStore.svelte";
+  import { createDictation } from "./speech/createDictation.svelte";
   import { buildACPPromptContent } from "./promptContent";
   import { normalizeDumpEntries } from "../../debugDump";
   import { scopeTrajectoryToConversation } from "../../trajectory";
@@ -79,7 +79,6 @@
 
   const host = getHostScope();
   const { appState, rpc, api } = host;
-  const voiceInputStore = getVoiceInputStore(host);
   const installedSkills = getInstalledSkills(api);
 
   const pane = getPaneContext();
@@ -662,36 +661,14 @@
     }
   });
 
-  // Dictation lands in this prompt: the text present when recording started
-  // is kept, and the transcript is appended after it once transcription ends.
-  let dictationBase = "";
-  let voicePhase = $derived(voiceInputStore.phase);
-
-  function joinDictation(text: string): string {
-    return dictationBase ? `${dictationBase} ${text}` : text;
-  }
-
-  $effect(() =>
-    voiceInputStore.registerSink({
-      active: () => shortcutsActive,
-      onDictationStart: () => {
-        dictationBase = promptValue.trimEnd();
-      },
-      onDictationEnd: (text) => {
-        if (text) {
-          const value = joinDictation(text);
-          // restore replaces the editor content and focuses it, but it
-          // suppresses the editor's value-change callback (it exists for
-          // programmatic draft swaps). Run the draft handler ourselves so the
-          // dictated text counts as composed input — otherwise the next
-          // dictation would read a stale base and overwrite this one.
-          if (shortcutsActive) prompt?.restore(value);
-          else prompt?.setValue(value);
-          handleDraftPromptChange(value);
-        }
-      },
-    }),
-  );
+  const dictation = createDictation({
+    disabled: () => resolvedDisabled || previewingSubmission,
+    insert(text) {
+      if (!text) return;
+      prompt?.appendText(text);
+      if (shortcutsActive) prompt?.focus();
+    },
+  });
 
   function handleDraftPromptChange(value: string): void {
     promptValue = value;
@@ -826,8 +803,8 @@
   <div
     class="dictation-scope"
     class:prompt-desktop={isDesktop}
-    class:dictation-recording={voicePhase === "recording"}
-    class:dictation-transcribing={voicePhase === "transcribing"}
+    class:dictation-recording={dictation.phase === "recording"}
+    class:dictation-transcribing={dictation.phase === "transcribing"}
   >
     <Prompt.Form.Root>
       <PastedAttachments
@@ -876,10 +853,10 @@
           {@render footerLeading?.()}
         </div>
 
-        {#if voicePhase === "recording"}
+        {#if dictation.phase === "recording"}
           <DictationWaveform
-            readLevel={() => voiceInputStore.inputLevel()}
-            readStartedAt={() => voiceInputStore.recordingStartedAt}
+            readLevel={dictation.readLevel}
+            readStartedAt={dictation.readStartedAt}
           />
         {/if}
 
@@ -908,7 +885,7 @@
                 />
               {/key}
             {/if}
-            <SpeechButton disabled={resolvedDisabled} />
+            <SpeechButton {dictation} />
             {#if isTurnActive}
               {#if chatSession.canEnqueuePrompt && hasPromptContent}
                 <ActivePromptSubmit

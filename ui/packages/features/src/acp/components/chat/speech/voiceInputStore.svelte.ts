@@ -21,7 +21,6 @@ export type DictationPhase = "idle" | "recording" | "transcribing";
  */
 export interface DictationSink {
   active?(): boolean;
-  onDictationStart(): void;
   /** Final transcript, or null when nothing usable was captured. */
   onDictationEnd(text: string | null): void;
 }
@@ -43,7 +42,20 @@ export class VoiceInputStore {
 
   #recorder = new SpeechRecorder();
   #sinks: DictationSink[] = [];
-  #owner?: DictationSink;
+  #owner = $state.raw<DictationSink>();
+
+  owns(target: DictationSink) {
+    return this.#owner === target;
+  }
+
+  busyWithAnother(target: DictationSink) {
+    return !!this.#owner && !this.owns(target);
+  }
+
+  phaseFor(target?: DictationSink): DictationPhase {
+    return target && this.owns(target) ? this.phase : "idle";
+  }
+
   #loadPromise: Promise<void> | null = null;
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
   #maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -105,14 +117,20 @@ export class VoiceInputStore {
    * The mic button click and the keyboard shortcut: set up the model when
    * missing (see setupViaSettings), otherwise start or finish a dictation.
    */
-  async activate(): Promise<void> {
-    if (this.phase === "transcribing" || this.downloading) return;
+  async activate(target?: DictationSink): Promise<void> {
+    if (
+      this.phase === "transcribing" ||
+      this.downloading ||
+      (target && this.busyWithAnother(target))
+    )
+      return;
     if (this.phase === "recording") {
       await this.#finishDictation();
       return;
     }
-    const sink = this.#sinks.findLast((item) => item.active?.() ?? true);
-    await this.ensureLoaded();
+    const sink = target ?? this.#sinks.findLast((item) => item.active?.() ?? true);
+    // A ready button can request WebKit capture in the original click gesture.
+    if (this.availability === "unknown") await this.ensureLoaded();
     if (this.availability !== "available" || !SpeechRecorder.supported()) return;
     if (!this.ready) {
       if (this.setupViaSettings) {
@@ -122,7 +140,7 @@ export class VoiceInputStore {
       }
       return;
     }
-    if (sink && this.#sinks.includes(sink) && this.phase === "idle")
+    if (sink && this.#sinks.includes(sink) && this.phase === "idle" && !this.#owner)
       await this.#startDictation(sink);
   }
 
@@ -170,9 +188,11 @@ export class VoiceInputStore {
 
   async #startDictation(sink: DictationSink): Promise<void> {
     try {
+      this.#owner = sink;
       await this.#recorder.start();
     } catch (error) {
       this.#recorder.cancel();
+      this.#owner = undefined;
       console.error("voice input: microphone unavailable", error);
       const denied = error instanceof DOMException && error.name === "NotAllowedError";
       this.#toast(
@@ -181,14 +201,13 @@ export class VoiceInputStore {
       );
       return;
     }
-    if (!this.#sinks.includes(sink)) {
+    if (!this.#sinks.includes(sink) || this.#owner !== sink) {
+      this.#owner = undefined;
       this.#recorder.cancel();
       return;
     }
-    this.#owner = sink;
     this.phase = "recording";
     this.recordingStartedAt = performance.now();
-    sink.onDictationStart();
     this.#maxDurationTimer = setTimeout(() => void this.#finishDictation(), MAX_RECORDING_MS);
   }
 
@@ -196,11 +215,11 @@ export class VoiceInputStore {
     this.#clearDictationTimers();
     this.recordingStartedAt = null;
     if (!this.#recorder.recording) {
+      this.#owner = undefined;
       this.phase = "idle";
       return;
     }
     const sink = this.#owner;
-    this.#owner = undefined;
     this.phase = "transcribing";
     try {
       const capture = await this.#recorder.stop();
@@ -216,6 +235,7 @@ export class VoiceInputStore {
       this.#toast("Transcription failed", InfoMessageType.error);
       if (sink && this.#sinks.includes(sink)) sink.onDictationEnd(null);
     } finally {
+      this.#owner = undefined;
       this.phase = "idle";
     }
   }

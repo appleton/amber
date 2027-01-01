@@ -1,30 +1,31 @@
 <script lang="ts">
-  import { getPaneContext } from "../PaneProvider.svelte";
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { getDisplay } from "@camber/components/providers";
   import { onMount } from "svelte";
-  import { getKeybindingService, withShortcut } from "../../../../keybindings";
-  import { SpeechRecorder } from "./recorder";
-  import { getHostScope } from "../../../hostScope";
-  import { getVoiceInputStore } from "./voiceInputStore.svelte";
+  import { withShortcut } from "../../../../keybindings";
+  import type { Dictation } from "./createDictation.svelte";
 
-  const voiceInputStore = getVoiceInputStore(getHostScope());
-
-  const pane = getPaneContext();
-
-  interface Props {
-    /** The composer is not accepting input (e.g. its agent needs authentication). */
-    disabled?: boolean;
-  }
-
-  let { disabled = false }: Props = $props();
-
+  let { dictation }: { dictation: Dictation } = $props();
   const { customUI } = getDisplay();
-  const keybindings = getKeybindingService();
+  const voiceInputStore = $derived(dictation.store);
+  const mediaSupported = $derived(dictation.supported);
+  const phase = $derived(dictation.phase);
+  let starting = $state(false);
+  let failed = $state(false);
 
-  const mediaSupported = SpeechRecorder.supported();
-  let phase = $derived(voiceInputStore.phase);
+  async function activate() {
+    if (starting) return;
+    failed = false;
+    if (phase === "recording") return dictation.activate();
+    starting = ready;
+    try {
+      await dictation.activate();
+      failed = starting && dictation.phase === "idle";
+    } finally {
+      starting = false;
+    }
+  }
   let visible = $derived(mediaSupported && voiceInputStore.availability === "available");
   let ready = $derived(voiceInputStore.ready);
   let downloading = $derived(voiceInputStore.downloading);
@@ -34,6 +35,7 @@
     return Math.min(100, Math.round(((download.bytesDownloaded ?? 0) / download.bytesTotal) * 100));
   });
   let label = $derived.by(() => {
+    if (starting) return "Starting microphone…";
     if (phase === "recording") return withShortcut("Stop and transcribe", "toggleDictation");
     if (phase === "transcribing") return "Transcribing…";
     if (downloading) {
@@ -53,11 +55,6 @@
     if (!mediaSupported) return;
     void voiceInputStore.ensureLoaded();
   });
-
-  $effect(() => {
-    if (!mediaSupported || disabled || !pane.shortcutsActive) return;
-    return keybindings?.register("toggleDictation", () => void voiceInputStore.activate());
-  });
 </script>
 
 {#if visible}
@@ -75,8 +72,16 @@
     aria-pressed={phase === "recording"}
     title={label}
     data-testid="prompt-speech-button"
-    disabled={disabled || phase === "transcribing" || downloading}
-    onclick={() => void voiceInputStore.activate()}
+    aria-busy={starting}
+    disabled={dictation.disabled || phase === "transcribing" || downloading}
+    onpointerdown={(event) => {
+      if (event.button !== 0) return;
+      // WebKit does not focus buttons on mouse down.
+      event.currentTarget.focus({ preventScroll: true });
+      event.stopPropagation();
+    }}
+    onmousedown={(event) => event.preventDefault()}
+    onclick={activate}
   >
     {#if downloading}
       <span
@@ -85,7 +90,7 @@
         aria-hidden="true"
       ></span>
     {/if}
-    {#if phase === "transcribing" || downloading}
+    {#if starting || phase === "transcribing" || downloading}
       <Spinner size={customUI ? 18 : 14} />
     {:else if phase === "recording"}
       <Icon aria-hidden="true" name="stop" size={customUI ? 24 : 20} />
@@ -93,6 +98,13 @@
       <Icon aria-hidden="true" name="microphone" size={customUI ? 20 : 16} />
     {/if}
   </button>
+  {#if failed}
+    <span
+      role="alert"
+      class="bg-psx-panel absolute left-2 top-full rounded-md px-2 py-1 text-xs shadow"
+      >Couldn’t start dictation. Check microphone access and try again.</span
+    >
+  {/if}
 {/if}
 
 <style lang="postcss">
