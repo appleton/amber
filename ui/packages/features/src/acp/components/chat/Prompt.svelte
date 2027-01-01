@@ -16,7 +16,6 @@
     type ComponentProps,
     type Snippet,
   } from "svelte";
-  import { getOptionalACPConnectionPoolContext } from "../../connectionPoolContext";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
@@ -45,7 +44,6 @@
     acpMenus,
     configMenuValue,
   } from "./menus/menus";
-  import { saveACPConversationDump } from "../../dumpACPConversation";
   import { menus } from "../../prompt/menus/menus";
   import FilesMenu from "../../prompt/menus/files/FilesMenu.svelte";
   import SymbolsMenu from "../../prompt/menus/symbols/SymbolsMenu.svelte";
@@ -58,8 +56,6 @@
   import SpeechButton from "./speech/SpeechButton.svelte";
   import { getVoiceInputStore } from "./speech/voiceInputStore.svelte";
   import { buildACPPromptContent } from "./promptContent";
-  import { normalizeDumpEntries } from "../../debugDump";
-  import { scopeTrajectoryToConversation } from "../../trajectory";
   import { setPromptContextRepo } from "../../../context";
   import { getInstalledSkills } from "./menus/command/InstalledSkillsRepository.svelte";
   import { showDesktopContextMenu } from "./desktopContextMenu";
@@ -140,7 +136,6 @@
     void installedSkills.refresh();
   });
 
-  const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const chatSession = getACPChatSessionScope();
   const conversations = getACPConversationRepo();
   const contextRepo = setPromptContextRepo();
@@ -390,16 +385,6 @@
         break;
       }
 
-      case AcpSlashCommand.dump: {
-        void dumpActiveACPConversation();
-        break;
-      }
-
-      case AcpSlashCommand.load: {
-        void loadACPConversation();
-        break;
-      }
-
       case AcpSlashCommand.secrets: {
         pushPromptMenu(menus.secrets.value);
         break;
@@ -480,12 +465,6 @@
         return true;
       case AcpSlashCommand.plan:
         handleCommand(AcpSlashCommand.plan);
-        return true;
-      case AcpSlashCommand.dump:
-        handleCommand(AcpSlashCommand.dump);
-        return true;
-      case AcpSlashCommand.load:
-        handleCommand(AcpSlashCommand.load);
         return true;
       case AcpSlashCommand.secrets:
         setTimeout(() => handleCommand(AcpSlashCommand.secrets), 0);
@@ -601,45 +580,6 @@
   }
 
   onDestroy(flushDraftSidebarPreview);
-
-  async function dumpActiveACPConversation(): Promise<void> {
-    if (!acpConnectionPool) {
-      rpc.showInfoMessage("ACP dump is unavailable", InfoMessageType.error);
-      return;
-    }
-
-    const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
-    const entries = scopeTrajectoryToConversation(
-      acpConnectionPool.debug.dump(server),
-      chatSession.sessionId,
-    );
-    const data = JSON.stringify(entries, null, 2);
-    await saveACPConversationDump(data, $appState.environment.assistantHost, rpc);
-  }
-
-  async function loadACPConversation(): Promise<void> {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "application/json,.json";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        if (!acpConnectionPool) {
-          rpc.showInfoMessage("ACP dump loading is unavailable", InfoMessageType.error);
-          return;
-        }
-
-        const entries = normalizeDumpEntries(JSON.parse(await file.text()));
-        await acpConnectionPool.debug.load(entries, chatSession.activeAgentServer);
-        rpc.showInfoMessage("ACP dump loaded", InfoMessageType.info);
-      } catch (error) {
-        console.error("Failed to load ACP dump", error);
-        rpc.showInfoMessage("Failed to load ACP dump", InfoMessageType.error);
-      }
-    };
-    input.click();
-  }
 
   let capabilities = $derived($appState.environment.capabilities);
   let supportsSymbolsMenu = $derived(

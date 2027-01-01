@@ -193,24 +193,6 @@
         <Prompt.Actions.Clear onClear={() => onCommand?.(LocalCommand.new)} />
       </Prompt.Menu.Popup.Item>
 
-      <Prompt.Menu.Popup.Item
-        title="dump"
-        subtitle="Save raw ACP messages as Pool-compatible JSON"
-        icon="debug"
-        keywords={["debug", "json", "acp"]}
-      >
-        <Prompt.Actions.Action onAction={() => onCommand?.(LocalCommand.dump)} />
-      </Prompt.Menu.Popup.Item>
-
-      <Prompt.Menu.Popup.Item
-        title="load"
-        subtitle="Load a Pool-compatible ACP JSON dump"
-        icon="file"
-        keywords={["debug", "json", "acp"]}
-      >
-        <Prompt.Actions.Action onAction={() => onCommand?.(LocalCommand.load)} />
-      </Prompt.Menu.Popup.Item>
-
       {#if canArchive}
         <Prompt.Menu.Popup.Item
           title={LocalCommand.archive}
