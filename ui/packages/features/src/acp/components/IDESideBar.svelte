@@ -26,9 +26,6 @@
   import { sidebarOpensViewLabel, sidebarRenameLabel } from "./sidebar/menuLabels";
   import RenameDialog from "./sidebar/RenameDialog.svelte";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
-  import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
-  import ACPLogCaptureConfirmation from "./sidebar/ACPLogCaptureConfirmation.svelte";
-  import { acpLogCaptureMenuAction, type ACPLogCaptureTarget } from "./sidebar/acpLogCapture";
   import SidebarIconButton from "./sidebar/SidebarIconButton.svelte";
   import SidebarSearch from "./sidebar/SidebarSearch.svelte";
   import SidebarToasts from "./sidebar/SidebarToasts.svelte";
@@ -73,7 +70,6 @@
   }: Props = $props();
 
   const conversations = getACPConversationRepo();
-  const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const history = getACPLocalHistoryRepo();
   const sidebar = setAcpSidebarController({
     onShowChat,
@@ -96,7 +92,6 @@
     actions: ContextMenuItem[];
   } | null>(null);
   let renameTarget = $state<{ id: string; name: string } | null>(null);
-  let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
   let deleteConversationTarget = $state<{
     session: ACPConversationSummary;
     name: string;
@@ -406,15 +401,6 @@
           renameTarget = { id: session.id, name: session.title || "Untitled Conversation" };
         },
       },
-      acpLogCaptureMenuAction(
-        acpConnectionPool?.debug?.capture,
-        {
-          agentServer: getSessionAgentServer(session),
-          conversationId: session.id,
-          sessionId: session.sessionId,
-        },
-        (target) => (acpLogCaptureTarget = target),
-      ),
       { kind: "separator" },
       {
         name: "Copy Session ID",
@@ -656,12 +642,5 @@
     value={renameTarget.name}
     onCancel={() => (renameTarget = null)}
     onRename={submitRename}
-  />
-{/if}
-
-{#if acpLogCaptureTarget}
-  <ACPLogCaptureConfirmation
-    target={acpLogCaptureTarget}
-    onClose={() => (acpLogCaptureTarget = null)}
   />
 {/if}

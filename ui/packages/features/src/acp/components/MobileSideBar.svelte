@@ -29,9 +29,6 @@
   } from "../camberqaMobile";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
-  import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
-  import ACPLogCaptureConfirmation from "./sidebar/ACPLogCaptureConfirmation.svelte";
-  import { acpLogCaptureMenuAction, type ACPLogCaptureTarget } from "./sidebar/acpLogCapture";
   import { setAcpSidebarController } from "./sidebar/SidebarController.svelte";
   import { longPress } from "./sidebar/longPress";
   import { sidebarOpensViewLabel, sidebarRenameLabel } from "./sidebar/menuLabels";
@@ -66,7 +63,6 @@
   }: Props = $props();
 
   const projects = getACPProjectRepo();
-  const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const conversations = getACPConversationRepo();
   const worktrees = getACPWorktreeRepo();
   const github = getACPGithubRepo();
@@ -84,7 +80,6 @@
     | { kind: "conversation"; id: string; name: string }
     | null
   >(null);
-  let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
   let removeProjectTarget = $state<{ path: string; name: string } | null>(null);
   let deleteWorktreeTarget = $state<{ path: string; name: string } | null>(null);
   let deleteConversationTarget = $state<{
@@ -248,15 +243,6 @@
           renameTarget = { kind: "conversation", id: session.id, name: title };
         },
       },
-      acpLogCaptureMenuAction(
-        acpConnectionPool?.debug?.capture,
-        {
-          agentServer: sidebar.getSessionAgentServer(session),
-          conversationId: session.id,
-          sessionId: session.sessionId,
-        },
-        (target) => (acpLogCaptureTarget = target),
-      ),
       { kind: "separator" },
       {
         name: "Archive Conversation",
@@ -686,13 +672,6 @@
     value={renameTarget.name}
     onCancel={() => (renameTarget = null)}
     onRename={submitRename}
-  />
-{/if}
-
-{#if acpLogCaptureTarget}
-  <ACPLogCaptureConfirmation
-    target={acpLogCaptureTarget}
-    onClose={() => (acpLogCaptureTarget = null)}
   />
 {/if}
 

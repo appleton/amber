@@ -104,10 +104,7 @@
   } from "./chat/desktopSystemContextMenu";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import ProjectIcon from "./ui/ProjectIcon.svelte";
-  import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
   import { collectSubAgentDescendants } from "../conversationDescendants";
-  import ACPLogCaptureConfirmation from "./sidebar/ACPLogCaptureConfirmation.svelte";
-  import { acpLogCaptureMenuAction, type ACPLogCaptureTarget } from "./sidebar/acpLogCapture";
   import SidebarNavButton from "./sidebar/SidebarNavButton.svelte";
   import SidebarIconButton from "./sidebar/SidebarIconButton.svelte";
   import SidebarToasts from "./sidebar/SidebarToasts.svelte";
@@ -267,7 +264,6 @@
 
   const conversations = getACPConversationRepo();
   const agentUpdates = getACPAgentUpdateRepo();
-  const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const projects = getACPProjectRepo();
   const localHost = getHostScope();
   const github = getACPGithubRepo();
@@ -405,7 +401,6 @@
   let worktreeDragActive = $state(false);
   let chatsSectionCollapsed = $state(false);
   let projectsSectionCollapsed = $state(false);
-  let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
   let linkGroupKey = $state<string>();
   const linkGroup = $derived(federation?.projects.find((group) => group.key === linkGroupKey));
   let removeProjectTarget = $state<{ path: string; name: string; remote?: HostedWorkspace } | null>(
@@ -2676,19 +2671,6 @@
           );
         },
       },
-      ...(host
-        ? []
-        : [
-            acpLogCaptureMenuAction(
-              acpConnectionPool?.debug?.capture,
-              {
-                agentServer: getSessionAgentServer(session),
-                conversationId: session.id,
-                sessionId: session.sessionId,
-              },
-              (target) => (acpLogCaptureTarget = target),
-            ),
-          ]),
       { kind: "separator" },
       {
         name: "Copy Session ID",
@@ -3431,13 +3413,6 @@
 {/snippet}
 
 <ConversationPreview model={federation?.model} />
-
-{#if acpLogCaptureTarget}
-  <ACPLogCaptureConfirmation
-    target={acpLogCaptureTarget}
-    onClose={() => (acpLogCaptureTarget = null)}
-  />
-{/if}
 
 {#if linkGroup && federation}
   <ProjectLinkDialog
