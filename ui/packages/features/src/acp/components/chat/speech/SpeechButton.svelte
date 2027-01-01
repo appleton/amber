@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getPaneContext } from "../PaneProvider.svelte";
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { getDisplay } from "@camber/components/providers";
@@ -10,13 +11,14 @@
 
   const voiceInputStore = getVoiceInputStore(getHostScope());
 
+  const pane = getPaneContext();
+
   interface Props {
     /** The composer is not accepting input (e.g. its agent needs authentication). */
     disabled?: boolean;
-    shortcutsActive?: boolean;
   }
 
-  let { disabled = false, shortcutsActive = true }: Props = $props();
+  let { disabled = false }: Props = $props();
 
   const { customUI } = getDisplay();
   const keybindings = getKeybindingService();
@@ -53,7 +55,7 @@
   });
 
   $effect(() => {
-    if (!mediaSupported || disabled || !shortcutsActive) return;
+    if (!mediaSupported || disabled || !pane.shortcutsActive) return;
     return keybindings?.register("toggleDictation", () => void voiceInputStore.activate());
   });
 </script>

@@ -1,8 +1,8 @@
 import type { ACPElicitationParams } from "@camber/helperapi/schemas";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { describe, expect, it } from "vitest";
-import type { ElicitationRepository } from "../../../../elicitation";
+import { describe, expect, it, vi } from "vitest";
+import { FormModel, type ElicitationRepository, type FormSchema } from "../../../../elicitation";
 import Harness from "./ElicitationPrompt.test.svelte";
 
 // The agent question tool's "options + free-text" shape: preset options
@@ -31,6 +31,32 @@ const questionParams = {
 } as unknown as ACPElicitationParams;
 
 describe("ElicitationPrompt", () => {
+  it.each([false, true])(
+    "keeps a drafted steer in the editor when submit is enabled: %s",
+    async (ready) => {
+      const submit = vi.fn();
+      render(Harness, {
+        onReady: vi.fn(),
+        questions: {
+          id: "async",
+          model: new FormModel(questionParams.requestedSchema as FormSchema),
+          draft: ready ? { answer: "Red" } : {},
+          submit,
+          dismiss: vi.fn(),
+        },
+      });
+      const editor = screen.getByText("Draft");
+      const button = await screen.findByRole<HTMLButtonElement>("button", {
+        name: /Submit answers/,
+      });
+      expect(button.disabled).toBe(!ready);
+      expect(
+        await fireEvent.keyDown(editor, { key: "Enter", metaKey: true, cancelable: true }),
+      ).toBe(true);
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
+
   async function setup() {
     let repo: ElicitationRepository | undefined;
     render(Harness, { onReady: (r: ElicitationRepository) => (repo = r) });
@@ -206,23 +232,41 @@ describe("ElicitationPrompt standard-elicitation shapes", () => {
   // Standard (unstable) ACP elicitation defaults `properties` to {} and may
   // omit the schema entirely: a message-only confirmation. It must still
   // render an answerable card instead of nothing.
-  it("renders a message-only elicitation and accepts with empty content", async () => {
-    let repo: ElicitationRepository | undefined;
-    render(Harness, { onReady: (r: ElicitationRepository) => (repo = r) });
-    if (!repo) throw new Error("harness did not provide the repository");
-    const answered = repo.register({
-      elicitationId: "confirm-1",
-      message: "Proceed with the migration?",
-      mode: "form",
-    } as unknown as ACPElicitationParams);
-    await tick();
+  it.each(["click", "metaKey", "ctrlKey"])(
+    "accepts a message-only elicitation via %s",
+    async (input) => {
+      let repo: ElicitationRepository | undefined;
+      const view = render(Harness, {
+        shortcutsActive: false,
+        onReady: (r: ElicitationRepository) => (repo = r),
+      });
+      if (!repo) throw new Error("harness did not provide the repository");
+      const answered = repo.register({
+        elicitationId: "confirm-1",
+        message: "Proceed with the migration?",
+        mode: "form",
+      } as unknown as ACPElicitationParams);
+      await tick();
 
-    await screen.findByText("Proceed with the migration?");
-    const accept = await screen.findByRole("button", { name: /Accept/ });
-    await fireEvent.click(accept);
+      await screen.findByText("Proceed with the migration?");
+      const accept = await screen.findByRole("button", { name: /Accept/ });
+      if (input === "click") await fireEvent.click(accept);
+      else {
+        const shortcut = { key: "Enter", [input]: true, cancelable: true };
+        expect(await fireEvent.keyDown(document.body, shortcut)).toBe(true);
+        expect(await fireEvent.keyDown(document.body, { code: "Escape", cancelable: true })).toBe(
+          true,
+        );
+        await view.rerender({ shortcutsActive: true });
+        const rename = view.container.appendChild(document.createElement("input"));
+        expect(await fireEvent.keyDown(rename, shortcut)).toBe(true);
+        expect(accept).toBeInTheDocument();
+        expect(await fireEvent.keyDown(document.body, shortcut)).toBe(false);
+      }
 
-    await expect(answered).resolves.toEqual({ action: "accept", content: {} });
-  });
+      await expect(answered).resolves.toEqual({ action: "accept", content: {} });
+    },
+  );
 
   // Url-mode elicitations have no open-URL affordance yet; rendering them as
   // an Accept/Reject card would let Accept falsely complete an out-of-band
