@@ -59,6 +59,7 @@ export type PersistedDesktopTabDescriptor =
       kind: "subagent-chat";
       conversationId: string;
       subagentKey: string;
+      parentThreadId?: string;
       title: string;
     }
   | {
@@ -576,6 +577,8 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
         kind: "subagent-chat",
         conversationId: value.conversationId,
         subagentKey: value.subagentKey,
+        ...(typeof value.parentThreadId === "string" &&
+          value.parentThreadId && { parentThreadId: value.parentThreadId }),
         title: value.title,
       };
     case "terminal":

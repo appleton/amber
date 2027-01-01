@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,18 @@ func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent,
 	if err != nil {
 		return nil, "", err
 	}
+	// The provider's newline-delimited response must fit its scanner before
+	// we can fragment individual updates for the desktop transport.
+	for _, limit := range []int{20, 5, 1} {
+		updates, next, err := readCodexPage(ctx, binary, env, parent, child, page, skip, limit)
+		if !errors.Is(err, bufio.ErrTooLong) {
+			return updates, next, err
+		}
+	}
+	return nil, "", bufio.ErrTooLong
+}
+
+func readCodexPage(ctx context.Context, binary string, env []string, parent, child, page string, skip, limit int) ([]map[string]any, string, error) {
 	reader := &codexSession{requests: make(map[string]context.CancelFunc)}
 	if err := reader.start(binary, "", env); err != nil {
 		return nil, "", err
@@ -34,7 +47,7 @@ func ReadCodexSubagent(ctx context.Context, binary string, env []string, parent,
 	// notifications on the reader's connection never reach the parent.
 	history := &codexHistoryHost{updates: []codexObject{}, remaining: historyPageBytes, skip: skip}
 	replay := &codexSession{id: child, host: history}
-	next, err := replay.replayPage(ctx, &reader.rpc, page)
+	next, err := replay.replayPage(ctx, &reader.rpc, page, limit)
 	if errors.Is(err, errHistoryPageFull) {
 		return history.updates, strconv.Itoa(skip+len(history.updates)) + ":" + page, nil
 	}
@@ -180,7 +193,7 @@ func (*codexHistoryHost) Call(context.Context, string, any, any) error {
 func (s *codexSession) replay(ctx context.Context, rpc *codexRPC) error {
 	var cursor string
 	for {
-		next, err := s.replayPage(ctx, rpc, cursor)
+		next, err := s.replayPage(ctx, rpc, cursor, 20)
 		if err != nil || next == "" {
 			return err
 		}
@@ -188,8 +201,8 @@ func (s *codexSession) replay(ctx context.Context, rpc *codexRPC) error {
 	}
 }
 
-func (s *codexSession) replayPage(ctx context.Context, rpc *codexRPC, cursor string) (string, error) {
-	params := codexObject{"threadId": s.id, "sortDirection": "asc", "itemsView": "full", "limit": 20}
+func (s *codexSession) replayPage(ctx context.Context, rpc *codexRPC, cursor string, limit int) (string, error) {
+	params := codexObject{"threadId": s.id, "sortDirection": "asc", "itemsView": "full", "limit": limit}
 	if cursor != "" {
 		params["cursor"] = cursor
 	}

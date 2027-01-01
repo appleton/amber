@@ -114,6 +114,9 @@ func (t *OwnedTx) conversationPreview() (string, []methods.ConversationPreviewTo
 			backfill = key == "tools"
 			continue
 		}
+		if key == "tools" && (u.SessionUpdate == "agent_message_chunk" || u.SessionUpdate == "plan") {
+			backfill = true
+		}
 		if backfill {
 			if u.SessionUpdate == "tool_call" || u.SessionUpdate == "tool_call_update" {
 				for i := range tools {

@@ -904,6 +904,9 @@ describe("federated sidebar", () => {
     await fireEvent.keyDown(window, { metaKey: true, key: "p" });
     expect(await screen.findByRole("dialog", { name: "Search conversations" })).toBeVisible();
     await fireEvent.keyDown(window, { metaKey: true, key: "t" });
+    expect(
+      window.dispatchEvent(new CustomEvent("camber:desktop-new-tab", { cancelable: true })),
+    ).toBe(false);
     expect(open).toHaveBeenCalledOnce();
   });
 
@@ -1388,6 +1391,30 @@ describe("Workspace conversation rows", () => {
     expect(screen.queryByText("Archiving 2 conversations...")).toBeNull();
     expect(home.getByText("Title a")).toBeVisible();
     expect(home.getByText("Title worker")).toBeVisible();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("restores a pending child together with a subsequently archived parent", async () => {
+    const archiveSession = vi.fn(async () => []);
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo"), child("worker", "/repo", "a")],
+        archiveSession,
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    for (const title of [/^Title worker/, /^Title a/]) {
+      const button = home.getByRole("button", { name: title });
+      button.focus();
+      await fireEvent.keyDown(button, { key: "e" });
+    }
+    await fireEvent.click(home.getByRole("button", { name: "2 archived conversations" }));
+    await fireEvent.click(home.getByRole("button", { name: "Restore Title worker" }));
+    expect(home.getByRole("button", { name: /^Title worker/ })).toBeVisible();
+    expect(home.getByRole("button", { name: /^Title a/ })).toBeVisible();
+    expect(screen.queryByText(/Archiving/)).toBeNull();
     expect(archiveSession).not.toHaveBeenCalled();
   });
 

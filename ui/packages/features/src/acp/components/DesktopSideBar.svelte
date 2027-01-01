@@ -1089,6 +1089,14 @@
       const detail = (event as CustomEvent<DesktopOpenConversationSearchEventDetail>).detail;
       openConversationSearch(detail?.initialQuery ?? "");
     };
+    // macOS can deliver the menu command without a webview keydown.
+    const handleSearchNewTab = (event: Event) => {
+      if (!conversationSearchOpen || (event as CustomEvent).detail?.kind) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openConversationSearch("+");
+    };
+    window.addEventListener(DESKTOP_NEW_TAB_EVENT, handleSearchNewTab, true);
     projects.emitter.addEventListener(ACP_DESKTOP_PROJECTS_EVENT, handleProjectState);
     conversations.emitter.addEventListener(
       ACP_DESKTOP_CONVERSATIONS_EVENT,
@@ -1104,6 +1112,7 @@
     github.start(() => (githubPathsKey ? githubPathsKey.split("\n") : []));
     return () => {
       github.stop();
+      window.removeEventListener(DESKTOP_NEW_TAB_EVENT, handleSearchNewTab, true);
       projects.emitter.removeEventListener(ACP_DESKTOP_PROJECTS_EVENT, handleProjectState);
       conversations.emitter.removeEventListener(
         ACP_DESKTOP_CONVERSATIONS_EVENT,
@@ -1831,10 +1840,11 @@
 
   function beginCascade(session: ACPConversationSummary): ACPConversationSummary[] {
     // Archive linked conversations in the same workspace even when search hides them.
-    const descendants = collectSubAgentDescendants(
-      navSessions.filter((item) => !exitingConversationIds.has(item.id)),
-      session.id,
-    );
+    const all = collectSubAgentDescendants(navSessions, session.id);
+    // The helper archives the whole tree. Absorb any child countdown so
+    // restoring a child cancels the single parent operation.
+    for (const child of all) pendingArchives.get(child.id)?.cancel();
+    const descendants = all.filter((child) => !exitingConversationIds.has(child.id));
     if (descendants.length === 0) return descendants;
     cascadedArchives.set(session.id, descendants);
     for (const child of descendants) startConversationExit(child.id, "archive");
@@ -2630,10 +2640,15 @@
     event?.stopPropagation();
     const key = remoteConversationKey(host.id, session.id);
     if (!host.online || exitingRemote.has(key)) return;
-    const visible = remoteItems
-      .filter((item) => item.remote.host.id === host.id)
-      .map((item) => item.session);
-    const children = collectSubAgentDescendants(visible, session.id);
+    const catalog = federation?.model.catalogs.find((entry) => entry.host.id === host.id);
+    const sessions =
+      catalog?.state?.conversations
+        .filter((item) => !item.archived)
+        .map(navToConversationSummary) ??
+      remoteItems.filter((item) => item.remote.host.id === host.id).map((item) => item.session);
+    const children = collectSubAgentDescendants(sessions, session.id);
+    for (const child of children)
+      pendingArchives.get(remoteConversationKey(host.id, child.id))?.cancel();
     const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
     for (const id of keys) exitingRemote.add(id);
     const toastId = conversationArchiveToastId(key);

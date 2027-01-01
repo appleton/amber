@@ -969,7 +969,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
                           subagent: {
                             threadId: "nested-worker",
                             path: "/root/worker/researcher",
-                            activity: "completed",
+                            activity: "started",
                           },
                         },
                       },
@@ -1018,6 +1018,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       await screen.findByRole("button", { name: /Open subagent transcript: researcher/ }),
     );
     expect(await screen.findByText("Nested findings")).toBeVisible();
+    expect(await screen.findByRole("textbox", { name: "Follow up with researcher" })).toBeVisible();
     expect(jsonrpcCall).toHaveBeenCalledWith("camber/conversation/readSubagent", {
       conversationId: "other",
       threadId: "nested-worker",

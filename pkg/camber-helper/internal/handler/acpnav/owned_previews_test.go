@@ -76,6 +76,7 @@ func TestConversationPreviewAcrossSteer(t *testing.T) {
 	update(`{"sessionUpdate":"tool_call","toolCallId":"build","title":"Run tests","kind":"execute"}`)
 	update(`{"sessionUpdate":"tool_call","toolCallId":"other","title":"Earlier tool"}`)
 	add("userMessage", `{"text":"Steer again","commandId":"two","dispatch":"steer"}`)
+	update(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Still running"}}`)
 	update(`{"sessionUpdate":"tool_call_update","toolCallId":"build","status":"in_progress"}`)
 	out, err = s.ReadConversationPreviews(t.Context(), []string{"chat"})
 	require.NoError(t, err)

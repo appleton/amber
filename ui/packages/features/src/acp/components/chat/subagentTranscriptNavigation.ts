@@ -3,7 +3,7 @@ import type { SubagentReference, SubagentTranscriptIndex } from "../../subagents
 
 export type SubagentTranscriptNavigation = {
   index?: () => SubagentTranscriptIndex | undefined;
-  open(reference: SubagentReference, conversationId?: string | null): void;
+  open(reference: SubagentReference, conversationId?: string | null, parentThreadId?: string): void;
 };
 
 const [getSubagentTranscriptNavigation, setSubagentTranscriptNavigation] =

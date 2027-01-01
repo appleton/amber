@@ -32,27 +32,49 @@
     active?: boolean;
     conversationId: string;
     subagentKey: string;
+    parentThreadId?: string;
   }
 
-  let { conversationId, subagentKey, active = true }: Props = $props();
+  let { conversationId, subagentKey, parentThreadId, active = true }: Props = $props();
   const { api, appState } = getHostScope();
   const acp = getACPContext();
   const chatSession = setACPChatSessionScope(acp, () => conversationId);
   const registry = getACPAgentRegistryRepo();
 
-  let reference = $derived(chatSession.subagents.referenceForKey(subagentKey));
+  // A grandchild's delegation and status are recorded in the immediate
+  // parent's history. Only the thread ID is kept in the tab layout.
+  const parentHistory = watchHistory(
+    () => parentThreadId,
+    () => running,
+  );
+  const parentEvents = $derived.by(() => {
+    const updates = parentHistory();
+    if (!updates) return;
+    const transcript = new TurnMaterializer("complete", agentServer);
+    for (const update of updates) transcript.apply(update);
+    return transcript.events;
+  });
+  const source = $derived(
+    parentEvents ? buildSubagentTranscriptIndex(parentEvents) : chatSession.subagents,
+  );
+  const sourceEvents = $derived(parentEvents ?? chatSession.events);
+  let reference = $derived(source.referenceForKey(subagentKey));
   let claudeEvents = $derived(chatSession.subagents.claudeEvents(subagentKey));
-  let codexEntries = $derived(chatSession.subagents.codexEntries(subagentKey));
+  let codexEntries = $derived(source.codexEntries(subagentKey));
   const lastActivity = $derived(codexEntries.at(-1)?.event.toolCallId);
   let running = $derived(subagentStatusIsRunning(reference?.status));
   const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
-  let history = $state.raw<{ key: string; pages: CodexHistory; updates: TranscriptUpdate[] }>();
+  const childHistory = watchHistory(
+    () => codexThread,
+    () => running,
+  );
   const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
   const codexEvents = $derived.by(() => {
-    if (history?.key !== historyKey) return;
-    const replies = reference && codexFollowUpMessages(reference, codexEntries, chatSession.events);
+    const updates = childHistory();
+    if (!updates) return;
+    const replies = reference && codexFollowUpMessages(reference, codexEntries, sourceEvents);
     const transcript = new TurnMaterializer("complete", agentServer);
-    for (const update of history.updates) {
+    for (const update of updates) {
       const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
       const text = typeof turn === "string" && replies?.get(turn);
       if (text && update.sessionUpdate !== "user_message_chunk") {
@@ -71,56 +93,65 @@
   const navigation = getOptionalSubagentTranscriptNavigation();
   const childIndex = $derived(codexEvents && buildSubagentTranscriptIndex(codexEvents));
   if (navigation)
-    setSubagentTranscriptNavigation({ open: navigation.open, index: () => childIndex });
+    setSubagentTranscriptNavigation({
+      open: (child, id) => navigation.open(child, id, codexThread),
+      index: () => childIndex,
+    });
   const initialInput = $derived(codexEvents?.[0]?.eventKind === "user_message");
   let scrollElement = $state<HTMLElement>();
 
   // A background tab should never launch a provider. Read snapshots only
   // while selected and do one final read when the parent reports completion.
-  $effect(() => {
-    if (!active || !codexThread) return;
-    const params = { conversationId, threadId: codexThread };
-    const key = historyKey;
-    const refresh = running;
-    // A short follow-up can start and finish between renders.
-    void lastActivity;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read(poll = false) {
-      let nextPoll = true;
-      try {
-        const previous = untrack(() => (history?.key === key ? history.pages : undefined));
-        const pages = await readCodexHistory(
-          (cursor, knownRevision) =>
-            api.camberConversationReadSubagent({
-              ...params,
-              ...(cursor && { cursor }),
-              ...(knownRevision && { knownRevision }),
-            }),
-          previous,
-          poll,
-          () => disposed,
-        );
-        if (disposed) return;
-        if (pages && pages !== previous)
-          history = { key, pages, updates: [...codexHistoryUpdates(pages)] };
-      } catch {
-        // Retry from the beginning if the provider invalidated a cached cursor.
-        nextPoll = false;
-        if (!disposed && history?.key !== key) history = { key, pages: new Map(), updates: [] };
+  function watchHistory(thread: () => string | undefined, shouldRefresh: () => boolean) {
+    let history = $state.raw<{ key: string; pages: CodexHistory; updates: TranscriptUpdate[] }>();
+    const watchKey = $derived(JSON.stringify([conversationId, thread()]));
+    $effect(() => {
+      const threadId = thread();
+      if (!active || !threadId) return;
+      const params = { conversationId, threadId };
+      const key = watchKey;
+      const refresh = shouldRefresh();
+      // A short follow-up can start and finish between renders.
+      if (threadId === codexThread) void lastActivity;
+      let disposed = false;
+      let timer: ReturnType<typeof setTimeout>;
+      async function read(poll = false) {
+        let nextPoll = true;
+        try {
+          const previous = untrack(() => (history?.key === key ? history.pages : undefined));
+          const pages = await readCodexHistory(
+            (cursor, knownRevision) =>
+              api.camberConversationReadSubagent({
+                ...params,
+                ...(cursor && { cursor }),
+                ...(knownRevision && { knownRevision }),
+              }),
+            previous,
+            poll,
+            () => disposed,
+          );
+          if (disposed) return;
+          if (pages && pages !== previous)
+            history = { key, pages, updates: [...codexHistoryUpdates(pages)] };
+        } catch {
+          // Retry from the beginning if the provider invalidated a cached cursor.
+          nextPoll = false;
+          if (!disposed && history?.key !== key) history = { key, pages: new Map(), updates: [] };
+        }
+        if (!disposed && refresh) timer = setTimeout(() => void read(nextPoll), 5000);
       }
-      if (!disposed && refresh) timer = setTimeout(() => void read(nextPoll), 5000);
-    }
-    void read();
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  });
+      void read();
+      return () => {
+        disposed = true;
+        clearTimeout(timer);
+      };
+    });
+    return () => (history?.key === watchKey ? history.updates : undefined);
+  }
   let sourceTool = $derived.by<ToolCall | undefined>(() => {
     const sourceToolCallId = reference?.sourceToolCallId;
     if (!sourceToolCallId) return undefined;
-    const event = chatSession.events.find(
+    const event = sourceEvents.find(
       (candidate) =>
         candidate.eventKind === "tool_call" && candidate.toolCallId === sourceToolCallId,
     );
@@ -172,9 +203,10 @@
         )),
   );
   const canRecover = $derived(
-    chatSession.isPreparingSessionOptions ||
-      chatSession.loadingOlder ||
-      acp.getSessionByConversationId(conversationId)?.hasOlder,
+    !parentThreadId &&
+      (chatSession.isPreparingSessionOptions ||
+        chatSession.loadingOlder ||
+        acp.getSessionByConversationId(conversationId)?.hasOlder),
   );
 </script>
 

@@ -240,6 +240,7 @@
   interface SubagentCreateOptions {
     conversationId: string;
     subagentKey: string;
+    parentThreadId?: string;
     title: string;
   }
 
@@ -2496,17 +2497,20 @@
   function openDesktopSubagentTranscript(
     reference: SubagentReference,
     sourceId?: string | null,
+    parentThreadId?: string,
   ): void {
     if (!subagentProvidesTranscript(reference)) return;
     const conversationId = sourceId ?? desktopChatSession.conversationId ?? activeConversationId;
     const target = entry && activeDesktopPaneTarget(entry);
-    if (conversationId && target) openSubagentTab(conversationId, reference, target);
+    if (conversationId && target)
+      openSubagentTab(conversationId, reference, target, parentThreadId);
   }
 
   function openSubagentTab(
     conversationId: string,
     reference: Pick<SubagentReference, "key" | "title">,
     target: { surface: DesktopSplitSurface; paneId: PaneID; background?: boolean },
+    parentThreadId?: string,
   ): void {
     const currentEntry = entry;
     if (!currentEntry) return;
@@ -2530,6 +2534,7 @@
     const options: SubagentCreateOptions = {
       conversationId,
       subagentKey: reference.key,
+      ...(parentThreadId && { parentThreadId }),
       title: reference.title,
     };
     pendingSubagentCreateOptions = options;
@@ -4740,6 +4745,7 @@
         active={isVisible}
         conversationId={descriptor.conversationId}
         subagentKey={descriptor.subagentKey}
+        parentThreadId={descriptor.parentThreadId}
       />
     {:else if descriptor?.kind === "terminal"}
       <div class="desktop-terminal-split-content">

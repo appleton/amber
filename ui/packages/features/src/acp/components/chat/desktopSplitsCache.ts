@@ -50,6 +50,7 @@ export type DesktopTabDescriptor =
       kind: "subagent-chat";
       conversationId: string;
       subagentKey: string;
+      parentThreadId?: string;
       title: string;
     }
   | {
@@ -107,6 +108,7 @@ export type RestorableDesktopTabDescriptor =
       kind: "subagent-chat";
       conversationId: string;
       subagentKey: string;
+      parentThreadId?: string;
       title: string;
     }
   | {
