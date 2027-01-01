@@ -4445,20 +4445,13 @@
       />
     </span>
   {:else if descriptor?.kind === "terminal"}
-    <Icon name="terminal" size={14} class="opacity-80" aria-hidden="true" />
+    <Icon name="terminal" size={14} aria-hidden="true" />
   {:else if descriptor?.kind === "files"}
-    <Icon name="folder-open" size={14} class="opacity-80" aria-hidden="true" />
+    <Icon name="folder-open" size={14} aria-hidden="true" />
   {:else if descriptor?.kind === "diff"}
-    <Icon name="diff" size={14} class="opacity-80" aria-hidden="true" />
+    <Icon name="diff" size={14} aria-hidden="true" />
   {:else if descriptor?.kind === "file"}
-    <Icon
-      type="file"
-      name={descriptor?.path ?? ""}
-      fallback="file"
-      size={14}
-      class="opacity-80"
-      aria-hidden="true"
-    />
+    <Icon type="file" name={descriptor?.path ?? ""} fallback="file" size={14} aria-hidden="true" />
   {/if}
 {/snippet}
 
@@ -5188,7 +5181,7 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: var(--splits-muted-foreground);
+    color: var(--splits-tab-foreground);
     cursor: default;
     transform: translate(-1.5px, 1.5px);
   }
@@ -5815,6 +5808,29 @@
   :global(body.desktop-window-fullscreen) .desktop-tab-bar-traffic-light-spacer--hidden {
     width: 0;
     min-width: 0;
+  }
+
+  .desktop-splits-frame :global(.splits-tab-bar) {
+    --splits-tab-foreground: var(--splits-active-tab-foreground);
+  }
+
+  .desktop-splits-frame
+    :global(
+      .splits-tab[aria-selected="false"]:not(:hover, :focus-visible):has(
+          + .splits-tab[aria-selected="false"]:not(:hover, :focus-visible),
+          + .desktop-new-tab-button-frame
+        )::after
+    ) {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: calc(100% + var(--psx-hairline, 1px) + var(--splits-tab-spacing) / 2);
+    transform: translate(-50%, -50%);
+    width: 2px;
+    height: 16px;
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--splits-foreground) 16%, transparent);
+    pointer-events: none;
   }
 
   .desktop-splits-panel :global(.splits-tab[data-attachment-hover]:not([aria-selected="true"])) {
