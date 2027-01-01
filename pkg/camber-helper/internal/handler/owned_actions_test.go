@@ -736,3 +736,23 @@ func TestInteractiveWorktreeRemovalAdmission(t *testing.T) {
 	_, err = h.dispatchDesktopCommand(t.Context(), nil, nil, request)
 	require.EqualError(t, err, conversationError(methods.ConversationReasonForbidden).Error())
 }
+
+func TestAgentRemovalWaitsForConfigRefresh(t *testing.T) {
+	mode := &desktopConversations{}
+	mode.admissions.RLock()
+	result := make(chan error, 1)
+	go func() { result <- mode.lockAgentRemoval(t.Context()) }()
+	select {
+	case err := <-result:
+		mode.admissions.RUnlock()
+		require.FailNowf(t, "removal returned during config refresh", "%v", err)
+	case <-time.After(50 * time.Millisecond):
+		mode.admissions.RUnlock()
+	}
+	require.NoError(t, <-result)
+	defer mode.admissions.Unlock()
+	require.False(t, mode.admissions.TryRLock())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, mode.lockAgentRemoval(ctx), context.DeadlineExceeded)
+}

@@ -155,15 +155,17 @@ func ownedAgentSettingMethod(method string) bool {
 // removal checks affected conversations before editing the configuration.
 func (h *CamberHandler) applyOwnedAgentSetting(ctx context.Context, m *desktopConversations, sessions *control.OwnedSettings, host *glsp.Context, r ownedwriter.Request) (json.RawMessage, error) {
 	switch r.Method {
-	case methods.AppRemoveAgentServerMethod, methods.AppUpdateAgentServerMethod, methods.AppSaveCustomAgentServerMethod, methods.ACPNavSetAgentServersMethod:
+	case methods.AppRemoveAgentServerMethod:
+		if err := m.lockAgentRemoval(ctx); err != nil {
+			return nil, err
+		}
+		defer m.admissions.Unlock()
+	case methods.AppUpdateAgentServerMethod, methods.AppSaveCustomAgentServerMethod, methods.ACPNavSetAgentServersMethod:
 		if !m.admissions.TryLock() {
-			if r.Method == methods.AppRemoveAgentServerMethod {
-				return nil, agentRemovalAdmissionBusy()
-			}
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 		defer m.admissions.Unlock()
-		if r.Method != methods.AppRemoveAgentServerMethod && sessions.HasLiveTurns() {
+		if sessions.HasLiveTurns() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 	default:

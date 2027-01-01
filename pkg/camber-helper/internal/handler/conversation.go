@@ -194,10 +194,31 @@ func conversationError(reason string) error {
 	return e
 }
 
-func agentRemovalAdmissionBusy() error {
-	e := &jsonrpc2.WireError{Code: methods.ConversationErrorCode, Message: "Another conversation or settings operation is in progress. Wait a moment, then retry disabling the agent."}
-	e.SetError(methods.ConversationErrorData{Reason: methods.ConversationReasonBusy})
-	return e
+// Opening Settings starts background config probes under shared admission.
+// Retry briefly without queuing a blocking writer: an in-flight command may
+// need another reader (such as an approval response) before it can finish.
+func (m *desktopConversations) lockAgentRemoval(ctx context.Context) error {
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	retry := time.NewTicker(20 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if m.admissions.TryLock() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			e := &jsonrpc2.WireError{Code: methods.ConversationErrorCode, Message: "Another conversation or settings operation is in progress. Wait a moment, then retry disabling the agent."}
+			e.SetError(methods.ConversationErrorData{Reason: methods.ConversationReasonBusy})
+			return e
+		case <-retry.C:
+		}
+	}
 }
 
 func decodeDesktop[T any](raw json.RawMessage) (T, error) {
@@ -602,10 +623,11 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 	// Worktree teardown shares this gate with ordinary commands. Its workspace
 	// reservation and target conversation locks live in withIdleWorktree.
 	if exclusive {
-		if !mode.admissions.TryLock() {
-			if cliParams.Command == "agents.remove" {
-				return nil, agentRemovalAdmissionBusy()
+		if cliParams.Command == "agents.remove" {
+			if err := mode.lockAgentRemoval(ctx); err != nil {
+				return nil, err
 			}
+		} else if !mode.admissions.TryLock() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 		defer mode.admissions.Unlock()
