@@ -19,6 +19,7 @@ export function createAnnotations(options: Options) {
   const draft = $derived(draftFor(options.draftKey()));
   let composer = $state.raw<Composer>();
   let pending = $state.raw<ChatAnnotation>();
+  const editing = $derived(draft.items.some((item) => item.id === pending?.id));
   const enabled = () => pane.isVisible && pane.promptTarget && !!composer?.writable;
 
   $effect(() => {
@@ -41,6 +42,10 @@ export function createAnnotations(options: Options) {
     get pending() {
       return pending;
     },
+    /** Whether the pending annotation is already in the draft. */
+    get editing() {
+      return editing;
+    },
     get enabled() {
       return enabled();
     },
@@ -53,6 +58,9 @@ export function createAnnotations(options: Options) {
     select(item: ChatAnnotation) {
       if (enabled()) pending = item;
     },
+    edit(id: string) {
+      if (enabled()) pending = draft.items.find((item) => item.id === id);
+    },
     reset() {
       pending = undefined;
     },
@@ -61,12 +69,13 @@ export function createAnnotations(options: Options) {
       draft.remove(pending.id);
       pending = undefined;
     },
-    async commit(send = false, input = "") {
+    async commit(input: string, send = false) {
       const target = composer;
       const owner = draft;
-      if (!enabled() || !pending || !target || (send && !target.canSend)) return;
       const comment = input.trim();
-      owner.add({ ...pending, ...(comment ? { comment } : {}) });
+      if (!enabled() || !pending || !comment || !target || (send && !target.canSend)) return;
+      if (editing) owner.edit(pending.id, comment);
+      else owner.add({ ...pending, comment });
       pending = undefined;
       if (send) {
         await tick();

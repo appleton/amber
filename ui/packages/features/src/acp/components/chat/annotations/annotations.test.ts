@@ -54,19 +54,44 @@ it("replaces a pending selection and only sends once from its owner", async () =
 
   c.select({ ...annotation, id: "b" });
   pane.isVisible = false;
-  await c.commit();
+  await c.commit("why?");
   expect(d.items).toHaveLength(0);
   pane.isVisible = true;
-  await c.commit();
+  await c.commit("  ", true);
+  expect(c.pending?.id).toBe("b");
+  expect(d.items).toHaveLength(0);
+  await c.commit("why?");
   expect(d.items[0]?.id).toBe("b");
   c.select(annotation);
   pane.promptTarget = false;
-  await c.commit(true);
+  await c.commit("why?", true);
   expect(submit).not.toHaveBeenCalled();
   pane.promptTarget = true;
-  await Promise.all([c.commit(true), c.commit(true)]);
+  await Promise.all([c.commit("why?", true), c.commit("why?", true)]);
   expect(submit).toHaveBeenCalledOnce();
   expect(d.items).toHaveLength(2);
+});
+it("edits an annotation in place", async () => {
+  const c = render(AnnotationsHarness, { props: { draftKey: "edit" } }).component.annotations;
+  c.register({ writable: true, canSend: true, action: "Send", submit: vi.fn() });
+  c.select(annotation);
+  expect(c.editing).toBe(false);
+  await c.commit("first");
+  c.select({ ...annotation, id: "b" });
+  await c.commit("other");
+  c.edit("a");
+  expect(c.editing).toBe(true);
+  expect(c.pending?.comment).toBe("first");
+  await c.commit("second");
+  expect(c.pending).toBeUndefined();
+  expect(c.draft.items.map((i) => [i.id, i.comment])).toEqual([
+    ["a", "second"],
+    ["b", "other"],
+  ]);
+  c.edit("a");
+  c.remove();
+  expect(c.pending).toBeUndefined();
+  expect(c.draft.items.map((i) => i.id)).toEqual(["b"]);
 });
 it("drops an unadded selection when the draft changes", async () => {
   const { component, rerender } = render(AnnotationsHarness, { props: { draftKey: "first" } });

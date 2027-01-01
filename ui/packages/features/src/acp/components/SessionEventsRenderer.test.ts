@@ -648,8 +648,12 @@ describe("SessionEventsRenderer", () => {
     await waitFor(() => {
       const messages = container.querySelectorAll<HTMLElement>("[data-agent-message]");
       expect(messages).toHaveLength(2);
-      expect(messages[0]?.querySelectorAll(":scope > .markdown > .markdown")).toHaveLength(1);
-      expect(messages[1]?.querySelectorAll(":scope > .markdown > .markdown")).toHaveLength(2);
+      expect(
+        messages[0]?.querySelectorAll(":scope > [data-annotatable] > .markdown > .markdown"),
+      ).toHaveLength(1);
+      expect(
+        messages[1]?.querySelectorAll(":scope > [data-annotatable] > .markdown > .markdown"),
+      ).toHaveLength(2);
       expect(messages[1]?.querySelector("strong")?.textContent).toBe("styled live tail");
     });
   });

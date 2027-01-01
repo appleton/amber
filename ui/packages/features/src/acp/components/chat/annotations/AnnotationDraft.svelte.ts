@@ -1,6 +1,9 @@
+import type { HighlightSource } from "./AnnotationHighlights";
+
 export interface ChatAnnotation {
   id: string;
   highlightedText: string;
+  source?: HighlightSource;
   comment?: string;
 }
 type Entry = Readonly<ChatAnnotation>;
