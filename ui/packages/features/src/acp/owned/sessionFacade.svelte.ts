@@ -800,6 +800,7 @@ export class OwnedChatSession implements PublicSession {
     cwd = "",
     content = textPromptContent(text),
     routed?: Parameters<PublicSession["send"]>[5],
+    onHandoff?: () => void,
   ): Promise<string | null> {
     if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
@@ -825,6 +826,10 @@ export class OwnedChatSession implements PublicSession {
       this.echoes = [
         { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
       ];
+      // The echo and retry path now own this payload, even for an existing session returning null.
+      // Keep composer cleanup off the delivery stack. A view error must never abort the send.
+      if (onHandoff) queueMicrotask(onHandoff);
+      onHandoff = undefined;
       // A new explicit prompt supersedes the previous prompt's retry.
       // Its delayed receipt must never be replayed for the new echo.
       if (this.uncertain) {
