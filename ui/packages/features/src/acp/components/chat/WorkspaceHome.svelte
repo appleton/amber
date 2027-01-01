@@ -36,6 +36,12 @@
   import HostAppIcon from "../hosts/HostAppIcon.svelte";
   import HostStatusDot from "../hosts/HostStatusDot.svelte";
   import { localHost } from "../hosts/federatedProjects";
+  import { conversationTree, type ConversationNode } from "../../conversationDescendants";
+  import {
+    collectSubagentReferences,
+    subagentStatusIsRunning,
+    type SubagentSummary,
+  } from "../../subagents";
   import ConversationRow from "../sidebar/ConversationRow.svelte";
   import ConversationTime from "../sidebar/ConversationTime.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
@@ -64,11 +70,13 @@
     openTerminal,
     actions,
     sessions,
+    expandedSubagents = new SvelteSet<string>(),
     archive,
     restore,
     git,
     reviewDiff,
     open,
+    openSubagent,
     create,
   }: {
     name: string;
@@ -78,11 +86,13 @@
     openTerminal: () => void;
     actions?: WorkspaceActions;
     sessions: ACPConversationSummary[];
+    expandedSubagents?: SvelteSet<string>;
     archive: ACPConversationSummary[];
     restore: (session: ACPConversationSummary) => Promise<ACPConversationSummary | undefined>;
     git?: GitStatusOutput;
     reviewDiff: () => void;
     open: (id: string, background: boolean) => void;
+    openSubagent: (id: string, agent: SubagentSummary, background: boolean) => void;
     create: () => void;
   } = $props();
   const { appState, rpc } = getHostScope();
@@ -90,6 +100,7 @@
   const host = $derived(actions?.host ?? localHost);
   let editing = $state<BranchRename>();
   const restoring = new SvelteSet<string>();
+  const subagentIconSize = 12;
   let archiveExpanded = $state(false);
 
   const rows = $derived.by(() => {
@@ -102,10 +113,64 @@
         const timestamp = active
           ? session.updatedAt
           : (session.lastTurnEndedAt ?? session.updatedAt);
-        return { session, row, active, time: Date.parse(timestamp ?? "") || 0 };
+        const { id, parentId, rootId } = session;
+        return {
+          id,
+          parentId,
+          rootId,
+          session,
+          native: nativeAgents(session, row.working),
+          row,
+          active,
+          time: Date.parse(timestamp ?? "") || 0,
+        };
       })
       .sort((a, b) => Number(b.active) - Number(a.active) || b.time - a.time);
   });
+
+  const roots = $derived(conversationTree(rows));
+
+  // Saved summaries also cover unopened conversations and older history pages.
+  // Overlay loaded events by provider key so live updates never add a second row.
+  function nativeAgents(session: ACPConversationSummary, working: boolean) {
+    const agents = new Map(session.metadata?.subagents?.map((agent) => [agent.key, agent]));
+    const live = acp.getSessionByConversationId(session.id);
+    if (live?.events?.length) {
+      const references = collectSubagentReferences(live.events, live.turns, {
+        codexTurnActive:
+          working || live.isPrompting || live.isSending || live.isRemoteWorking === true,
+      });
+      for (const agent of references.values()) {
+        if (agent.provider === "pool") continue;
+        const saved = agents.get(agent.key);
+        agents.set(agent.key, {
+          key: agent.key,
+          parentKey: agent.parentKey ?? saved?.parentKey,
+          title: agent.title === "Subagent" ? (saved?.title ?? agent.title) : agent.title,
+          status: agent.status ?? saved?.status,
+        });
+      }
+    }
+    if (session.sessionId) agents.delete("codex:" + session.sessionId);
+    return conversationTree(
+      [...agents.values()].map((agent) => ({
+        ...agent,
+        id: agent.key,
+        parentId: agent.parentKey,
+      })),
+    );
+  }
+
+  function countNative(nodes: ConversationNode<SubagentSummary>[]): number {
+    return nodes.reduce((sum, node) => sum + 1 + countNative(node.children), 0);
+  }
+
+  function subagentCount(node: ConversationNode<(typeof rows)[number]>): number {
+    return node.children.reduce(
+      (sum, child) => sum + 1 + subagentCount(child),
+      countNative(node.item.native),
+    );
+  }
 
   function conversationModel(session: ACPConversationSummary) {
     const live = acp.getSessionByConversationId(session.id)?.configOptions;
@@ -200,7 +265,7 @@
 
 <div class="workspace-home **:cursor-default h-full w-full cursor-default overflow-y-auto">
   <section
-    class="text-psx-foreground-primary mx-auto flex max-w-[760px] flex-col px-6 py-10"
+    class="text-psx-foreground-primary mx-auto flex max-w-[700px] flex-col px-6 py-10"
     aria-label="Workspace home"
   >
     <header class="flex items-center gap-3">
@@ -263,7 +328,7 @@
       </div>
     </header>
     <WorkspaceGitSummary {path} {git} pr={actions?.githubStatus} {reviewDiff} {iconStyle} />
-    <div class="border-psx-border mb-2 mt-7 flex items-center justify-between gap-2 border-b pb-2">
+    <div class="border-psx-border mt-7 flex items-center justify-between gap-2 border-b pb-2">
       <h2 class="text-[14px] font-medium">Conversations</h2>
       <button
         type="button"
@@ -274,51 +339,117 @@
       </button>
     </div>
     {#if actions}
-      {#each rows as { session, row } (session.id)}
-        {@const agentName = actions.sidebar.getAgentName(session.agentServer)}
-        {@const model = conversationModel(session)}
-        <div
-          class="home-conversation hover:bg-psx-highlight-background hover:inset-ring-psx-highlight-border hover:inset-ring -mx-2 rounded-md py-0.5"
-        >
+      {@const workspace = actions}
+      {#snippet nativeRow(session: ACPConversationSummary, node: ConversationNode<SubagentSummary>)}
+        {@const agent = node.item}
+        <li>
+          <div class="home-conversation -mx-2 rounded-md py-1 pr-2">
+            <ConversationRow
+              controller={workspace.sidebar}
+              {session}
+              subagent={agent}
+              agentName={workspace.sidebar.getAgentName(session.agentServer)}
+              titleClass="font-normal"
+              compact
+              iconSize={subagentIconSize}
+              iconUrl={workspace.sidebar.getAgentIconUrl(session.agentServer)}
+              working={subagentStatusIsRunning(agent.status)}
+              onOpen={(event) => openSubagent(session.id, agent, event.metaKey)}
+            />
+          </div>
+          {#if node.children.length}
+            <ul class="subagents">
+              {#each node.children as child (child.item.key)}
+                {@render nativeRow(session, child)}
+              {/each}
+            </ul>
+          {/if}
+        </li>
+      {/snippet}
+      {#snippet conversation(node: ConversationNode<(typeof rows)[number]>, nested: boolean)}
+        {@const { session, row, native } = node.item}
+        {@const count = nested ? 0 : subagentCount(node)}
+        {@const expanded = nested || expandedSubagents.has(session.id)}
+        {@const agentName = workspace.sidebar.getAgentName(session.agentServer)}
+        {#snippet subtitle()}
+          {@const model = conversationModel(session)}
+          <span class="flex min-w-0 items-center gap-1 overflow-hidden">
+            <RegistryAgentIcon
+              iconUrl={workspace.sidebar.getAgentIconUrl(session.agentServer)}
+              size={12}
+            />
+            <span class="truncate">{model.name || agentName}</span>
+            {#if model.fast}
+              <Icon name="bolt" size={11} class="shrink-0" role="img" aria-label="Fast mode" />
+            {/if}
+            {#if model.effort}
+              <span class="shrink-0 truncate">{model.effort}</span>
+            {/if}
+          </span>
+          {#if count}
+            <button
+              type="button"
+              class="hover:text-psx-foreground-primary focus-visible:outline-psx-focus relative z-10 inline-flex shrink-0 cursor-default items-center gap-1 self-start rounded focus-visible:-outline-offset-1"
+              aria-label={`${count} ${count === 1 ? "subagent" : "subagents"} for ${session.title || "Untitled Conversation"}`}
+              aria-expanded={expanded}
+              onclick={() => {
+                if (expanded) expandedSubagents.delete(session.id);
+                else expandedSubagents.add(session.id);
+              }}
+            >
+              {count}
+              {count === 1 ? "subagent" : "subagents"}
+              <Icon
+                name="chevron"
+                size={12}
+                class={expanded ? "" : "-rotate-90"}
+                aria-hidden="true"
+              />
+            </button>
+          {/if}
+        {/snippet}
+        <div class={["home-conversation group rounded-md", nested ? "-mx-2 py-1 pr-2" : "-mx-7"]}>
           <ConversationRow
-            controller={actions.sidebar}
+            controller={workspace.sidebar}
             {session}
-            host={actions.host}
+            host={workspace.host}
             {agentName}
-            titleClass="font-normal"
-            {iconStyle}
-            iconUrl={actions.sidebar.getAgentIconUrl(session.agentServer)}
+            titleClass={nested ? "font-normal" : "font-semibold"}
+            home
+            subtitle={nested ? undefined : subtitle}
+            interactiveSubtitle={count > 0}
+            compact={nested}
+            iconSize={nested ? subagentIconSize : 14}
+            iconUrl={workspace.sidebar.getAgentIconUrl(session.agentServer)}
             working={row.working}
             waitingForUser={row.waitingForUser}
             unread={row.unread}
             onOpen={(event) => open(session.id, event.metaKey)}
-            onArchive={(event) => actions?.archive(session, event)}
-            onArchiveNow={(event) => actions?.archive(session, event, true)}
-            onContextMenu={(event) => actions?.contextMenu(session, event)}
-          >
-            {#snippet subtitle()}
-              <span class="truncate">{agentName}{model.name ? ` · ${model.name}` : ""}</span>
-              {#if model.fast}
-                <Icon
-                  name="bolt"
-                  size={12}
-                  class="shrink-0 self-center"
-                  role="img"
-                  aria-label="Fast mode"
-                />
-              {/if}
-              {#if model.effort}
-                <span class="shrink-0 truncate">{model.effort}</span>
-              {/if}
-            {/snippet}
-          </ConversationRow>
+            onArchiveNow={(event) => workspace.archive(session, event, true)}
+            onContextMenu={(event) => workspace.contextMenu(session, event)}
+          />
+        </div>
+        {#if expanded && (node.children.length || native.length)}
+          <ul class="subagents">
+            {#each node.children as child (child.item.id)}
+              <li>{@render conversation(child, true)}</li>
+            {/each}
+            {#each native as child (child.item.key)}
+              {@render nativeRow(session, child)}
+            {/each}
+          </ul>
+        {/if}
+      {/snippet}
+      {#each roots as root (root.item.id)}
+        <div class="home-thread mx-5 py-[3px]">
+          {@render conversation(root, false)}
         </div>
       {:else}
         <p class="text-psx-foreground-secondary py-3 text-[13px]">No conversations yet</p>
       {/each}
     {/if}
     {#if archive.length}
-      <div class="text-psx-foreground-secondary border-psx-border mt-5 border-t pt-3 text-[13px]">
+      <div class="text-psx-foreground-secondary pt-3 text-[13px]">
         <button
           type="button"
           aria-expanded={archiveExpanded}
@@ -340,7 +471,7 @@
               iconUrl={actions?.sidebar.getAgentIconUrl(session.agentServer)}
               size={16}
             />
-            <span class="min-w-0 flex-1 truncate" {title}>{title}</span>
+            <span class="min-w-0 flex-1 truncate text-[14px]" {title}>{title}</span>
             {#if session.updatedAt}
               <ConversationTime timestamp={session.updatedAt} />
             {/if}
@@ -359,6 +490,53 @@
 </div>
 
 <style>
+  .home-conversation:hover,
+  .home-conversation:has(:global([data-home-conversation]:focus)) {
+    --psx-foreground-secondary: var(--home-highlight-secondary);
+    background-color: var(--psx-highlight-background);
+    box-shadow: inset 0 0 0 1px var(--psx-highlight-border);
+  }
+  .home-conversation :global([data-home-conversation]:focus) {
+    outline: none;
+  }
+  .home-thread {
+    color: var(--psx-foreground-primary);
+    border-bottom: 1px solid var(--psx-border);
+  }
+  :global(.vscode-light) .home-thread {
+    --psx-foreground-primary: #262626;
+    --psx-foreground-secondary: #808080;
+    --home-highlight-secondary: #465769;
+    border-color: #e4e4e4;
+  }
+  :global(.vscode-dark) .home-thread {
+    --psx-foreground-primary: #f2f2f2;
+    --psx-foreground-secondary: #a6a6a6;
+    --home-highlight-secondary: var(--psx-foreground-primary);
+  }
+  .subagents .subagents {
+    margin-left: 6px;
+  }
+  .subagents > li {
+    position: relative;
+    padding-left: 20px;
+  }
+  .subagents > li::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: 0 auto 0 -0.5px;
+    width: 10px;
+    border-left: 1px solid var(--psx-border);
+  }
+  /* End at the last row's icon, even when it has children of its own. */
+  .subagents > li:last-child::before {
+    bottom: auto;
+    height: 14px;
+    border-bottom: 1px solid var(--psx-border);
+    border-bottom-left-radius: 5px;
+  }
+
   /* Keep the small metadata labels readable over the translucent desktop panel. */
   :global(.vscode-light) .workspace-home {
     --psx-foreground-primary: #171a1d;
@@ -367,8 +545,5 @@
   :global(.vscode-dark) .workspace-home {
     --psx-foreground-primary: #edf0f3;
     --psx-foreground-secondary: #c6cdd5;
-  }
-  :global(.vscode-dark) .home-conversation:hover {
-    --psx-foreground-secondary: var(--psx-foreground-primary);
   }
 </style>

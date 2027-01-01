@@ -33,6 +33,7 @@
   import type { HostMessageSender } from "../../hostRpc";
   import type { SessionEvent } from "../../types";
   import type { ACPNavConversation } from "../../navTypes";
+  import type { WorkspaceActions } from "./WorkspaceHome.svelte";
   import DesktopSplitsPane from "./DesktopSplitsPane.svelte";
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
 
@@ -139,8 +140,19 @@
       waitingForUser: false,
       unread: false,
     }),
-    agents: { defaultAgentServer: "claude-acp" },
+    agents: { defaultAgentServer: "claude-acp", cachedConfigFor: vi.fn() },
   } as unknown as ACPSessionRepository;
+
+  const workspaceActions = () =>
+    ({
+      sidebar: {
+        rowState: () => ({ working: session.isPrompting, waitingForUser: false, unread: false }),
+        isRenamingConversation: () => false,
+        getAgentName: () => "Test agent",
+        getAgentIconUrl: () => undefined,
+      },
+      isArchiving: () => false,
+    }) as unknown as WorkspaceActions;
 
   _setACPContextForTests(sessionRepo);
   _setACPConversationContextForTests({
@@ -169,6 +181,7 @@
         <DisplayProvider>
           <DesktopSplitsPane
             layoutKey={workspace.layoutKey}
+            {workspaceActions}
             desktopFileViewerPanel={FileViewer}
             {splitsCache}
             rightSidebarVisible={showFiles}

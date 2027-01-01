@@ -73,15 +73,22 @@ export function isRenderedSubAgent<T extends SubAgentCandidate>(
   item: T,
   byId: ReadonlyMap<string, T>,
 ): boolean {
+  return renderedParent(item, byId) !== undefined;
+}
+
+function renderedParent<T extends SubAgentCandidate>(
+  item: T,
+  byId: ReadonlyMap<string, T>,
+): T | undefined {
   const seen = new Set<string>([item.id]);
-  let nested = false;
+  let nested: T | undefined;
   let current: T = item;
   for (;;) {
     const parent = parentOf(current, byId);
     if (!parent) return nested;
-    if (seen.has(parent.id)) return false;
+    if (seen.has(parent.id)) return undefined;
     seen.add(parent.id);
-    if (!nested && sharesSidebarGroup(item, parent)) nested = true;
+    if (!nested && sharesSidebarGroup(item, parent)) nested = parent;
     current = parent;
   }
 }
@@ -97,4 +104,21 @@ function parentOf<T extends SubAgentCandidate>(
   const rootId = item.rootId || undefined;
   if (rootId && rootId !== item.id) return byId.get(rootId);
   return undefined;
+}
+
+export type ConversationNode<T> = { item: T; children: ConversationNode<T>[] };
+
+// Keep the caller's ordering within each sibling list, including when a child
+// sorts ahead of its parent. Unresolved links and cycles remain visible roots.
+export function conversationTree<T extends SubAgentCandidate>(items: T[]): ConversationNode<T>[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const children = new Map<string, ConversationNode<T>[]>();
+  const roots: ConversationNode<T>[] = [];
+  for (const item of items) children.set(item.id, []);
+  for (const item of items) {
+    const parent = renderedParent(item, byId);
+    const siblings = parent ? children.get(parent.id)! : roots;
+    siblings.push({ item, children: children.get(item.id)! });
+  }
+  return roots;
 }

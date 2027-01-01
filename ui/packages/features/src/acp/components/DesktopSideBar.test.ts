@@ -1186,6 +1186,7 @@ describe("DesktopSideBar workspace conversations", () => {
           archiveSession,
         },
       });
+      await fireEvent.click(screen.getByRole("button", { name: "2 subagents for Title p" }));
       await middleClick("Title m");
       await waitFor(() => expect(archivedIds(archiveSession)).toEqual(["m", "g"]));
     });
@@ -1220,6 +1221,7 @@ describe("DesktopSideBar workspace conversations", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(archivedIds(archiveSession)).toEqual(["p"]);
       await waitFor(() => expect(present("Title p")).toBe(true));
+      await fireEvent.click(screen.getByRole("button", { name: "1 subagent for Title p" }));
       expect(present("Title c")).toBe(true);
     });
   });
@@ -1263,7 +1265,13 @@ describe("Workspace conversation rows", () => {
       "Title legacy",
       "Title unread",
     ]);
-    expect(home.getAllByRole("time")[0]).toHaveAttribute("datetime", recent.lastTurnEndedAt);
+    expect(home.getAllByRole("time").map((time) => time.getAttribute("datetime"))).toEqual([
+      working.updatedAt,
+      waiting.updatedAt,
+      recent.lastTurnEndedAt,
+      legacy.updatedAt,
+      unread.lastTurnEndedAt,
+    ]);
 
     repo!.replaceConversations([
       legacy,
@@ -1283,7 +1291,72 @@ describe("Workspace conversation rows", () => {
     );
   });
 
-  it("uses the picker's labels with each conversation's own model, fast mode and effort", () => {
+  it("nests single-line CLI and saved native agents under their own Home conversation", async () => {
+    const openSubagent = vi.fn();
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        openSubagent,
+        conversations: [
+          child("nested", "/repo", "cli"),
+          child("cli", "/repo", "parent"),
+          conv("other", "/repo", { age: 1 }),
+          conv("parent", "/repo", {
+            age: 2,
+            metadata: {
+              subagents: [
+                { key: "claude:a", title: "Check docs", status: "completed" },
+                { key: "claude:b", parentKey: "claude:a", title: "Check links" },
+                { key: "codex:worker", title: "Review tests", status: "running" },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const disclosure = home.getByRole("button", { name: "5 subagents for Title parent" });
+    expect(home.getAllByRole("button", { name: /subagents for/ })).toHaveLength(1);
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(home.queryByRole("list")).toBeNull();
+    await fireEvent.click(disclosure);
+    const agentList = home.getAllByRole("list")[0]!;
+    expect(agentList.previousElementSibling).toHaveTextContent("Title parent");
+    expect(agentList.children).toHaveLength(3);
+    const cli = within(agentList).getByRole("button", { name: /^Title cli/ });
+    expect(cli.querySelector(".grid")).toBeNull();
+    expect(cli.closest("li")).toHaveTextContent("Title nested");
+    expect(within(agentList).queryByRole("button", { name: /Archive Title cli/ })).toBeNull();
+    const claude = within(agentList).getByRole("button", { name: /Check docs/ });
+    expect(claude).not.toHaveTextContent("Completed");
+    expect(claude.closest("li")).toHaveTextContent("Check links");
+    await fireEvent.click(claude);
+    expect(openSubagent).toHaveBeenCalledWith(
+      "parent",
+      expect.objectContaining({ key: "claude:a" }),
+      false,
+    );
+    await fireEvent.click(home.getByRole("button", { name: /Review tests/ }), { metaKey: true });
+    expect(openSubagent).toHaveBeenCalledWith(
+      "parent",
+      expect.objectContaining({ key: "codex:worker" }),
+      true,
+    );
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(home.queryByRole("list")).toBeNull();
+    expect(home.getByRole("button", { name: /^Title parent/ })).toBeVisible();
+    expect(home.getByRole("button", { name: /^Title other/ })).toBeVisible();
+    await fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(home.getByText("Title nested")).toBeVisible();
+    expect(home.getByText("Check links")).toBeVisible();
+    expect(home.getByText("Review tests")).toBeVisible();
+  });
+
+  it("shows each conversation's model, fast mode and effort beneath the title", () => {
     const cache = vi.spyOn(ACPAgentRepository.prototype, "cachedConfigFor").mockReturnValue({
       agentServer: "codex",
       configOptions: [
@@ -1329,11 +1402,12 @@ describe("Workspace conversation rows", () => {
     });
     const home = within(screen.getByRole("region", { name: "Workspace home" }));
     const fast = home.getByRole("button", { name: /^Title fast/ });
-    expect(fast).toHaveTextContent("GPT-6.3 Astra");
-    expect(fast).toHaveTextContent("Light");
+    expect(within(fast).getByText("GPT-6.3 Astra")).toBeVisible();
+    expect(within(fast).getByText("Light")).toBeVisible();
     expect(within(fast).getByLabelText("Fast mode")).toBeVisible();
     const older = home.getByRole("button", { name: /^Title older/ });
-    expect(older).not.toHaveTextContent(/Other model|High/);
+    expect(within(older).getByText("codex")).toBeVisible();
+    expect(older).not.toHaveTextContent(/GPT-6.3 Astra|Light/);
     expect(within(older).queryByLabelText("Fast mode")).toBeNull();
   });
 
@@ -1350,7 +1424,7 @@ describe("Workspace conversation rows", () => {
     repo!.setDraftPromptPresence("a", true);
     expect(await screen.findByLabelText("Unsent draft")).toBeVisible();
     const home = within(screen.getByRole("region", { name: "Workspace home" }));
-    expect(home.queryByRole("time")).toBeNull();
+    expect(home.getByRole("time")).toBeVisible();
     repo!.setDraftPromptPresence("a", false);
     expect(await home.findByRole("time")).toBeVisible();
     await waitFor(() => expect(screen.queryByLabelText("Unsent draft")).toBeNull());
@@ -1380,11 +1454,11 @@ describe("Workspace conversation rows", () => {
     expect(home.getByLabelText("Conversation responding")).toBeVisible();
     expect(home.getByLabelText("Waiting for your input")).toBeVisible();
     expect(home.getByLabelText("Unread conversation")).toBeVisible();
-    expect(home.getAllByRole("button", { name: /^Archive Title / })).toHaveLength(4);
-    expect(home.getByRole("time")).toHaveAttribute(
-      "datetime",
-      conv("idle", "/repo", { age: 9 }).updatedAt,
-    );
+    expect(home.queryByRole("button", { name: /^Archive Title / })).toBeNull();
+    expect(home.getAllByRole("time")).toHaveLength(4);
+    expect(
+      within(home.getByRole("button", { name: /^Title idle/ })).getByRole("time"),
+    ).toHaveAttribute("datetime", conv("idle", "/repo", { age: 9 }).updatedAt);
     expect(workspaceCard("Main checkout")).toHaveTextContent("4 conversations");
   });
 
@@ -1492,7 +1566,8 @@ describe("DesktopSideBar empty states", () => {
     const noChats = await screen.findByText("No chats");
     const emptyProject = screen.getByText("0 conversations");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Archive Title a" }));
+    selectMenuAction("Archive Conversation");
+    await fireEvent.contextMenu(screen.getByText("Title a"));
 
     expect(screen.getByText("Archiving conversation...")).toBeInTheDocument();
     expect(noChats).toBeVisible();

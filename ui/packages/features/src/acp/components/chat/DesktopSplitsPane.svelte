@@ -19,6 +19,7 @@
     type TabID,
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
   import WorkspaceHome, { type WorkspaceActions } from "./WorkspaceHome.svelte";
   import WorkspaceBranchIcon from "../ui/WorkspaceBranchIcon.svelte";
@@ -813,6 +814,8 @@
     }
   });
 
+  // Home unmounts when a conversation tab replaces it.
+  const expandedSubagents = new SvelteSet<string>();
   const homeActions = $derived(
     isDesktopChatLayoutKey(layoutKey)
       ? undefined
@@ -2485,16 +2488,25 @@
 
   function openDesktopSubagentTranscript(reference: SubagentReference): void {
     if (!subagentProvidesTranscript(reference)) return;
-    const currentEntry = entry;
     const conversationId = desktopChatSession.conversationId ?? activeConversationId;
-    if (!currentEntry || !conversationId) return;
+    const target = entry && activeDesktopPaneTarget(entry);
+    if (conversationId && target) openSubagentTab(conversationId, reference, target);
+  }
 
+  function openSubagentTab(
+    conversationId: string,
+    reference: Pick<SubagentReference, "key" | "title">,
+    target: { surface: DesktopSplitSurface; paneId: PaneID; background?: boolean },
+  ): void {
+    const currentEntry = entry;
+    if (!currentEntry) return;
     const existingTabId = matchingDesktopSubagentTabId(
       currentEntry.descriptors,
       conversationId,
       reference.key,
     );
     if (existingTabId) {
+      if (target.background) return;
       const controller = controllerForTab(currentEntry, existingTabId);
       const surface = controller ? surfaceForController(currentEntry, controller) : undefined;
       if (controller && surface) {
@@ -2504,8 +2516,6 @@
       return;
     }
 
-    const target = activeDesktopPaneTarget(currentEntry);
-    if (!target) return;
     const controller = controllerForSurface(currentEntry, target.surface);
     const options: SubagentCreateOptions = {
       conversationId,
@@ -2517,8 +2527,9 @@
       const tabId = controller.createTab({
         ...desktopSubagentTabOptions(reference.title),
         inPane: target.paneId,
+        select: !target.background,
       });
-      if (!tabId) return;
+      if (!tabId || target.background) return;
       controller.selectTab(tabId);
       revealDesktopSurface(target.surface);
     } finally {
@@ -4624,6 +4635,7 @@
           openFiles={openWorkspaceFiles}
           openTerminal={() => createDesktopTerminalTab(surface, paneId)}
           actions={homeActions}
+          {expandedSubagents}
           sessions={workspaceSessions}
           archive={workspaceArchive}
           restore={(row) => conversations.restoreConversation(workspacePathFor(row), row)}
@@ -4634,6 +4646,8 @@
             if (background) openWorkspaceChat(entry, id, { surface, paneId, background });
             else selectWorkspaceChat(entry, id, surface, paneId);
           }}
+          openSubagent={(id, agent, background) =>
+            openSubagentTab(id, agent, { surface, paneId, background })}
           create={() => newWorkspaceChat(surface, paneId)}
         />
       {/if}

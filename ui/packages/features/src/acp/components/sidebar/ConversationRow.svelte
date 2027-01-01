@@ -8,9 +8,9 @@
   import { HOST_DEFAULT_ICON, hostIconSymbol } from "../hosts/remoteHosts";
   import SystemSymbol from "../ui/SystemSymbol.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
+  import { subagentStatusLabel, type SubagentSummary } from "../../subagents";
   import ConversationStatus from "./ConversationStatus.svelte";
   import ConversationTime from "./ConversationTime.svelte";
-  import TwoLineLabel, { type LabelIconStyle } from "../ui/TwoLineLabel.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
 
@@ -18,8 +18,10 @@
     controller?: ReturnType<typeof getAcpSidebarController>;
     session: ACPConversationSummary;
     agentName: string;
+    home?: boolean;
     subtitle?: Snippet;
-    iconStyle?: LabelIconStyle;
+    interactiveSubtitle?: boolean;
+    subagent?: SubagentSummary;
     iconUrl?: string;
     iconClass?: string;
     titleClass?: string;
@@ -46,8 +48,10 @@
     controller = getAcpSidebarController(),
     session,
     agentName,
+    home = false,
     subtitle,
-    iconStyle,
+    interactiveSubtitle = false,
+    subagent,
     iconUrl,
     iconClass = "text-psx-foreground-secondary",
     titleClass = "",
@@ -70,14 +74,15 @@
   }: Props = $props();
 
   const sidebar = $derived(controller);
-  const renaming = $derived(sidebar.isRenamingConversation(session.id, host?.id));
-  const title = $derived(session.title || "Untitled Conversation");
+  const renaming = $derived(!subagent && sidebar.isRenamingConversation(session.id, host?.id));
+  const title = $derived(subagent?.title || session.title || "Untitled Conversation");
   // A draft (not-yet-started) conversation has no session id yet.
-  const isDraft = $derived(session.sessionId === null);
-  const showDraftIcon = $derived(session.draftPromptPresent === true);
+  const isDraft = $derived(!subagent && session.sessionId === null);
+  const showDraftIcon = $derived(!subagent && session.draftPromptPresent === true);
   const timestamp = $derived.by(() => {
-    if (desktop || (subtitle && showDraftIcon)) return;
-    return subtitle ? (session.lastTurnEndedAt ?? session.updatedAt) : session.updatedAt;
+    if (subagent || desktop || (home && !subtitle && showDraftIcon)) return;
+    if (subtitle && (working || waitingForUser)) return session.updatedAt;
+    return home ? (session.lastTurnEndedAt ?? session.updatedAt) : session.updatedAt;
   });
 
   const hasStatus = $derived(shortcutHint || waitingForUser || working || unread || timestamp);
@@ -115,13 +120,13 @@
     <span
       class={[
         "flex min-w-0 items-center gap-1",
-        desktop ? "text-[13px]/[16px]" : subtitle ? "text-sm/[18px]" : "text-sm",
+        desktop || subtitle ? "text-[13px]/[16px]" : "text-sm",
         working && !waitingForUser && !desktop && !titleClass && "font-semibold",
         isDraft && "text-psx-foreground-secondary",
         titleClass,
       ]}
     >
-      {#if showDraftIcon && !desktop && !subtitle}
+      {#if showDraftIcon && !desktop && !home}
         <Icon name="pencil" size={12} class="shrink-0" role="img" aria-label="Unsent draft" />
       {/if}
       <span
@@ -138,57 +143,27 @@
     <RenamableLabel
       value={title}
       ariaLabel={`Rename ${title}`}
-      class={desktop ? "text-[13px]/[16px]" : "text-sm"}
+      class={subtitle ? "h-4! text-[13px]/4" : desktop ? "text-[13px]/[16px]" : "text-sm"}
       onSubmit={(name) => sidebar.commitRename(name)}
       onCancel={() => sidebar.cancelRename()}
     />
   {/snippet}
-  {#snippet detailedLabel(detail: Snippet)}
-    <TwoLineLabel {iconStyle}>
-      {#snippet icon(size)}
-        <RegistryAgentIcon {iconUrl} {size} class={iconClass} />
-      {/snippet}
-      {#snippet primary()}
-        {#if renaming}
-          <span class="flex min-w-0">{@render renameInput()}</span>
-        {:else}
-          {@render conversationTitle()}
-        {/if}
-      {/snippet}
-      {#snippet secondary()}
-        <span
-          class="text-psx-foreground-secondary flex min-w-0 items-baseline gap-1 overflow-hidden"
-        >
-          {@render detail()}
-        </span>
-      {/snippet}
-    </TwoLineLabel>
-  {/snippet}
-  {#if renaming}
-    {#if subtitle}
-      <div class="flex min-w-0 flex-1 py-1.5">{@render detailedLabel(subtitle)}</div>
-    {:else}
-      <!-- py compensates for the input's border box so the row keeps its height. -->
-      <div class="flex min-w-0 flex-1 items-center gap-2 py-[5px] text-left">
-        {#if !desktop}
-          {@render agentIconSlot()}
-        {/if}
-        {@render renameInput()}
-      </div>
-    {/if}
-  {:else}
+  {#snippet openButton(label: Snippet)}
     <button
       type="button"
       data-testid="acp-conversation-row"
+      data-home-conversation={home || subagent ? "" : undefined}
       class={[
-        "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 cursor-default select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
-        compact ? "h-5 cursor-default" : "py-1.5",
+        "outline-hidden focus-visible:outline-psx-focus flex min-w-0 cursor-default select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
+        subtitle ? "flex-1" : compact ? "h-5 flex-1" : "flex-1 py-1.5",
       ]}
-      aria-label={host
-        ? showHostIcon
-          ? `${title} on ${host.name}`
-          : title
-        : `${title} - ${agentName}`}
+      aria-label={subagent
+        ? title
+        : host
+          ? showHostIcon
+            ? `${title} on ${host.name}`
+            : title
+          : `${title} - ${agentName}`}
       {disabled}
       onclick={onOpen}
       onauxclick={(event) => {
@@ -196,6 +171,52 @@
       }}
       oncontextmenu={(event) => onContextMenu?.(event)}
     >
+      {@render label()}
+    </button>
+  {/snippet}
+  {#snippet detailedLabel(detail: Snippet)}
+    <span
+      class="flex min-w-0 flex-1 flex-col gap-[3px] px-5 pb-1 pt-[5px] text-[11px]/[14px] tracking-normal"
+    >
+      <span
+        class="pointer-events-none absolute left-[7px] top-[5px] flex w-4 flex-col items-center gap-0.5"
+      >
+        {#if waitingForUser || working || unread}
+          <ConversationStatus {waitingForUser} {working} {unread} prominent />
+        {/if}
+        {#if showDraftIcon}
+          <Icon name="pencil" size={12} class="my-0.5" role="img" aria-label="Unsent draft" />
+        {/if}
+      </span>
+      <span class="flex min-w-0 items-baseline gap-2">
+        <span class="flex min-w-0 flex-1 tracking-[-0.14px]">
+          {#if renaming}
+            {@render renameInput()}
+          {:else if interactiveSubtitle}
+            {@render openButton(conversationTitle)}
+          {:else}
+            {@render conversationTitle()}
+          {/if}
+        </span>
+        {#if timestamp}
+          <ConversationTime {timestamp} class="text-psx-foreground-secondary" />
+        {/if}
+      </span>
+      {@render detail()}
+    </span>
+  {/snippet}
+  {#if subtitle && (renaming || interactiveSubtitle)}
+    <div class="flex min-w-0 flex-1">{@render detailedLabel(subtitle)}</div>
+  {:else if renaming}
+    <!-- py compensates for the input's border box so the row keeps its height. -->
+    <div class="flex min-w-0 flex-1 items-center gap-2 py-[5px] text-left">
+      {#if !desktop}
+        {@render agentIconSlot()}
+      {/if}
+      {@render renameInput()}
+    </div>
+  {:else}
+    {#snippet label()}
       {#if subtitle}
         {@render detailedLabel(subtitle)}
       {:else}
@@ -215,16 +236,14 @@
           <Icon name="pencil" size={12} role="img" aria-label="Unsent draft" />
         </span>
       {/if}
-    </button>
+    {/snippet}
+    {@render openButton(label)}
   {/if}
 
   {#snippet archiveButton()}
     <button
       type="button"
-      class={[
-        actionButtonClass,
-        subtitle && "hover:bg-psx-highlight-border/15 pointer-events-auto -mr-1",
-      ]}
+      class={actionButtonClass}
       aria-label={`Archive ${title}`}
       title="Archive Conversation"
       onclick={(event: MouseEvent) => onArchive?.(event)}
@@ -233,25 +252,34 @@
     </button>
   {/snippet}
 
-  {#if subtitle}
-    <div
-      class="pointer-events-none relative z-10 ml-2 grid min-w-4 shrink-0 grid-rows-[18px_16px] items-center justify-items-end"
+  {#if home && !subtitle}
+    <span
+      class="text-psx-foreground-secondary pointer-events-none ml-2 flex shrink-0 items-center gap-1"
     >
-      <span class="text-psx-foreground-secondary flex items-center gap-1">
-        {#if showDraftIcon}
-          <Icon name="pencil" size={12} role="img" aria-label="Unsent draft" />
-        {/if}
-        {#if waitingForUser || working || unread}
-          <ConversationStatus {waitingForUser} {working} {unread} />
-        {:else if timestamp}
-          <ConversationTime {timestamp} />
-        {/if}
-      </span>
-      {#if onArchive}
-        {@render archiveButton()}
+      {#if showDraftIcon}
+        <Icon name="pencil" size={12} class="shrink-0" role="img" aria-label="Unsent draft" />
       {/if}
-    </div>
-  {:else if !renaming}
+      {#if waitingForUser || working || unread}
+        <ConversationStatus {waitingForUser} {working} {unread} prominent />
+      {:else if timestamp}
+        <ConversationTime {timestamp} />
+      {/if}
+    </span>
+  {:else if subagent}
+    {#if working}
+      <ConversationStatus
+        working
+        waitingForUser={false}
+        unread={false}
+        workingLabel="Subagent running"
+        prominent
+      />
+    {:else if subagent.status && subagent.status !== "completed"}
+      <span class="text-psx-foreground-secondary shrink-0 text-[12px]"
+        >{subagentStatusLabel(subagent.status)}</span
+      >
+    {/if}
+  {:else if !home && !renaming}
     <!-- In the sidebar, Archive replaces the status on hover. -->
     <div
       class={[

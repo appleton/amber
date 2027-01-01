@@ -8,6 +8,7 @@
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
 
   interface Props {
+    openSubagent?: ComponentProps<typeof WorkspaceHome>["openSubagent"];
     home?: { hostId: string; path: string };
     onSelectWorkspace?: ComponentProps<typeof DesktopSideBar>["onSelectWorkspace"];
     onWorkspaceCreation?: ComponentProps<typeof DesktopSideBar>["onWorkspaceCreation"];
@@ -30,6 +31,7 @@
 
   let {
     home,
+    openSubagent = noop,
     onSelectWorkspace,
     onWorkspaceCreation,
     onNewChat,
@@ -103,6 +105,7 @@
           (s) => (s.workspacePath || s.cwd) === home?.path && !actions?.isArchiving(s.id),
         )}
         open={noop}
+        {openSubagent}
         create={noop}
       />
     {/if}

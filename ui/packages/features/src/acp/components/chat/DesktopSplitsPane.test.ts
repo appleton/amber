@@ -680,6 +680,121 @@ describe("DesktopSplitsPane subagent tabs", () => {
     }
   });
 
+  it("reads a native transcript only when selecting the child and reuses the background tab", async () => {
+    const sendPrompt = vi.fn().mockResolvedValue(null);
+    const activity = (kind: string, toolCallId = kind): SessionEvent => ({
+      eventKind: "tool_call",
+      toolCallId,
+      title: kind,
+      status: "completed",
+      _meta: {
+        codex: { subagent: { threadId: "worker", path: "/root/reviewer", activity: kind } },
+      },
+    });
+    const events = [activity("started"), activity("completed")];
+    const jsonrpcCall = vi.fn(async (method: string) =>
+      method === "camber/conversation/readSubagent"
+        ? {
+            updates: [
+              {
+                sessionUpdate: "agent_message_chunk",
+                messageId: "a",
+                content: { type: "text", text: "First child reply" },
+              },
+              ...(sendPrompt.mock.calls.length
+                ? [
+                    {
+                      sessionUpdate: "agent_message_chunk",
+                      messageId: "b",
+                      _meta: { "camber/codexTurnId": "second" },
+                      content: { type: "text", text: "Second child reply" },
+                    },
+                  ]
+                : []),
+            ],
+          }
+        : {},
+    );
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    const view = render(Harness, {
+      props: {
+        workspace: { layoutKey },
+        splitsCache,
+        rows: [{ id: "other", workspacePath: "/workspace", title: "Other conversation" }],
+        sendPrompt,
+        events,
+      },
+    });
+    const home = screen.getByRole("tab", { name: "Workspace home" });
+    await fireEvent.click(home);
+    const disclosure = await screen.findByRole("button", {
+      name: "1 subagent for Other conversation",
+    });
+    await fireEvent.click(disclosure);
+    const button = await screen.findByRole("button", { name: "reviewer" });
+    await fireEvent.click(button, { metaKey: true });
+    expect(home).toHaveAttribute("aria-selected", "true");
+    const tab = await screen.findByRole("tab", { name: "reviewer" });
+    expect(tab).toHaveAttribute("aria-selected", "false");
+    expect(jsonrpcCall).not.toHaveBeenCalledWith(
+      "camber/conversation/readSubagent",
+      expect.anything(),
+    );
+    await fireEvent.click(button);
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("First child reply")).toBeVisible();
+    expect(jsonrpcCall).toHaveBeenCalledWith("camber/conversation/readSubagent", {
+      conversationId: "other",
+      threadId: "worker",
+    });
+    expect(screen.queryByRole("list", { name: "Subagent activity" })).toBeNull();
+    const input = screen.getByRole("textbox", { name: "Follow up with reviewer" });
+    await fireEvent.click(screen.getByRole("button", { name: "Ask for task summary" }));
+    expect((input as HTMLTextAreaElement).value).toContain("original assignment");
+    expect(sendPrompt).not.toHaveBeenCalled();
+    await fireEvent.input(input, { target: { value: "Check the second case." } });
+    await fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(sendPrompt).not.toHaveBeenCalled();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(sendPrompt).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /existing Codex subagent "\/root\/reviewer" .*worker.*\n\nCheck the second case\.$/,
+      ),
+    );
+    await waitFor(() => expect(input).toHaveValue(""));
+    await view.rerender({
+      events: [
+        ...events,
+        {
+          eventKind: "user_message",
+          messageId: "p",
+          content: [{ type: "text", text: sendPrompt.mock.calls[0]![0] }],
+        },
+        activity("interacted"),
+        activity("completed", "subagent-completed-second"),
+      ],
+    });
+    const secondReply = await screen.findByText("Second child reply");
+    const followUp = await screen.findByText("Check the second case.");
+    expect(
+      followUp.compareDocumentPosition(secondReply) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ask for task summary" })).toBeVisible();
+    const tabs = Object.values(splitsCache.get(layoutKey)!.descriptors).filter(
+      (d) => d.kind === "subagent-chat",
+    );
+    expect(tabs).toEqual([
+      {
+        kind: "subagent-chat",
+        conversationId: "other",
+        subagentKey: "codex:worker",
+        title: "reviewer",
+      },
+    ]);
+  });
+
   it("shows the delegated Claude input and queues a follow-up through the busy parent", async () => {
     const enqueuePrompt = vi.fn();
     render(Harness, {
