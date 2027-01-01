@@ -19,20 +19,28 @@ export function getToolIcon(tool: ToolCall, iconPath?: string): IconName | IconP
   if (isMcpToolCall(tool)) return "mcp";
   if (isSkillToolCall(tool)) return "skills";
 
-  const path = getToolPath(tool);
+  const icon = getToolKindIcon(tool.kind);
+  if (icon === "file") {
+    const path = getToolPath(tool);
+    if (path) return { type: "file", name: iconPath ?? path };
+  }
+  if (tool.kind === "switch_mode") return modeToIcon(tool.rawInput);
+  return icon;
+}
 
-  switch (tool.kind) {
+export function getToolKindIcon(kind?: string): IconName {
+  switch (kind) {
     case "read":
     case "delete":
     case "move":
     case "edit":
-      return path ? { type: "file", name: iconPath ?? path } : "file";
+      return "file";
     case "search":
       return "search";
     case "execute":
       return "terminal";
     case "switch_mode":
-      return modeToIcon(tool.rawInput);
+      return "code";
     case "fetch":
       return "web";
     case "think":

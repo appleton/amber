@@ -1,3 +1,4 @@
+import type { ConversationPreviewTool } from "@camber/helperapi/schemas";
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { getHostScope } from "../../hostScope";
@@ -21,7 +22,7 @@ function previewText(text: string, active: boolean) {
 // refresh just the active conversations, even if their tabs have been closed.
 export function workspacePreviews(targets: () => PreviewTarget[]) {
   const { api } = getHostScope();
-  const previews = new SvelteMap<string, string>();
+  const previews = new SvelteMap<string, { text: string; tools?: ConversationPreviewTool[] }>();
   const settled = new Map<string, number>();
   // Token and tool updates can cause the tree to be rebuilt. Restart only
   // when the set of conversations or their activity actually changes.
@@ -53,7 +54,10 @@ export function workspacePreviews(targets: () => PreviewTarget[]) {
           });
           if (disposed || !result?.previews) return;
           for (const { id, active, updated } of batch) {
-            previews.set(id, previewText(result.previews[id] ?? "", active));
+            previews.set(id, {
+              text: previewText(result.previews[id] ?? "", active),
+              tools: active ? result.tools?.[id] : undefined,
+            });
             if (!active) settled.set(id, updated);
           }
         } catch {

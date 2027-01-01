@@ -1548,6 +1548,55 @@ describe("Workspace conversation rows", () => {
     expect(read).toHaveBeenLastCalledWith({ conversationIds: ["busy"] });
   });
 
+  it("moves recent tools through the live preview until reply text resumes", async () => {
+    const first = { toolCallId: "a", title: "Read /repo/main.go", kind: "read" };
+    const read = vi
+      .spyOn(helper, "camberConversationReadPreviews")
+      .mockResolvedValueOnce({
+        previews: { busy: "Read /repo/main.go" },
+        tools: { busy: [{ ...first, status: "in_progress" }] },
+      })
+      .mockResolvedValueOnce({
+        previews: { busy: "Run tests" },
+        tools: {
+          busy: [
+            {
+              toolCallId: "b",
+              title: "/bin/zsh -lc 'cd /repo && CI=1 pnpm test'",
+              kind: "execute",
+              status: "failed",
+            },
+            { ...first, status: "completed" },
+          ],
+        },
+      })
+      .mockResolvedValue({ previews: { busy: "I found the failure." } });
+    onTestFinished(() => read.mockRestore());
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("busy", "/repo", {
+            liveStatus: { working: true, waitingForUser: false, unread: false },
+          }),
+        ],
+      },
+    });
+    const calls = within(await screen.findByRole("list", { name: "Recent tool calls" }));
+    const initial = calls.getByRole("listitem");
+    expect(initial).toHaveTextContent("Read ./main.go");
+    expect(initial).toHaveTextContent("in progress");
+    await calls.findByText("pnpm test", {}, { timeout: 2500 });
+    const items = calls.getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("failed");
+    expect(items[1]).toBe(initial);
+    expect(initial).toHaveTextContent("completed");
+    expect(await screen.findByText("I found the failure.", {}, { timeout: 2500 })).toBeVisible();
+    expect(initial).not.toBeInTheDocument();
+  });
+
   it("shows each conversation’s activity on its own row", () => {
     render(Harness, {
       props: {

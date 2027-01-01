@@ -46,6 +46,7 @@
   import ConversationTime from "../sidebar/ConversationTime.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import { workspacePreviews } from "./workspacePreviews.svelte";
+  import WorkspaceToolPreview from "./WorkspaceToolPreview.svelte";
   import WorkspaceGitSummary from "./WorkspaceGitSummary.svelte";
   import {
     effortDisplayName,
@@ -482,15 +483,22 @@
               <span class="shrink-0 truncate">{model.effort}</span>
             {/if}
           </span>
-          {#if row.working || row.waitingForUser}
+          {#if node.item.active && preview?.tools?.length}
+            <WorkspaceToolPreview
+              tools={preview.tools}
+              {path}
+              {name}
+              homeDirectory={$appState.homeDirectory}
+            />
+          {:else if node.item.active}
             <span
-              class="text-psx-foreground-secondary flex h-7 flex-col justify-end overflow-hidden"
+              class="text-psx-foreground-secondary my-[3px] flex h-7 flex-col justify-end overflow-hidden"
             >
-              <span class="min-h-7 shrink-0 [overflow-wrap:anywhere]">{preview ?? ""}</span>
+              <span class="min-h-7 shrink-0 [overflow-wrap:anywhere]">{preview?.text ?? ""}</span>
             </span>
           {:else if session.sessionId}
             <span class="text-psx-foreground-secondary line-clamp-2 h-7 [overflow-wrap:anywhere]"
-              >{preview ?? ""}</span
+              >{preview?.text ?? ""}</span
             >
           {/if}
           {#if count}
