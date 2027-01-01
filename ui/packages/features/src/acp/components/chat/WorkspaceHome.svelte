@@ -45,6 +45,7 @@
   import ConversationRow from "../sidebar/ConversationRow.svelte";
   import ConversationTime from "../sidebar/ConversationTime.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
+  import { workspacePreviews } from "./workspacePreviews.svelte";
   import WorkspaceGitSummary from "./WorkspaceGitSummary.svelte";
   import {
     effortDisplayName,
@@ -129,6 +130,11 @@
   });
 
   const roots = $derived(conversationTree(rows));
+  const previews = workspacePreviews(() =>
+    roots.flatMap(({ item: { session, active, time } }) =>
+      session.sessionId || active ? [{ id: session.id, active, updated: active ? 0 : time }] : [],
+    ),
+  );
 
   // Saved summaries also cover unopened conversations and older history pages.
   // Overlay loaded events by provider key so live updates never add a second row.
@@ -373,6 +379,7 @@
         {@const agentName = workspace.sidebar.getAgentName(session.agentServer)}
         {#snippet subtitle()}
           {@const model = conversationModel(session)}
+          {@const preview = previews.get(session.id)}
           <span class="flex min-w-0 items-center gap-1 overflow-hidden">
             <RegistryAgentIcon
               iconUrl={workspace.sidebar.getAgentIconUrl(session.agentServer)}
@@ -386,6 +393,17 @@
               <span class="shrink-0 truncate">{model.effort}</span>
             {/if}
           </span>
+          {#if row.working || row.waitingForUser}
+            <span
+              class="text-psx-foreground-secondary flex h-7 flex-col justify-end overflow-hidden"
+            >
+              <span class="min-h-7 shrink-0 [overflow-wrap:anywhere]">{preview ?? ""}</span>
+            </span>
+          {:else if session.sessionId}
+            <span class="text-psx-foreground-secondary line-clamp-2 h-7 [overflow-wrap:anywhere]"
+              >{preview ?? ""}</span
+            >
+          {/if}
           {#if count}
             <button
               type="button"

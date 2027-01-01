@@ -1,4 +1,4 @@
-import * as api from "@camber/helperapi";
+import * as helper from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick, type ComponentProps } from "svelte";
 import { get } from "svelte/store";
@@ -121,7 +121,7 @@ function remoteModel(localProjects: ACPNavProject[] = []) {
 it("keeps a new workspace first among siblings and only polls Git after checkout", async () => {
   // Leave the initial poll in flight while the checkout finishes.
   const statuses = vi
-    .spyOn(api, "camberGithubWorktreeStatuses")
+    .spyOn(helper, "camberGithubWorktreeStatuses")
     .mockReturnValue(new Promise(() => {}));
   try {
     const projects = [
@@ -1428,6 +1428,46 @@ describe("Workspace conversation rows", () => {
     repo!.setDraftPromptPresence("a", false);
     expect(await home.findByRole("time")).toBeVisible();
     await waitFor(() => expect(screen.queryByLabelText("Unsent draft")).toBeNull());
+  });
+
+  it("previews closed conversations, refreshing only active rows until the turn settles", async () => {
+    const read = vi
+      .spyOn(helper, "camberConversationReadPreviews")
+      .mockResolvedValueOnce({
+        previews: {
+          idle: "**Most recent reply**\n\n## See [details](https://example.org)",
+          busy: "Running\n  tests",
+        },
+      })
+      .mockResolvedValueOnce({ previews: { busy: "Testing the second case" } })
+      .mockResolvedValue({ previews: { busy: "Both tests passed" } });
+    onTestFinished(() => read.mockRestore());
+    let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
+    const idle = conv("idle", "/repo", { age: 2 });
+    const busy = conv("busy", "/repo", {
+      liveStatus: { working: true, waitingForUser: false, unread: false },
+    });
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [idle, busy],
+        onConversationRepo: (value) => (repo = value),
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const reply = await home.findByText("Most recent reply See details");
+    expect(reply.textContent).toBe("Most recent reply See details");
+    expect(home.getByText("Running tests").textContent).toBe("Running tests");
+    expect(await home.findByText("Testing the second case", {}, { timeout: 2500 })).toBeVisible();
+    expect(read).toHaveBeenLastCalledWith({ conversationIds: ["busy"] });
+    repo!.replaceConversations([
+      idle,
+      { ...busy, liveStatus: undefined, lastTurnEndedAt: "2026-07-29T12:05:00Z" },
+    ]);
+    expect(await home.findByText("Both tests passed")).toBeVisible();
+    expect(reply).toBeVisible();
+    expect(read).toHaveBeenLastCalledWith({ conversationIds: ["busy"] });
   });
 
   it("shows each conversation’s activity on its own row", () => {
