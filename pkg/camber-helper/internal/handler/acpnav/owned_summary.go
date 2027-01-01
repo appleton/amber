@@ -262,13 +262,13 @@ type ownedProjectionFrame struct {
 }
 
 type ownedProjectionUpdate struct {
-	SessionUpdate, ToolCallID, MessageID string
-	CurrentModeID                        string
-	Title, Kind                          *string
-	RawInput                             json.RawMessage
-	Meta                                 json.RawMessage `json:"_meta"`
-	Locations                            *[]struct{ Path string }
-	Content                              json.RawMessage
+	SessionUpdate, ToolCallID, MessageID, Status string
+	CurrentModeID                                string
+	Title, Kind                                  *string
+	RawInput                                     json.RawMessage
+	Meta                                         json.RawMessage `json:"_meta"`
+	Locations                                    *[]struct{ Path string }
+	Content                                      json.RawMessage
 }
 
 func (t *OwnedTx) projectOwnedFrame(c ownedProjectionConversation, seq int64, raw json.RawMessage, result *methods.ConversationSummaryChanged) error {
@@ -399,6 +399,15 @@ func (t *OwnedTx) projectInlineTitle(c ownedProjectionConversation, update *owne
 
 type ownedToolSummary struct {
 	Kind, Title, LocationPath, DiffPath, InputPath, Command, ToolName string
+	Subagent                                                          *ownedSubagent `json:",omitempty"`
+}
+
+// Keep task prompts, tool output and transcripts out of navigation snapshots.
+type ownedSubagent struct {
+	Key       string `json:"key"`
+	ParentKey string `json:"parentKey,omitempty"`
+	Title     string `json:"title"`
+	Status    string `json:"status,omitempty"`
 }
 
 type ownedEditedFile struct {
@@ -468,20 +477,70 @@ func (tool *ownedToolSummary) merge(update ownedProjectionUpdate) {
 			}
 		}
 	}
+	var input map[string]any
 	if update.RawInput != nil {
-		var input map[string]any
 		_ = json.Unmarshal(update.RawInput, &input)
 		tool.InputPath = ownedInputPath(input)
 		tool.Command = limitOwnedText(ownedInputCommand(update.RawInput, input), 72)
 	}
+	var meta map[string]any
 	if update.Meta != nil {
-		var meta map[string]any
 		if json.Unmarshal(update.Meta, &meta) == nil {
 			claude, _ := meta["claudeCode"].(map[string]any)
 			if name := firstOwnedString(meta["tool_name"], claude["toolName"]); name != "" {
 				tool.ToolName = strings.ToLower(name)
 			}
 		}
+	}
+	if meta != nil || tool.Subagent != nil {
+		tool.mergeSubagent(update, meta, input)
+	}
+}
+
+func (tool *ownedToolSummary) mergeSubagent(update ownedProjectionUpdate, meta, input map[string]any) {
+	claude, _ := meta["claudeCode"].(map[string]any)
+	codex, _ := meta["codex"].(map[string]any)
+	activity, _ := codex["subagent"].(map[string]any)
+	collab, _ := codex["collaboration"].(map[string]any)
+	var agent ownedSubagent
+	if tool.Subagent != nil {
+		agent = *tool.Subagent
+	}
+	switch {
+	case claude["subagent"] == true || strings.HasPrefix(agent.Key, "claude:"):
+		// Claude can deliver description, parent link and completion in separate patches.
+		agent.Key = "claude:" + update.ToolCallID
+		if parent := firstOwnedString(claude["parentToolUseId"]); parent != "" {
+			agent.ParentKey = "claude:" + parent
+		}
+		agent.Title = firstOwnedString(input["description"], agent.Title, input["subagent_type"], tool.Title)
+		agent.Status = firstOwnedString(update.Status, agent.Status)
+	case firstOwnedString(activity["threadId"]) != "":
+		// Codex emits a distinct tool for each activity on the same child thread.
+		agent.Key = "codex:" + firstOwnedString(activity["threadId"])
+		if name := firstOwnedString(activity["path"]); name != "" {
+			agent.Title = path.Base(name)
+		}
+		switch activity["activity"] {
+		case "started", "interacted":
+			agent.Status = "running"
+		case "completed", "interrupted":
+			agent.Status = firstOwnedString(activity["activity"])
+		}
+	case collab["tool"] == "spawnAgent":
+		receivers, _ := collab["receiverThreadIds"].([]any)
+		id := firstOwnedString(receivers...)
+		if id == "" {
+			return
+		}
+		agent.Key = "codex:" + id
+		agent.Title = "Subagent"
+	default:
+		return
+	}
+	agent.Title = limitOwnedText(firstOwnedString(agent.Title, "Subagent"), 120)
+	if tool.Subagent == nil || *tool.Subagent != agent {
+		tool.Subagent = &agent
 	}
 }
 
@@ -589,6 +648,11 @@ func (t *OwnedTx) replaceToolItems(leg, id string, seq int64, tool ownedToolSumm
 		_, err := t.tx.ExecContext(t.ctx, `INSERT INTO owned_tool_items(conversation_id,leg_id,tool_id,category,display_key,first_seq) VALUES (?,?,?,?,?,?)`, t.id, leg, id, category, strings.ToLower(key), seq)
 		return err
 	}
+	if tool.Subagent != nil {
+		if err := insert("subagent", tool.Subagent.Key); err != nil {
+			return err
+		}
+	}
 	if label := tool.processLabel(); label != "" {
 		if err := insert("process", label); err != nil {
 			return err
@@ -605,6 +669,7 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
  SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='process' AND latest=1 ORDER BY first_seq DESC LIMIT 3)
  UNION ALL SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='explored' AND latest=1 ORDER BY first_seq DESC LIMIT 4)
  UNION ALL SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='edited' AND latest=1 ORDER BY first_seq DESC LIMIT 4)
+ UNION ALL SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='subagent' AND latest=1 ORDER BY first_seq DESC LIMIT 128)
  )
  SELECT v.category,t.detail FROM visible v JOIN owned_summary_tools t USING(conversation_id,leg_id,tool_id)
  ORDER BY v.first_seq DESC`, t.id)
@@ -614,6 +679,7 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
 	defer rows.Close()
 	processes, explored := []string{}, []string{}
 	edited := []ownedEditedFile{}
+	agents := []ownedSubagent{}
 	for rows.Next() {
 		var category string
 		var raw []byte
@@ -623,6 +689,12 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
 		}
 		if err := json.Unmarshal(raw, &tool); err != nil {
 			return err
+		}
+		if category == "subagent" {
+			if tool.Subagent != nil && tool.Subagent.Key != "codex:"+c.session {
+				agents = append(agents, *tool.Subagent)
+			}
+			continue
 		}
 		if category == "process" {
 			processes = append(processes, tool.processLabel())
@@ -653,6 +725,9 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
 		metadata = map[string]json.RawMessage{}
 	}
 	patch := map[string]any{"processes": processes, "explored": explored, "edited": edited}
+	if len(agents) > 0 || metadata["subagents"] != nil {
+		patch["subagents"] = agents
+	}
 	changed := false
 	for key, value := range patch {
 		raw, err := json.Marshal(value)
