@@ -363,9 +363,13 @@ describe("DesktopPanel integration", () => {
 
   it("keeps the remote workspace when immediately archiving its last open chat", async () => {
     const { remotePath, remote, repositories, linkedProject } = await renderLinkedProjects();
-    const chat = linkedProject.getByRole("button", { name: "Build discussion" });
-    await fireEvent.click(chat);
+    await fireEvent.click(linkedProject.getByRole("button", { name: "build/branch on Build Mac" }));
     await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+    await openHome();
+    const chat = within(screen.getByRole("region", { name: "Workspace home" })).getByText(
+      "Build discussion",
+    );
+    remote.acpRepo.createSession.mockClear();
     remote.acpConversationRepo.archiveSession.mockResolvedValueOnce(["same-chat-id"]);
     await fireEvent(
       chat,
@@ -374,12 +378,21 @@ describe("DesktopPanel integration", () => {
 
     await waitFor(() => expect(remote.acpConversationRepo.archiveSession).toHaveBeenCalledOnce());
     expect(repositories.acpConversationRepo.archiveSession).not.toHaveBeenCalled();
+    expect(remote.acpConversationRepo.archiveSession).toHaveBeenCalledWith(
+      remotePath,
+      expect.any(String),
+      "poolside",
+      "same-chat-id",
+    );
     expect(remote.acpRepo.createSession).toHaveBeenCalledWith(
       remotePath,
       "poolside",
       expect.any(String),
     );
-    expect(activePromptKey()).toHaveTextContent(/^\["build","conversation:/);
+    expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("marks a visible remote conversation read when the window regains focus", async () => {
@@ -4090,95 +4103,100 @@ Workspace: \`/tmp/project-a\`
     );
   });
 
-  it.each(["archive", "delete"])("returns to the previously viewed tab on %s", async (action) => {
-    const path = "/tmp/project-b";
-    const repositories = new TestRepositories({
-      projects: [project("/tmp/project-a"), project(path)],
-      conversations: [
-        conversationSummary("first", path, "First chat"),
-        conversationSummary("second", path, "Second chat"),
-        conversationSummary("third", path, "Third chat"),
-      ],
-    });
-    await renderDesktopPanel({
-      repositories,
-      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
-    });
-    for (const title of ["First chat", "Second chat", "Third chat", "First chat", "Third chat"]) {
-      await fireEvent.click(
-        await screen.findByRole("button", { name: new RegExp(`^${title} - `) }),
-      );
-    }
-    repositories.acpRepo.createSession.mockClear();
-    if (action === "archive") {
-      await archiveConversationViaContextMenu("Third chat");
-    } else {
-      await deleteConversationViaContextMenu("Third chat");
-      expect(repositories.acpConversationRepo.deleteConversation).toHaveBeenCalledWith(
-        "third",
-        "third",
-        "poolside",
-      );
-    }
-
-    expect(screen.queryByRole("tab", { name: "Third chat" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "First chat" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("tab", { name: "Second chat" })).toBeInTheDocument();
-    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
-    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
-    await tick();
-    expect(screen.queryByRole("tab", { name: "Third chat" })).toBeNull();
-  });
-
-  it.each(["delete", "close"])(
-    "opens a draft in the same workspace on last-tab %s",
+  it.each(["archive", "delete"])(
+    "keeps Home selected and the other chats open on %s",
     async (action) => {
       const path = "/tmp/project-b";
       const repositories = new TestRepositories({
-        projects: [project("/tmp/project-a"), project(path)],
+        projects: [project("/tmp/project-a"), project(path, { branch: "demo-branch" })],
         conversations: [
-          conversationSummary("current", path, "Current chat"),
-          conversationSummary("unopened", path, "Unopened chat"),
+          conversationSummary("first", path, "First chat"),
+          conversationSummary("second", path, "Second chat"),
+          conversationSummary("third", path, "Third chat"),
         ],
       });
       await renderDesktopPanel({
         repositories,
         initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
       });
-      await fireEvent.click(await screen.findByText("Current chat"));
+      await openHome("demo-branch");
+      for (const title of ["First chat", "Second chat", "Third chat"]) {
+        await selectHomeConversation(title);
+      }
       repositories.acpRepo.createSession.mockClear();
-      if (action === "delete") await deleteConversationViaContextMenu("Current chat");
-      else await fireEvent.click(screen.getByRole("button", { name: "Close Current chat" }));
-
-      await waitFor(() =>
-        expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-          path,
+      if (action === "archive") {
+        await archiveConversationViaContextMenu("Third chat");
+      } else {
+        await deleteConversationViaContextMenu("Third chat");
+        expect(repositories.acpConversationRepo.deleteConversation).toHaveBeenCalledWith(
+          "third",
+          "third",
           "poolside",
-          expect.any(String),
-        ),
-      );
-      expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+        );
+      }
+
+      expect(screen.queryByRole("tab", { name: "Third chat" })).toBeNull();
+      expect(screen.getByRole("tab", { name: "First chat" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Workspace home" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      expect(screen.queryByRole("tab", { name: "Unopened chat" })).toBeNull();
-      expect(repositories.acpConversationRepo.archiveSession).not.toHaveBeenCalled();
-      if (action === "close") {
-        expect(repositories.acpConversationRepo.deleteConversation).not.toHaveBeenCalled();
-        window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
-        await tick();
-        expect(screen.getByRole("tab", { name: "Current chat" })).toHaveAttribute(
-          "aria-selected",
-          "true",
-        );
-      }
+      expect(screen.getByRole("tab", { name: "Second chat" })).toBeInTheDocument();
+      expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+      window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+      await tick();
+      expect(screen.queryByRole("tab", { name: "Third chat" })).toBeNull();
     },
   );
 
-  it("opens a draft in the same worktree when archiving its last open chat", async () => {
+  it.each(["delete", "close"])("stays in the same workspace on last-tab %s", async (action) => {
+    const path = "/tmp/project-b";
+    const repositories = new TestRepositories({
+      projects: [project("/tmp/project-a"), project(path, { branch: "demo-branch" })],
+      conversations: [
+        conversationSummary("current", path, "Current chat"),
+        conversationSummary("unopened", path, "Unopened chat"),
+      ],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+    });
+    await openHome("demo-branch");
+    await selectHomeConversation("Current chat");
+    repositories.acpRepo.createSession.mockClear();
+    if (action === "delete") await deleteConversationViaContextMenu("Current chat");
+    else await fireEvent.click(screen.getByRole("button", { name: "Close Current chat" }));
+
+    await tick();
+    if (action === "delete") {
+      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
+        path,
+        "poolside",
+        expect.any(String),
+      );
+    } else {
+      expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+    }
+    expect(
+      screen.getByRole("tab", {
+        name: action === "delete" ? "New conversation" : "Workspace home",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Unopened chat" })).toBeNull();
+    expect(repositories.acpConversationRepo.archiveSession).not.toHaveBeenCalled();
+    if (action === "close") {
+      expect(repositories.acpConversationRepo.deleteConversation).not.toHaveBeenCalled();
+      window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
+      await tick();
+      expect(screen.getByRole("tab", { name: "Current chat" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    }
+  });
+
+  it("stays in the same worktree when archiving its last open chat", async () => {
     const currentSession = conversationSummary(
       "s-current",
       "/tmp/project-a/worktree",
@@ -4220,6 +4238,10 @@ Workspace: \`/tmp/project-a\`
         "/tmp/project-a/worktree",
         "poolside",
         expect.any(String),
+      );
+      expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+        "aria-selected",
+        "true",
       );
       expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
 
@@ -4308,7 +4330,7 @@ Workspace: \`/tmp/project-a\`
     vi.useFakeTimers();
     try {
       await beginArchiveConversationViaContextMenu("Conversation to restore");
-      expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+      expect(screen.getByRole("tab", { name: "Workspace home" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -4342,9 +4364,9 @@ Workspace: \`/tmp/project-a\`
       repositories,
       initialState: state({ assistantHost: "desktop", defaultCwd: path }),
     });
-    await fireEvent.click(await screen.findByText("Current chat"));
+    await selectHomeConversation("Current chat");
     await beginArchiveConversationViaContextMenu("Current chat");
-    await fireEvent.click(screen.getByText("Other chat"));
+    await selectHomeConversation("Other chat");
     await fireEvent.click(screen.getByRole("button", { name: "Cancel archiving conversation..." }));
     await tick();
 
@@ -4387,7 +4409,7 @@ Workspace: \`/tmp/project-a\`
     });
   });
 
-  it("returns to an open draft when archiving the only saved conversation", async () => {
+  it("leaves the draft available from Home when archiving the only saved conversation", async () => {
     const currentSession = conversationSummary(
       "s-current",
       "/tmp/project-a",
@@ -4414,7 +4436,7 @@ Workspace: \`/tmp/project-a\`
       "poolside",
       "s-current",
     );
-    expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Workspace home" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -5398,6 +5420,7 @@ async function openProjectContextMenu(projectName: string, itemLabel: string) {
 }
 
 async function deleteConversationViaContextMenu(title: string) {
+  await openHome();
   const row = screen.getByRole("button", { name: new RegExp(`^${escapeRegExp(title)} - `) });
   await selectFromNativeContextMenu(row, "Delete Conversation...");
   await fireEvent.click(await screen.findByRole("button", { name: "Delete Conversation" }));

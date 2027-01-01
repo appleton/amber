@@ -270,6 +270,7 @@
               active={row.key === activeWorkspaceKey}
               shortcutHint={workspaceShortcutHint?.(row.key)}
               onOpenWorkspace={() => onOpenWorkspace(worktree.path)}
+              onNewConversation={() => sidebar.newConversation(worktree.path)}
               onRemoveWorktree={() => onRemoveWorktree(worktree.path)}
               oncontextmenu={(event) => onWorktreeContextMenu(worktree, event)}
               sessions={sessionsFor(worktree.path)}

@@ -445,7 +445,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(controller.allTabIds).not.toContain(third);
   });
 
-  it("reopens a closed draft in the blank tab that replaced it", async () => {
+  it("reopens a closed draft in a blank tab opened from Home", async () => {
     const splitsCache = new DesktopSplitsCache();
     const onActiveConversationIdChange = vi.fn();
     const onNewWorkspaceDraft = vi.fn();
@@ -460,13 +460,14 @@ describe("DesktopSplitsPane subagent tabs", () => {
       },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Close New conversation" }));
-    await waitFor(() => expect(onNewWorkspaceDraft).toHaveBeenCalledOnce());
+    await tick();
+    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
     await view.rerender({ activeConversationId: "blank" });
     const entry = splitsCache.get("conversation-test")!;
-    const [replacement] = entry.mainController.allTabIds;
+    const [home, replacement] = entry.mainController.allTabIds;
     window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab"));
     await waitFor(() => expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("saved"));
-    expect(entry.mainController.allTabIds).toEqual([replacement]);
+    expect(entry.mainController.allTabIds).toEqual([home, replacement]);
     expect(entry.descriptors[replacement!]).toEqual({ kind: "chat", conversationId: "saved" });
   });
 

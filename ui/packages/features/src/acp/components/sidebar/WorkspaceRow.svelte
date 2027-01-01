@@ -30,6 +30,7 @@
     sessions: ACPConversationSummary[];
     showHost?: boolean;
     onOpenWorkspace: () => void;
+    onNewConversation: () => void;
     onRemoveWorktree: () => void;
     oncontextmenu: (event: MouseEvent) => void;
   }
@@ -42,6 +43,7 @@
     sessions,
     showHost = false,
     onOpenWorkspace,
+    onNewConversation,
     onRemoveWorktree,
     oncontextmenu,
   }: Props = $props();

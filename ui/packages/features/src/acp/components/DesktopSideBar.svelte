@@ -2397,7 +2397,11 @@
     sidebar.closeConversationPreview();
     const selectionStart = prefix && branch.startsWith(prefix) ? prefix.length : 0;
     if (rename) {
-      rename({ branch, selectionStart, submit: (name) => renameBranch(path, branch, name, remote?.host.id) });
+      rename({
+        branch,
+        selectionStart,
+        submit: (name) => renameBranch(path, branch, name, remote?.host.id),
+      });
       return;
     }
     sidebar.beginRename(
@@ -2551,7 +2555,8 @@
         icon: "pencil",
         disabled: !canRename,
         callback: () => {
-          if (currentBranch) beginBranchRename(worktree.path, currentBranch, prefix, remote, rename);
+          if (currentBranch)
+            beginBranchRename(worktree.path, currentBranch, prefix, remote, rename);
         },
       },
       { kind: "submenu", name: "Switch Branch", disabled: !canSwitch, items: branches },
@@ -2775,6 +2780,7 @@
         active={workspace.key === activeWorkspaceKey}
         shortcutHint={sidebarShortcutHint(workspace.key)}
         onOpenWorkspace={() => openRemoteWorkspace(workspace)}
+        onNewConversation={() => chooseRemote(workspace)}
         oncontextmenu={(event) => openWorktreeContextMenu(project, event, workspace)}
         onRemoveWorktree={() => handleRemoveWorktree(project.path, workspace)}
         sessions={remoteWorkspaceGroups.get(workspace.key)?.sessions ?? []}

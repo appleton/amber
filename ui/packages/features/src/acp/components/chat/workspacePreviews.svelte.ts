@@ -28,7 +28,7 @@ export function workspacePreviews(targets: () => PreviewTarget[]) {
   // when the set of conversations or their activity actually changes.
   const signature = $derived(JSON.stringify(targets().sort((a, b) => a.id.localeCompare(b.id))));
   $effect(() => {
-    const current: PreviewTarget[] = JSON.parse(signature);
+    const current = JSON.parse(signature) as PreviewTarget[];
     const ids = new Set(current.map((row) => row.id));
     untrack(() => {
       for (const id of previews.keys()) {

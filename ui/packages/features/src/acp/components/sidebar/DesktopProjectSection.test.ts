@@ -130,7 +130,6 @@ describe("DesktopProjectSection", () => {
     expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
 
     expect(screen.queryByRole("button", { name: "Collapse team/feature" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /New conversation in/ })).toBeNull();
     expect(screen.queryByText("Active conversation")).toBeNull();
     expect(screen.getByText("1 conversation")).toBeInTheDocument();
     expect(screen.getByText("0 conversations")).toBeInTheDocument();
@@ -142,6 +141,8 @@ describe("DesktopProjectSection", () => {
       name: "Delete workspace team/feature",
     });
     expect(newConversationButton).toAppearBefore(deleteButton);
+    await fireEvent.click(newConversationButton);
+    expect(sidebar.newConversation).toHaveBeenCalledWith(worktree.path);
 
     await fireEvent.click(deleteButton);
 

@@ -357,7 +357,7 @@
       if (tab?.kind !== "chat") return true;
       if (target && isDesktopChatLayoutKey(target.cacheKey)) return false;
       // The startup placeholder has no session to replace yet.
-      if (!tab.conversationId) return !!controller.pinnedTabId;
+      if (!tab.conversationId) return false;
       // A draft can own a checkout or push in progress before its workspace exists.
       return (
         !workspaceComposer?.federation.workspacePushes.has(tab.conversationId) &&
@@ -448,6 +448,8 @@
           if (!remaining.length) {
             targetEntry.lastChatTab = undefined;
             schedulePersistDesktopLayout();
+            // Home keeps the workspace binding until another chat opens.
+            return activeConversationId;
           } else {
             // Prefer the next chat in the pane the user just closed a tab in.
             // Other splits may also have a selected chat.
@@ -3294,8 +3296,9 @@
     const target = entry;
     if (hostId !== owner || activeConversationId !== id || !target || target.cacheKey !== layoutKey)
       return;
+    if (isDesktopChatLayoutKey(target.cacheKey)) return Promise.resolve(onNewWorkspaceDraft());
     const tab = chatTabFor(target, id);
-    if (!tab) return;
+    if (!tab) return Promise.resolve(onNewWorkspaceDraft());
     // Only ordinary closes belong in Reopen Closed Tab.
     const previous = target.lastClosedTab;
     if (!controllerForTab(target, tab)?.closeTab(tab)) return;
@@ -3303,7 +3306,11 @@
       previous?.descriptor.kind === "chat" && previous.descriptor.conversationId === id
         ? undefined
         : previous;
-    return pendingChatClose?.replacement;
+    // A removed session can no longer anchor Home to this workspace.
+    // Bind a draft here before the session-close event selects the default project.
+    return pendingChatClose?.replacement.then((replacement) =>
+      replacement === id ? onNewWorkspaceDraft() : replacement,
+    );
   }
 
   function closeActiveDesktopTab(): boolean {
@@ -3329,8 +3336,7 @@
     currentEntry.lastClosedTab = undefined;
     if (closedTab.descriptor.kind === "chat") {
       const id = closedTab.descriptor.conversationId;
-      // Closing the final draft opens a blank one. Reuse its slot with the
-      // closed conversation ID so the original prompt is restored too.
+      // Reuse an existing draft slot with the original conversation ID.
       if (chatTabFor(currentEntry, id) || (isDraft(id) && workspaceDraftTab(currentEntry))) {
         openWorkspaceChat(currentEntry, id);
         return true;
@@ -4616,6 +4622,8 @@
   {@const descriptor = descriptors[tabId]}
   {@const focusToken = focusTokenForDesktopTab(surface, paneId, tabId)}
   {@const isSelected = isSelectedDesktopTab(surface, paneId, tabId)}
+  {@const isVisible =
+    isSelected && (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
   <div
     class="desktop-tab-content"
     tabindex="-1"
@@ -4628,10 +4636,9 @@
     data-desktop-tab-content-tab-id={tabId}
   >
     {#if descriptor?.kind === "home"}
-      {#if isSelected}
+      {#if isVisible}
         <WorkspaceHome
-          shortcutsActive={isFocusedDesktopPane(surface, paneId) &&
-            (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
+          shortcutsActive={isFocusedDesktopPane(surface, paneId)}
           name={workspaceName}
           path={terminalWorktreePath}
           openFiles={openWorkspaceFiles}
@@ -4676,8 +4683,7 @@
           {promptMenus}
           {promptFooterLeading}
           activeConversationId={descriptor?.conversationId ?? null}
-          markReadWhenVisible={isSelected &&
-            (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
+          markReadWhenVisible={isVisible}
           onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}
           {onNewConversation}
           {workspaceComposer}
@@ -4690,7 +4696,7 @@
       </PaneProvider>
     {:else if descriptor?.kind === "subagent-chat"}
       <SubagentChatPane
-        active={isSelected}
+        active={isVisible}
         conversationId={descriptor.conversationId}
         subagentKey={descriptor.subagentKey}
       />
