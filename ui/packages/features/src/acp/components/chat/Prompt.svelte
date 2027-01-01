@@ -3,6 +3,8 @@
 </script>
 
 <script lang="ts">
+  import type { Annotations } from "./annotations/createAnnotations.svelte";
+  import AnnotationChipInserter from "./annotations/AnnotationChipInserter.svelte";
   import { getPaneContext } from "./PaneProvider.svelte";
   import type { ContentBlock } from "@agentclientprotocol/sdk";
   import { InfoMessageType } from "@camber/rpc";
@@ -85,6 +87,7 @@
   const shortcutsActive = $derived(pane.shortcutsActive);
 
   interface Props extends ComponentProps<typeof Prompt.Root> {
+    annotations?: Annotations;
     previewingSubmission?: boolean;
     onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
     persistDraftOnInput?: boolean;
@@ -108,6 +111,7 @@
   }
 
   let {
+    annotations,
     previewingSubmission = false,
     onRouteFirstSubmit,
     persistDraftOnInput = !onRouteFirstSubmit,
@@ -161,6 +165,7 @@
   const resolvedSubmitDisabled = $derived(
     Boolean(
       routing ||
+        annotations?.draft.sending ||
         submitDisabled ||
         (remoteAgent
           ? !remoteAgent.id || !onRouteFirstSubmit
@@ -175,7 +180,8 @@
   );
   let promptValue = $state("");
   const mediaSummary = $derived(pastedAttachments?.mediaSummary() ?? "");
-  let hasPromptContent = $derived(promptValue.trim().length > 0 || !!mediaSummary);
+  const annotated = $derived(!!annotations?.draft.items.length);
+  let hasPromptContent = $derived(annotated || promptValue.trim().length > 0 || !!mediaSummary);
   // The phone composer is a single-line pill (see mobile-remote app.css): the
   // field fills the row and the footer shrinks to the compose actions, leaving
   // no room for config controls there. They move to a slim accessory strip
@@ -255,6 +261,20 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  $effect(() => {
+    return annotations?.register({
+      get writable() {
+        return !resolvedDisabled && !previewingSubmission;
+      },
+      get canSend() {
+        return !resolvedSubmitDisabled;
+      },
+      get action() {
+        return isTurnActive ? (steerWithEnter ? "Steer" : "Queue") : "Send";
+      },
+      submit: () => prompt.submit(),
+    });
+  });
   async function sendPrompt(value: string, { sendNow = false } = {}): Promise<void> {
     if (resolvedSubmitDisabled) return;
     // The transcript renders the content blocks. Use attachment names only
@@ -275,28 +295,48 @@
     contextRepo.reset();
     pastedAttachments?.clear();
     onSubmit?.(value);
+    await dispatchPrompt(value, content, sendNow);
+  }
+
+  // Existing sessions return null even after accepting a prompt. The session
+  // signals when its echo and retry path take ownership of the prepared content.
+  async function dispatchPrompt(
+    value: string,
+    content: ContentBlock[],
+    sendNow: boolean,
+    onHandoff?: () => void,
+  ) {
     if (isTurnActive) {
       if (sendNow && chatSession.canSteerPrompt) {
-        await chatSession.steerPrompt(value, content);
+        const outcome = await chatSession.steerPrompt(value, content);
+        if (outcome !== null && outcome !== "failed") onHandoff?.();
         return;
       }
-      chatSession.enqueuePrompt({
-        text: value,
-        content,
-        cwd: activeSessionCwd,
-      });
+      chatSession.enqueuePrompt({ text: value, content, cwd: activeSessionCwd });
+      onHandoff?.();
       if (sendNow) onInterrupt?.();
       return;
     }
-    const newSessionMeta = isClaudeAgent(registry, currentAgentServer)
+    const meta = isClaudeAgent(registry, currentAgentServer)
       ? enableClaudeSessionFeatures()
       : undefined;
-    await chatSession.send(value, undefined, newSessionMeta, activeSessionCwd, content);
+    const args = [value, undefined, meta, activeSessionCwd, content] as const;
+    if (!onHandoff) {
+      await chatSession.send(...args);
+      return;
+    }
+    const created = await chatSession.send(...args, onHandoff);
+    if (created) onHandoff();
   }
 
   function submitValue(value: string, sendNow: boolean) {
     if (routing || resolvedSubmitDisabled) return false;
-    if (!remoteAgent && handleTypedLocalCommand(value)) return;
+    const annotationDraft = annotations?.draft.items.length ? annotations.draft : undefined;
+    const typed = promptValue;
+    // The value becomes the title. The content blocks carry the annotations.
+    const text = annotationDraft ? annotationDraft.format(value) : value;
+    if (annotationDraft) value = annotationDraft.summary(value);
+    else if (!remoteAgent && handleTypedLocalCommand(value)) return;
     if (onRouteFirstSubmit) {
       if (chatSession.hasSession || isTurnActive) {
         routeError = {
@@ -311,7 +351,7 @@
       const attachments = pastedAttachments;
       const submission: FirstPromptSubmission = {
         text: value.trim() ? value : mediaSummary,
-        content: promptContent(value, { supportsEmbeddedContext: true, supportsImages: true }),
+        content: promptContent(text, { supportsEmbeddedContext: true, supportsImages: true }),
         ...(remoteAgent?.id
           ? { agentServer: remoteAgent.id, config: {} }
           : {
@@ -322,17 +362,30 @@
               mode: chatSession.draftModeId,
             }),
       };
+
       routing = true;
       routeError = undefined;
       const route = onRouteFirstSubmit;
       void (async () => {
         try {
-          if ((await route(submission)) === false) return;
-          if (key) draftPrompts.delete(key);
+          if (annotationDraft) {
+            const routed = await annotationDraft.submit(async (acknowledge) => {
+              if ((await route(submission)) === false) return false;
+              acknowledge();
+            });
+            if (!routed) return;
+          } else if ((await route(submission)) === false) return;
+          if (key && (!annotationDraft || draftPrompts.get(key) === typed))
+            draftPrompts.delete(key);
           if (pendingDraftSidebarPreview?.conversationId === id) clearDraftSidebarPreview();
           if (id) conversations.setDraftTitle(id, "");
           // The same tab may already have a live session when the host acknowledges the draft.
-          if (prompt === editor && key === draftKey && id === chatSession.conversationId) {
+          if (
+            (!annotationDraft || promptValue === typed) &&
+            prompt === editor &&
+            key === draftKey &&
+            id === chatSession.conversationId
+          ) {
             clearDraftSidebarPreview();
             editor.clear();
             contextRepo.reset();
@@ -345,6 +398,40 @@
           routing = false;
         }
       })();
+      return false;
+    }
+    if (annotationDraft) {
+      const key = draftKey;
+      const editor = prompt;
+      const content = promptContent(text);
+      const id = chatSession.conversationId;
+      const clearMedia = pastedAttachments?.captureClear();
+      const revision = editorRevision;
+      routeError = undefined;
+      void annotationDraft
+        .submit(
+          (acknowledge) => dispatchPrompt(value, content, sendNow, acknowledge),
+          () => {
+            if (key && draftPrompts.get(key) === typed) draftPrompts.delete(key);
+            if (prompt !== editor || key !== draftKey || id !== chatSession.conversationId) return;
+            clearDraftSidebarPreview();
+            clearMedia?.();
+            if (editorRevision === revision) {
+              editor.clear();
+              contextRepo.reset();
+            }
+            if (id && chatSession.isChat) conversations.setDraftTitle(id, value);
+            if (id)
+              conversations.setDraftPromptPresence(
+                id,
+                !!annotations?.draft.items.length || !!promptValue,
+              );
+            onSubmit?.(value);
+          },
+        )
+        .catch((error) => {
+          routeError = { key, message: extractErrorMessage(error, "Could not send the prompt.") };
+        });
       return false;
     }
     void sendPrompt(value, { sendNow });
@@ -670,7 +757,22 @@
     },
   });
 
+  let hadAnnotations = false;
+  $effect(() => {
+    const draft = annotations?.draft;
+    if (!draft || (!draft.items.length && !hadAnnotations)) return;
+    hadAnnotations = !!draft.items.length;
+    untrack(() => {
+      const id = chatSession.pendingConversationId ?? chatSession.conversationId;
+      if (id)
+        scheduleDraftSidebarPreview(id, draft.summary(promptValue), {
+          updateTitle: !!chatSession.pendingConversationId,
+        });
+    });
+  });
+  let editorRevision = 0;
   function handleDraftPromptChange(value: string): void {
+    editorRevision++;
     promptValue = value;
     if (value && persistDraftOnInput) {
       // Surface a draft in the sidebar as soon as the user starts composing, so
@@ -685,7 +787,9 @@
     submittedDraftId = null;
     const conversationId = draftConversationId ?? chatSession.conversationId;
     if (conversationId && !submitClear && !chatSession.isSending) {
-      scheduleDraftSidebarPreview(conversationId, value, { updateTitle: !!draftConversationId });
+      scheduleDraftSidebarPreview(conversationId, annotations?.draft.summary(value) ?? value, {
+        updateTitle: !!draftConversationId,
+      });
     }
     if (!draftKey) return;
     if (value) {
@@ -717,7 +821,7 @@
 <Prompt.Root
   onInterrupt={shortcutsActive && isTurnActive ? onInterrupt : undefined}
   value={previewingSubmission ? "" : draftPrompt}
-  suggestion={remoteAgent || isTurnActive || resolvedDisabled || mediaSummary
+  suggestion={annotated || remoteAgent || isTurnActive || resolvedDisabled || mediaSummary
     ? null
     : chatSession.promptSuggestion?.text}
   onSuggestionAccepted={() => chatSession.clearPromptSuggestion()}
@@ -729,6 +833,7 @@
   bind:this={prompt}
   {...rest}
 >
+  {#if annotations}<AnnotationChipInserter draft={annotations.draft} edit={annotations.edit} />{/if}
   <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget && !routing} />
   {#if routeError && routeError.key === draftKey}
     <p role="alert" class="text-psx-error-foreground">{routeError.message}</p>

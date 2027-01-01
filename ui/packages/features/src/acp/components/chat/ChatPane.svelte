@@ -3,6 +3,8 @@
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
+  import AnnotationPopover from "./annotations/AnnotationPopover.svelte";
+  import { createAnnotations } from "./annotations/createAnnotations.svelte";
   import Prompt from "./Prompt.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
@@ -929,6 +931,7 @@
     return untrack(() => acp.claimVisibleConversation(conversationId));
   });
 
+  const annotations = createAnnotations({ draftKey: () => promptDraftKey });
   let transcriptContent = $state<HTMLElement>();
   let promptContainer = $state<HTMLElement>();
 
@@ -1613,6 +1616,12 @@
 
   let remoteDisconnected = $derived(Boolean($appState.environment.isRemote && acp.disconnected));
 
+  async function scrollToRow(key: string, offsetPx: number) {
+    // Stop following new messages, which would pull the reader back down.
+    if (scrollEl) scrollManager?.restoreDetached(scrollEl.scrollTop);
+    return (await renderer?.scrollToKey(key, offsetPx)) ?? false;
+  }
+
   function onSubmit() {
     if (draftId) projects.draftWorkspaceProgress?.delete(draftId);
     // A routed submission opens its conversation on the destination. The
@@ -2106,6 +2115,9 @@
         ? `${conversationAreaHeight}px`
         : undefined}
     >
+      {#key annotations.draft}
+        <AnnotationPopover {annotations} root={transcriptContent} {scrollToRow} />
+      {/key}
       <!-- For a fresh draft, the transcript's top auto margin and the composer's
              bottom auto margin split the free pane height around the complete stack.
              When the stack outgrows a short pane, the empty-state scroller's
@@ -2773,6 +2785,7 @@
                   <!-- In editor-panel hosts /new must open a new panel like the header
                        button; elsewhere the prompt swaps the conversation in place. -->
                   <Prompt
+                    {annotations}
                     fileContextAvailable={ownsDraftWorkspace}
                     persistDraftOnInput={ownsDraftWorkspace}
                     previewingSubmission={!!pendingRemotePrompt}

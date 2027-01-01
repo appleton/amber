@@ -3,6 +3,7 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownedSessionFixture } from "../../features/testSupport/ownedSession";
 import { appState } from "../../hostAdapter";
+import AnnotationsHarness from "./annotations/AnnotationsHarness.test.svelte";
 import Prompt from "./Prompt.svelte";
 
 const mocks = vi.hoisted(() => {
@@ -100,6 +101,50 @@ describe("ACP Prompt submission", () => {
     });
   });
 
+  it.each(["send", "queue", "steer", "route", "rejected"])(
+    "includes an annotation exactly once on %s",
+    async (mode) => {
+      const { annotations } = render(AnnotationsHarness, { props: { draftKey: mode } }).component;
+      const draft = annotations.draft;
+      const route = vi.fn().mockResolvedValue(undefined);
+      const active = mode === "queue" || mode === "steer";
+      mocks.chatSession.isPrompting = active;
+      mocks.chatSession.canEnqueuePrompt = active;
+      mocks.chatSession.canSteerPrompt = mode === "steer";
+      if (mode === "steer")
+        appState.update((s) => ({
+          ...s,
+          environment: { ...s.environment, desktopSteerWithEnter: true },
+        }));
+      if (mode === "rejected") mocks.chatSession.send.mockRejectedValueOnce(new Error("blocked"));
+      render(Prompt, {
+        props: {
+          annotations,
+          draftKey: mode,
+          onRouteFirstSubmit: mode === "route" ? route : undefined,
+        },
+      });
+      annotations.select({
+        id: "1",
+        highlightedText: "keep",
+      });
+      await annotations.commit("why?", true);
+      await vi.advanceTimersByTimeAsync(0);
+      const action =
+        mode === "steer"
+          ? mocks.chatSession.steerPrompt
+          : active
+            ? mocks.chatSession.enqueuePrompt
+            : mode === "route"
+              ? route
+              : mocks.chatSession.send;
+      expect(action).toHaveBeenCalledOnce();
+      const first = action.mock.calls[0]![0];
+      expect(typeof first === "string" ? first : first.text).toBe("why?");
+      expect(JSON.stringify(action.mock.calls[0])).toContain(JSON.stringify("> keep\n\nwhy?"));
+      expect(draft.items).toHaveLength(mode === "rejected" ? 1 : 0);
+    },
+  );
   afterEach(() => {
     vi.useRealTimers();
   });

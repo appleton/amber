@@ -124,6 +124,13 @@
     });
   }
 
+  // A deferred submission should not discard media pasted during handoff.
+  export function captureClear() {
+    const submitted = new Set(pastedAttachments.map((item) => item.id));
+    return () => {
+      pastedAttachments = pastedAttachments.filter((item) => !submitted.has(item.id));
+    };
+  }
   export function clear(): void {
     pastedAttachments = [];
   }
