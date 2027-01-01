@@ -5,7 +5,10 @@
   import { setACPConversationStatusContext } from "../../../features/ConversationStatusRepository.svelte";
   import ElicitationPrompt from "./ElicitationPrompt.svelte";
 
+  import type { ComponentProps } from "svelte";
+
   interface Props {
+    questions?: ComponentProps<typeof ElicitationPrompt>["questions"];
     onReady: (repo: ElicitationRepository) => void;
     /**
      * Unmount the prompt while leaving this harness — and so the repository —
@@ -16,7 +19,7 @@
     shortcutsActive?: boolean;
   }
 
-  const { onReady, mounted = true, shortcutsActive = true }: Props = $props();
+  const { questions, onReady, mounted = true, shortcutsActive = true }: Props = $props();
 
   const notificationRepo = setNotificationContext(
     () => {},
@@ -31,6 +34,13 @@
 
 {#if mounted}
   <PaneProvider isActiveConversation isSelected isFocused={shortcutsActive}>
-    <ElicitationPrompt />
+    <div data-acp-composer>
+      <ElicitationPrompt {questions} />
+      {#if questions}
+        <div data-has-prompt-content="true">
+          <div data-editor contenteditable="true">Draft</div>
+        </div>
+      {/if}
+    </div>
   </PaneProvider>
 {/if}

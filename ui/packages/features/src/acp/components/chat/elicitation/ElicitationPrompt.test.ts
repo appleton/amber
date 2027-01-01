@@ -1,8 +1,8 @@
 import type { ACPElicitationParams } from "@camber/helperapi/schemas";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { describe, expect, it } from "vitest";
-import type { ElicitationRepository } from "../../../../elicitation";
+import { describe, expect, it, vi } from "vitest";
+import { FormModel, type ElicitationRepository, type FormSchema } from "../../../../elicitation";
 import Harness from "./ElicitationPrompt.test.svelte";
 
 // The agent question tool's "options + free-text" shape: preset options
@@ -31,6 +31,32 @@ const questionParams = {
 } as unknown as ACPElicitationParams;
 
 describe("ElicitationPrompt", () => {
+  it.each([false, true])(
+    "keeps a drafted steer in the editor when submit is enabled: %s",
+    async (ready) => {
+      const submit = vi.fn();
+      render(Harness, {
+        onReady: vi.fn(),
+        questions: {
+          id: "async",
+          model: new FormModel(questionParams.requestedSchema as FormSchema),
+          draft: ready ? { answer: "Red" } : {},
+          submit,
+          dismiss: vi.fn(),
+        },
+      });
+      const editor = screen.getByText("Draft");
+      const button = await screen.findByRole<HTMLButtonElement>("button", {
+        name: /Submit answers/,
+      });
+      expect(button.disabled).toBe(!ready);
+      expect(
+        await fireEvent.keyDown(editor, { key: "Enter", metaKey: true, cancelable: true }),
+      ).toBe(true);
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
+
   async function setup() {
     let repo: ElicitationRepository | undefined;
     render(Harness, { onReady: (r: ElicitationRepository) => (repo = r) });
@@ -232,6 +258,9 @@ describe("ElicitationPrompt standard-elicitation shapes", () => {
           true,
         );
         await view.rerender({ shortcutsActive: true });
+        const rename = view.container.appendChild(document.createElement("input"));
+        expect(await fireEvent.keyDown(rename, shortcut)).toBe(true);
+        expect(accept).toBeInTheDocument();
         expect(await fireEvent.keyDown(document.body, shortcut)).toBe(false);
       }
 

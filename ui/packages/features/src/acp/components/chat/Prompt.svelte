@@ -826,6 +826,7 @@
   <div
     class="dictation-scope"
     class:prompt-desktop={isDesktop}
+    data-has-prompt-content={hasPromptContent}
     class:dictation-recording={voicePhase === "recording"}
     class:dictation-transcribing={voicePhase === "transcribing"}
   >

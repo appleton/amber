@@ -84,6 +84,19 @@
     // The composer is a sibling of the form, so handle its shortcut here too.
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       if (e.isComposing || e.defaultPrevented || e.altKey || e.shiftKey) return;
+      if (e.target instanceof Element && !formElement?.contains(e.target)) {
+        const editor = e.target.closest("[data-editor]");
+        const composer = formElement?.closest("[data-acp-composer]");
+        if (editor && composer?.contains(editor)) {
+          if (!pending && questions && editor.closest('[data-has-prompt-content="true"]')) return;
+        } else if (
+          e.target.closest(
+            'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+          )
+        ) {
+          return;
+        }
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat)
