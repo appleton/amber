@@ -19,6 +19,7 @@ mod settings;
 mod shell_env;
 mod startup_timing;
 mod system_accent;
+mod system_time;
 mod terminal;
 #[cfg(unix)]
 mod terminal_locale;
@@ -242,6 +243,7 @@ pub fn run() {
                 settings::set_desktop_app_icon_variant,
                 settings::set_desktop_update_channel,
                 system_accent::get_system_accent_colors,
+                system_time::format_conversation_times,
                 window_corners::get_desktop_window_corners,
                 bundle_guard::desktop_bundle_replaced,
                 updater::check_desktop_update,

@@ -2,16 +2,13 @@
   import type { WorkspaceHost } from "../hosts/federatedProjects";
   import { remoteConversationKey } from "./remoteConversations";
   import { onDestroy } from "svelte";
-  import { cubicIn } from "svelte/easing";
-  import { fly } from "svelte/transition";
   import type { ACPConversationSummary } from "../../navTypes";
   import ConversationRow from "./ConversationRow.svelte";
   import {
     getAcpSidebarController,
     type SidebarConversationPreviewTarget,
   } from "./SidebarController.svelte";
-  import { rowExitAnimation } from "./rowExitAnimation.svelte";
-  import { rowExitDurationMs } from "./rowExitTransition";
+  import { rowExit, rowExitAnimation } from "./rowExitAnimation.svelte";
 
   interface Props {
     compact?: boolean;
@@ -79,8 +76,8 @@
   // tears down the wrapper around the row list, which would skip a local
   // transition, while collapsing or unmounting the sidebar still resolves to a
   // zero duration and no animation.
-  function exitDuration(): number {
-    return rowExitDurationMs(isExiting?.() === true);
+  function exiting(): boolean {
+    return isExiting?.() === true;
   }
 
   // Reports real exit outros to the shared animation state so empty-state
@@ -92,7 +89,7 @@
   let exitOutroCounted = false;
 
   function handleOutroStart() {
-    if (exitOutroCounted || isExiting?.() !== true) return;
+    if (exitOutroCounted || !exiting()) return;
     exitOutroCounted = true;
     rowExitAnimation.outroStarted();
   }
@@ -143,7 +140,7 @@
 <div
   bind:this={rowElement}
   role="presentation"
-  out:fly|global={{ x: -32, opacity: 0, duration: exitDuration(), easing: cubicIn }}
+  out:rowExit|global={exiting()}
   onoutrostart={handleOutroStart}
   onoutroend={handleOutroEnd}
   onpointerenter={handlePointerEnter}

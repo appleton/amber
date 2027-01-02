@@ -152,11 +152,37 @@ const listPRsQuery = `query($owner:String!,$name:String!){
   repository(owner:$owner,name:$name){
     pullRequests(first:100, states:[OPEN,MERGED,CLOSED], orderBy:{field:UPDATED_AT,direction:DESC}){
       nodes{
-        number title url state isDraft headRefName reviewDecision updatedAt
+        number title url state isDraft headRefName baseRefName reviewDecision createdAt updatedAt
+        additions deletions
+        author{ login avatarUrl(size:40) }
         comments{ totalCount }
-        commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } }
+        commits(last:1){ nodes{ commit{ statusCheckRollup{
+          state
+          contexts(first:1){
+            checkRunCountsByState{ state count }
+            statusContextCountsByState{ state count }
+          }
+        } } } }
       }
     }
+  }
+}`
+
+const checkContexts = `{
+  pageInfo{ hasNextPage endCursor }
+  nodes{
+    __typename
+    ... on CheckRun{
+      name status conclusion detailsUrl permalink startedAt completedAt
+      checkSuite{ app{ slug } workflowRun{ event workflow{ name } } }
+    }
+    ... on StatusContext{ context state targetUrl }
+  }
+}`
+
+const moreChecksQuery = `query($id:ID!,$after:String!){
+  node(id:$id){
+    ... on StatusCheckRollup{ contexts(first:100,after:$after)` + checkContexts + ` }
   }
 }`
 
@@ -164,17 +190,15 @@ const prDetailQuery = `query($owner:String!,$name:String!,$branch:String!){
   repository(owner:$owner,name:$name){
     pullRequests(first:1, headRefName:$branch, states:[OPEN,MERGED,CLOSED], orderBy:{field:UPDATED_AT,direction:DESC}){
       nodes{
-        number title url state isDraft body headRefName baseRefName updatedAt
+        number title url state isDraft body headRefName baseRefName createdAt updatedAt
         additions deletions changedFiles reviewDecision
-        author{ login }
+        author{ login avatarUrl(size:40) }
         comments(first:50){ totalCount nodes{ author{ login } body url createdAt } }
         reviews(first:50){ nodes{ author{ login } state body url submittedAt } }
         reviewThreads(first:100){ pageInfo{ hasNextPage endCursor } nodes{ comments{ totalCount } } }
-        commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ nodes{
-          __typename
-          ... on CheckRun{ name status conclusion detailsUrl }
-          ... on StatusContext{ context state targetUrl }
-        } } } } } }
+        commits(last:1){ nodes{ commit{ statusCheckRollup{
+          id state contexts(first:100)` + checkContexts + `
+        } } } }
       }
     }
   }
@@ -193,20 +217,43 @@ const prReviewThreadsQuery = `query($owner:String!,$name:String!,$branch:String!
 // --- GraphQL response shapes ---
 
 type gqlCheckContext struct {
-	Typename     string `json:"__typename"`
-	Name         string `json:"name"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
-	DetailsURL   string `json:"detailsUrl"`
+	Typename    string `json:"__typename"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
+	DetailsURL  string `json:"detailsUrl"`
+	Permalink   string `json:"permalink"`
+	StartedAt   string `json:"startedAt"`
+	CompletedAt string `json:"completedAt"`
+	CheckSuite  struct {
+		App struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+		WorkflowRun struct {
+			Event    string `json:"event"`
+			Workflow struct {
+				Name string `json:"name"`
+			} `json:"workflow"`
+		} `json:"workflowRun"`
+	} `json:"checkSuite"`
 	Context      string `json:"context"`
 	ContextState string `json:"state"`
 	TargetURL    string `json:"targetUrl"`
 }
 
+type gqlStateCount struct {
+	State string `json:"state"`
+	Count int    `json:"count"`
+}
+
 type gqlRollup struct {
+	ID       string `json:"id"`
 	State    string `json:"state"`
 	Contexts struct {
-		Nodes []gqlCheckContext `json:"nodes"`
+		CheckRuns []gqlStateCount   `json:"checkRunCountsByState"`
+		Statuses  []gqlStateCount   `json:"statusContextCountsByState"`
+		PageInfo  gqlPageInfo       `json:"pageInfo"`
+		Nodes     []gqlCheckContext `json:"nodes"`
 	} `json:"contexts"`
 }
 
@@ -239,13 +286,15 @@ type gqlPR struct {
 	Body           string `json:"body"`
 	HeadRefName    string `json:"headRefName"`
 	BaseRefName    string `json:"baseRefName"`
+	CreatedAt      string `json:"createdAt"`
 	UpdatedAt      string `json:"updatedAt"`
 	Additions      int    `json:"additions"`
 	Deletions      int    `json:"deletions"`
 	ChangedFiles   int    `json:"changedFiles"`
 	ReviewDecision string `json:"reviewDecision"`
 	Author         struct {
-		Login string `json:"login"`
+		Login     string `json:"login"`
+		AvatarURL string `json:"avatarUrl"`
 	} `json:"author"`
 	Comments struct {
 		TotalCount int `json:"totalCount"`

@@ -25,14 +25,7 @@ export const DESKTOP_OPEN_DIFF_TAB_EVENT = "camber:desktop-open-diff-tab";
  */
 export const DESKTOP_OPEN_CHANGES_VIEW_EVENT = "camber:desktop-open-changes-view";
 
-export type DesktopNewTabKind =
-  | "chat"
-  | "terminal"
-  | "files"
-  | "diff"
-  | "review"
-  | "github"
-  | "changes";
+export type DesktopNewTabKind = "chat" | "terminal" | "files" | "diff" | "review" | "changes";
 
 export interface DesktopNewTabActionAvailability {
   disabled?: boolean;

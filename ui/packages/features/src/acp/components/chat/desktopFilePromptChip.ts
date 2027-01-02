@@ -5,8 +5,12 @@ export interface DesktopFilePromptChipEventDetail {
   hostId?: string;
 }
 
-export function requestDesktopFilePromptChip(path: string, hostId?: string): boolean {
-  return !window.dispatchEvent(
+export function requestDesktopFilePromptChip(
+  path: string,
+  hostId?: string,
+  target: EventTarget = window,
+): boolean {
+  return !target.dispatchEvent(
     new CustomEvent<DesktopFilePromptChipEventDetail>(DESKTOP_FILE_PROMPT_CHIP_EVENT, {
       cancelable: true,
       detail: { path, hostId },
@@ -26,8 +30,9 @@ export interface DesktopImageAttachmentEventDetail {
 export function requestDesktopImageAttachment(
   detail: DesktopImageAttachmentEventDetail,
   hostId?: string,
+  target: EventTarget = window,
 ): boolean {
-  return !window.dispatchEvent(
+  return !target.dispatchEvent(
     new CustomEvent<DesktopImageAttachmentEventDetail>(DESKTOP_IMAGE_ATTACHMENT_EVENT, {
       cancelable: true,
       detail: { ...detail, hostId },
@@ -42,8 +47,11 @@ export interface DesktopVideoAttachmentEventDetail {
   load: () => Promise<Blob>;
 }
 
-export function requestDesktopVideoAttachment(detail: DesktopVideoAttachmentEventDetail): boolean {
-  return !window.dispatchEvent(
+export function requestDesktopVideoAttachment(
+  detail: DesktopVideoAttachmentEventDetail,
+  target: EventTarget = window,
+): boolean {
+  return !target.dispatchEvent(
     new CustomEvent<DesktopVideoAttachmentEventDetail>(DESKTOP_VIDEO_ATTACHMENT_EVENT, {
       cancelable: true,
       detail,

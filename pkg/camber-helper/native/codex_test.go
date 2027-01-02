@@ -18,6 +18,121 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestReadCodexSubagent(t *testing.T) {
+	d, h, ctx := codexFake(t, "history")
+	binary := d.(*codexDriver).binary
+	_, _, err := ReadCodexSubagent(ctx, binary, os.Environ(), "another-parent", "child", "")
+	require.Error(t, err)
+	assert.NotContains(t, h.trace(t), "thread/turns/list")
+	updates, next, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "child", "")
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	assert.Equal(t, "user_message_chunk", updates[0]["sessionUpdate"])
+	require.NotEmpty(t, next)
+	updates, next, err = ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "child", next)
+	require.NoError(t, err)
+	require.Empty(t, next)
+	require.Len(t, updates, 1)
+	assert.Equal(t, "agent_message_chunk", updates[0]["sessionUpdate"])
+	assert.Equal(t, "second", updates[0]["_meta"].(codexObject)["camber/codexTurnId"])
+	assert.Equal(t, "completed", updates[0]["_meta"].(codexObject)["camber/codexTurnStatus"])
+	assert.Equal(t, "prior answer", updates[0]["content"].(codexObject)["text"])
+	log := h.trace(t)
+	assert.Equal(t, 2, strings.Count(log, "thread/turns/list"))
+	for _, method := range []string{"thread/resume", "thread/start", "turn/start", "account/read"} {
+		assert.NotContains(t, log, method)
+	}
+}
+
+func TestReadNestedCodexSubagent(t *testing.T) {
+	d, h, ctx := codexFake(t, "history")
+	binary := d.(*codexDriver).binary
+	for _, id := range []string{"cycle", "foreign", "mismatch"} {
+		_, _, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", id, "")
+		require.Error(t, err)
+	}
+	assert.NotContains(t, h.trace(t), "thread/turns/list")
+	updates, _, err := ReadCodexSubagent(ctx, binary, os.Environ(), "parent", "grandchild", "")
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	assert.Contains(t, h.trace(t), `"threadId":"child"`)
+}
+
+func TestCodexHistoryFragmentsOversizedDiff(t *testing.T) {
+	diff := strings.Repeat("🪵a", 1<<20)
+	raw, err := json.Marshal(codexObject{"type": "fileChange", "id": "large", "changes": []codexObject{{"path": "a.txt", "diff": diff}}})
+	require.NoError(t, err)
+	var joined strings.Builder
+	var skip int
+	for {
+		history := &codexHistoryHost{remaining: historyPageBytes, skip: skip, nextTurnID: "turn", nextTurnStatus: "inProgress"}
+		replay := &codexSession{host: history}
+		err := replay.item(&codexTurn{}, raw, true)
+		require.NotEmpty(t, history.updates)
+		data, marshalErr := json.Marshal(history.updates)
+		require.NoError(t, marshalErr)
+		assert.LessOrEqual(t, len(data), historyPageBytes)
+		for _, item := range history.updates {
+			if skip == 0 {
+				assert.Equal(t, codexObject{"camber/codexTurnStatus": "inProgress"}, item["_meta"])
+			}
+			part, ok := item["historyFragment"].(string)
+			require.True(t, ok)
+			joined.WriteString(part)
+			skip++
+		}
+		if err == nil {
+			assert.Equal(t, true, history.updates[len(history.updates)-1]["final"])
+			break
+		}
+		require.ErrorIs(t, err, errHistoryPageFull)
+		require.Less(t, skip, 10)
+	}
+	var restored struct {
+		RawOutput struct{ Changes []struct{ Diff string } }
+	}
+	require.NoError(t, json.Unmarshal([]byte(joined.String()), &restored))
+	require.Len(t, restored.RawOutput.Changes, 1)
+	assert.Equal(t, diff, restored.RawOutput.Changes[0].Diff)
+}
+
+func TestCodexHistorySendsCommandOutputOnce(t *testing.T) {
+	history := &codexHistoryHost{remaining: 1024}
+	replay := &codexSession{host: history}
+	turn := &codexTurn{}
+	raw := json.RawMessage(`{"type":"commandExecution","id":"tool","command":"ls","exitCode":0,"aggregatedOutput":"large output"}`)
+	require.NoError(t, replay.item(turn, raw, false))
+	require.NoError(t, replay.item(turn, raw, true))
+	require.Len(t, history.updates, 2)
+	encoded, err := json.Marshal(history.updates)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(encoded), "large output"))
+	assert.NotContains(t, history.updates[0], "content")
+	assert.Equal(t, codexToolText("large output"), history.updates[1]["content"])
+	assert.Contains(t, string(encoded), `"exitCode":0`)
+}
+
+func TestCodexHistoryPageResumesInsideTurn(t *testing.T) {
+	first := &codexHistoryHost{remaining: 160, nextTurnID: "one"}
+	replay := &codexSession{host: first}
+	require.NoError(t, replay.chunk("agent_message_chunk", "a", "First"))
+	require.ErrorIs(t, replay.chunk("agent_message_chunk", "b", "Second"), errHistoryPageFull)
+	require.Len(t, first.updates, 1)
+	page, skip, err := parseHistoryCursor("1:provider:next")
+	require.NoError(t, err)
+	assert.Equal(t, "provider:next", page)
+	second := &codexHistoryHost{remaining: 160, skip: skip, nextTurnID: "one"}
+	replay.host = second
+	require.NoError(t, replay.chunk("agent_message_chunk", "a", "First"))
+	require.NoError(t, replay.chunk("agent_message_chunk", "b", "Second"))
+	require.Len(t, second.updates, 1)
+	assert.Equal(t, "b", second.updates[0]["messageId"])
+	assert.NotContains(t, second.updates[0], "_meta")
+	_, _, err = parseHistoryCursor("-1:bad")
+	require.Error(t, err)
+
+}
+
 func TestCodexInitializeProbeAndAuth(t *testing.T) {
 	d, h, ctx := codexFake(t, "probe")
 	var init acpsdk.InitializeResponse
@@ -481,13 +596,21 @@ func TestCodexFakeCLI(t *testing.T) {
 		case "thread/goal/set":
 			notify("thread/goal/updated", codexObject{"goal": codexObject{"status": "paused", "objective": "sample"}})
 			reply(codexObject{})
+		case "thread/read":
+			var p struct{ ThreadID string }
+			require.NoError(t, json.Unmarshal(f.Params, &p))
+			parent := map[string]string{"child": "parent", "grandchild": "child", "cycle": "cycle"}[p.ThreadID]
+			if p.ThreadID == "mismatch" {
+				p.ThreadID, parent = "other", "parent"
+			}
+			reply(codexObject{"thread": codexObject{"id": p.ThreadID, "parentThreadId": parent}})
 		case "thread/turns/list":
 			if scenario == "activity" {
 				reply(codexObject{"data": []codexObject{{"items": activityItems}, {"items": activityItems[1:]}}})
 				continue
 			}
 			if strings.Contains(string(f.Params), `"cursor"`) {
-				reply(json.RawMessage(`{"data":[{"items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
+				reply(json.RawMessage(`{"data":[{"id":"second","status":"completed","items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
 			} else {
 				reply(json.RawMessage(`{"data":[{"items":[{"type":"userMessage","id":"u","content":[{"type":"text","text":"prior question"},{"type":"text","text":"<context ref=\"camber://host-context.md\">private origin</context>"}]}]}],"nextCursor":"next"}`))
 			}

@@ -22,6 +22,7 @@ export type ACPConversationSummary = Omit<ACPResolvedSessionInfo, "sessionId"> &
   nickname?: string | null;
   draftPromptPresent?: boolean;
   metadata?: ACPSessionMetadataSnapshot;
+  lastTurnEndedAt?: string;
   liveStatus?: ACPConversationLiveStatus;
   // Nav workspace (project or worktree path) the conversation belongs to.
   // Unlike cwd this survives worktree removal: the helper rehomes archived
@@ -54,6 +55,16 @@ export function isACPChatConversation(
   conversation: Pick<ACPConversationSummary, "workspacePath">,
 ): boolean {
   return conversation.workspacePath === ACP_CHAT_WORKSPACE_PATH;
+}
+
+// An empty tab can have a saved navigation row. A first prompt can also
+// have a title and live activity before the provider assigns its session ID.
+export function isListedWorkspaceConversation(row: ACPConversationSummary): boolean {
+  if (row.sessionId || row.draftPromptPresent || row.nickname) return true;
+  const status = row.liveStatus;
+  if (status?.working || status?.waitingForUser || status?.unread) return true;
+  const title = row.title?.trim();
+  return !!title && title !== "New conversation" && title !== "Untitled Conversation";
 }
 
 export interface ACPConversationLiveStatus {
@@ -169,6 +180,7 @@ export interface ACPNavConversation {
   title?: string;
   nickname?: string;
   updatedAt?: string;
+  lastTurnEndedAt?: string;
   active: boolean;
   archived: boolean;
   workingDirectories: string[];
@@ -310,6 +322,7 @@ export function navToConversationSummary(conversation: ACPNavConversation): ACPC
     title: conversation.nickname || conversation.title || null,
     nickname: conversation.nickname || null,
     updatedAt: conversation.updatedAt ?? null,
+    lastTurnEndedAt: conversation.lastTurnEndedAt,
     source: "native_session",
     readOnly: false,
     errorMessage: null,

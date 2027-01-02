@@ -25,7 +25,8 @@
   const navigation = getOptionalSubagentTranscriptNavigation();
   const registry = optionalAgentRegistry();
   let references = $derived.by(() => {
-    const index = chatSession?.subagents ?? buildSubagentTranscriptIndex([event]);
+    const index =
+      navigation?.index?.() ?? chatSession?.subagents ?? buildSubagentTranscriptIndex([event]);
     return index.referencesForTool(event);
   });
 
@@ -54,7 +55,7 @@
   }
 
   function activityCount(key: string): number {
-    const index = chatSession?.subagents;
+    const index = navigation?.index?.() ?? chatSession?.subagents;
     if (!index) return 0;
     return index.claudeEvents(key).length || index.codexEntries(key).length;
   }
@@ -132,7 +133,7 @@
         class={interactiveRowClass}
         aria-label={`Open subagent transcript: ${reference.title}, ${subagentStatusLabel(reference.status)}`}
         title={`Open ${reference.title} transcript`}
-        onclick={() => navigation.open(reference)}
+        onclick={() => navigation.open(reference, chatSession?.conversationId)}
       >
         {@render rowContent(reference)}
         <Icon name="chevron" size={12} class="-rotate-90 opacity-60" aria-hidden="true" />

@@ -139,7 +139,7 @@ func (t *OwnedTx) ProjectOwnedEvent(kind string, seq int64, raw json.RawMessage,
 					err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events WHERE conversation_id=? AND kind='userMessage' AND seq<?)`, t.id, seq).Scan(&prior)
 				}
 				if err == nil && !prior {
-					err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text), &result)
+					err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text, c.workspace), &result)
 				}
 			}
 		}
@@ -163,6 +163,9 @@ func (t *OwnedTx) ProjectOwnedEvent(kind string, seq int64, raw json.RawMessage,
 		result.UnreadThrough = &unread
 		result.ChangedFields = append(result.ChangedFields, "liveStatus", "unreadThrough")
 		err = t.projectInlineTitle(c, nil, true, &result)
+		if err == nil && strings.Contains(c.metadata, `"codex:`) {
+			err = t.writeOwnedToolMetadata(c, &result, true)
+		}
 	case methods.ConversationKindACP:
 		err = t.projectOwnedFrame(c, seq, raw, &result)
 	}
@@ -241,7 +244,7 @@ func (t *OwnedTx) ProjectOwnedImportRange(first, last int64) (*methods.Conversat
 		after = seq
 	}
 	var result methods.ConversationSummaryChanged
-	err = t.writeOwnedToolMetadata(c, &result)
+	err = t.writeOwnedToolMetadata(c, &result, true)
 	if err != nil || len(result.ChangedFields) == 0 {
 		return nil, err
 	}
@@ -262,13 +265,13 @@ type ownedProjectionFrame struct {
 }
 
 type ownedProjectionUpdate struct {
-	SessionUpdate, ToolCallID, MessageID string
-	CurrentModeID                        string
-	Title, Kind                          *string
-	RawInput                             json.RawMessage
-	Meta                                 json.RawMessage `json:"_meta"`
-	Locations                            *[]struct{ Path string }
-	Content                              json.RawMessage
+	SessionUpdate, ToolCallID, MessageID, Status string
+	CurrentModeID                                string
+	Title, Kind                                  *string
+	RawInput                                     json.RawMessage
+	Meta                                         json.RawMessage `json:"_meta"`
+	Locations                                    *[]struct{ Path string }
+	Content                                      json.RawMessage
 }
 
 func (t *OwnedTx) projectOwnedFrame(c ownedProjectionConversation, seq int64, raw json.RawMessage, result *methods.ConversationSummaryChanged) error {
@@ -399,6 +402,23 @@ func (t *OwnedTx) projectInlineTitle(c ownedProjectionConversation, update *owne
 
 type ownedToolSummary struct {
 	Kind, Title, LocationPath, DiffPath, InputPath, Command, ToolName string
+	Subagent                                                          *ownedSubagent      `json:",omitempty"`
+	Collaboration                                                     *ownedCollaboration `json:",omitempty"`
+}
+
+// Keep task prompts, tool output and transcripts out of navigation snapshots.
+type ownedSubagent struct {
+	Key       string `json:"key"`
+	ParentKey string `json:"parentKey,omitempty"`
+	Title     string `json:"title"`
+	Status    string `json:"status,omitempty"`
+}
+
+// A collaboration can report multiple children and can be patched in place.
+// Store only the receiver IDs and state, never the prompt or result message.
+type ownedCollaboration struct {
+	Action, Status string
+	Receivers      map[string]string
 }
 
 type ownedEditedFile struct {
@@ -437,7 +457,7 @@ func (t *OwnedTx) projectOwnedTool(c ownedProjectionConversation, seq int64, upd
 	if result == nil {
 		return nil
 	}
-	return t.writeOwnedToolMetadata(c, result)
+	return t.writeOwnedToolMetadata(c, result, tool.Subagent != nil || tool.Collaboration != nil)
 }
 
 func (tool *ownedToolSummary) merge(update ownedProjectionUpdate) {
@@ -468,20 +488,91 @@ func (tool *ownedToolSummary) merge(update ownedProjectionUpdate) {
 			}
 		}
 	}
+	var input map[string]any
 	if update.RawInput != nil {
-		var input map[string]any
 		_ = json.Unmarshal(update.RawInput, &input)
 		tool.InputPath = ownedInputPath(input)
 		tool.Command = limitOwnedText(ownedInputCommand(update.RawInput, input), 72)
 	}
+	var meta map[string]any
 	if update.Meta != nil {
-		var meta map[string]any
 		if json.Unmarshal(update.Meta, &meta) == nil {
 			claude, _ := meta["claudeCode"].(map[string]any)
 			if name := firstOwnedString(meta["tool_name"], claude["toolName"]); name != "" {
 				tool.ToolName = strings.ToLower(name)
 			}
 		}
+	}
+	if meta != nil || tool.Subagent != nil || tool.Collaboration != nil {
+		tool.mergeSubagent(update, meta, input)
+	}
+}
+
+func (tool *ownedToolSummary) mergeSubagent(update ownedProjectionUpdate, meta, input map[string]any) {
+	claude, _ := meta["claudeCode"].(map[string]any)
+	codex, _ := meta["codex"].(map[string]any)
+	activity, _ := codex["subagent"].(map[string]any)
+	collab, _ := codex["collaboration"].(map[string]any)
+	var agent ownedSubagent
+	if tool.Subagent != nil {
+		agent = *tool.Subagent
+	}
+	switch {
+	case claude["subagent"] == true || strings.HasPrefix(agent.Key, "claude:"):
+		// Claude can deliver description, parent link and completion in separate patches.
+		agent.Key = "claude:" + update.ToolCallID
+		if parent := firstOwnedString(claude["parentToolUseId"]); parent != "" {
+			agent.ParentKey = "claude:" + parent
+		}
+		agent.Title = firstOwnedString(input["description"], agent.Title, input["subagent_type"], tool.Title)
+		agent.Status = firstOwnedString(update.Status, agent.Status)
+	case firstOwnedString(activity["threadId"]) != "":
+		// Codex emits a distinct tool for each activity on the same child thread.
+		agent.Key = "codex:" + firstOwnedString(activity["threadId"])
+		if name := firstOwnedString(activity["path"]); name != "" {
+			agent.Title = path.Base(name)
+		} else if parts, ok := activity["path"].([]any); ok && len(parts) > 0 {
+			agent.Title = firstOwnedString(parts[len(parts)-1])
+		}
+		switch activity["activity"] {
+		case "started", "interacted":
+			agent.Status = "running"
+		case "completed", "interrupted":
+			agent.Status = firstOwnedString(activity["activity"])
+		}
+	case tool.Collaboration != nil || collab != nil || (codex != nil && input["agentsStates"] != nil) || strings.HasPrefix(agent.Key, "codex:") && input["agentsStates"] != nil:
+		state := ownedCollaboration{Receivers: map[string]string{}}
+		if tool.Collaboration != nil {
+			state = *tool.Collaboration
+		}
+		state.Action = firstOwnedString(collab["tool"], input["tool"], state.Action)
+		state.Status = firstOwnedString(update.Status, state.Status)
+		if agent.Key != "" {
+			state.Receivers[strings.TrimPrefix(agent.Key, "codex:")] = ""
+		}
+		for _, source := range []any{collab["receiverThreadIds"], input["receiverThreadIds"]} {
+			ids, _ := source.([]any)
+			for _, id := range ids {
+				if key := firstOwnedString(id); key != "" {
+					if _, ok := state.Receivers[key]; !ok {
+						state.Receivers[key] = ""
+					}
+				}
+			}
+		}
+		states, _ := input["agentsStates"].(map[string]any)
+		for id, item := range states {
+			reported, _ := item.(map[string]any)
+			state.Receivers[id] = firstOwnedString(reported["status"])
+		}
+		tool.Collaboration = &state
+		return
+	default:
+		return
+	}
+	agent.Title = limitOwnedText(firstOwnedString(agent.Title, "Subagent"), 120)
+	if tool.Subagent == nil || *tool.Subagent != agent {
+		tool.Subagent = &agent
 	}
 }
 
@@ -589,6 +680,15 @@ func (t *OwnedTx) replaceToolItems(leg, id string, seq int64, tool ownedToolSumm
 		_, err := t.tx.ExecContext(t.ctx, `INSERT INTO owned_tool_items(conversation_id,leg_id,tool_id,category,display_key,first_seq) VALUES (?,?,?,?,?,?)`, t.id, leg, id, category, strings.ToLower(key), seq)
 		return err
 	}
+	if tool.Collaboration != nil {
+		if err := insert("collaboration", id); err != nil {
+			return err
+		}
+	} else if tool.Subagent != nil {
+		if err := insert("subagent", tool.Subagent.Key); err != nil {
+			return err
+		}
+	}
 	if label := tool.processLabel(); label != "" {
 		if err := insert("process", label); err != nil {
 			return err
@@ -600,7 +700,7 @@ func (t *OwnedTx) replaceToolItems(leg, id string, seq int64, tool ownedToolSumm
 	return nil
 }
 
-func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *methods.ConversationSummaryChanged) error {
+func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *methods.ConversationSummaryChanged, refreshAgents bool) error {
 	rows, err := t.tx.QueryContext(t.ctx, `WITH visible AS (
  SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='process' AND latest=1 ORDER BY first_seq DESC LIMIT 3)
  UNION ALL SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='explored' AND latest=1 ORDER BY first_seq DESC LIMIT 4)
@@ -653,6 +753,17 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
 		metadata = map[string]json.RawMessage{}
 	}
 	patch := map[string]any{"processes": processes, "explored": explored, "edited": edited}
+	if refreshAgents {
+		agents, err := t.ownedSubagents(c.session)
+		if err != nil {
+			return err
+		}
+		if len(agents) > 0 || metadata["subagents"] != nil {
+			patch["subagents"] = agents
+		}
+	} else if agents := metadata["subagents"]; agents != nil {
+		patch["subagents"] = agents
+	}
 	changed := false
 	for key, value := range patch {
 		raw, err := json.Marshal(value)
@@ -680,11 +791,15 @@ func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *
 	return nil
 }
 
-func ownedPromptTitle(text string) string {
+func ownedPromptTitle(text, workspace string) string {
 	if strings.TrimSpace(text) == "" {
 		return "Untitled Conversation"
 	}
-	return limitOwnedText(text, 80)
+	if workspace == chatWorkspacePath {
+		return limitOwnedText(text, 80)
+	}
+	// Leave room for the widest Home row while bounding navigation payloads.
+	return limitOwnedText(text, 512)
 }
 
 func limitOwnedText(text string, maxUnits int) string {

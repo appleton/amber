@@ -1291,6 +1291,58 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it("releases a follow-up when admitted so another can queue during the same turn", async () => {
+    const f = fixture();
+    await f.open();
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+      f.append("turnStarted", { turnId: "turn" });
+      return { commandId: p.commandId, seq: f.message(p.commandId, p.text) };
+    });
+    expect(await f.scope.sendFollowUp("one")).toBe(true);
+    expect(f.scope.isSending).toBe(false);
+    expect(f.scope.isPrompting).toBe(true);
+    expect(f.scope.canEnqueuePrompt).toBe(true);
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => ({
+      commandId: p.commandId,
+      seq: f.append("queueChanged", {
+        action: "added",
+        commandId: p.commandId,
+        itemId: "two",
+        text: p.text,
+        content: p.content,
+        revision: 1,
+      }),
+    }));
+    expect(
+      await f.scope.enqueuePrompt({
+        text: "two",
+        content: [{ type: "text", text: "two" }],
+        cwd: "/repo",
+      }),
+    ).toBe(true);
+    expect(f.methods.sendBlocks.mock.calls[1]?.[0].dispatch).toBe("queue");
+    f.append("turnEnded", { turnId: "turn", status: "completed" });
+    f.repo.dispose();
+  });
+
+  it("reports a rejected queue admission to the caller", async () => {
+    const f = fixture();
+    await f.open();
+    f.append("turnStarted", { turnId: "turn" });
+    f.message("first", "first");
+    await vi.waitFor(() => expect(f.scope.canEnqueuePrompt).toBe(true));
+    f.methods.sendBlocks.mockRejectedValueOnce(new Error("Queue unavailable"));
+    expect(
+      await f.scope.enqueuePrompt({
+        text: "later",
+        content: [{ type: "text", text: "later" }],
+        cwd: "/repo",
+      }),
+    ).toBe(false);
+    expect(f.scope.promptError?.error.message).toContain("Queue unavailable");
+    f.repo.dispose();
+  });
+
   it("admits queue and steer against the current turn and drains on composer interrupt", async () => {
     const f = fixture();
     await f.open();
@@ -1314,11 +1366,12 @@ describe("owned repository and pane", () => {
           : f.message(p.commandId, p.text, "turn", "steer");
       return { commandId: p.commandId, seq };
     });
-    f.scope.enqueuePrompt({
+    const admitted = f.scope.enqueuePrompt({
       text: "later",
       content: [{ type: "text", text: "later" }],
       cwd: "/repo",
     });
+    expect(await admitted).toBe(true);
     await vi.waitFor(() => expect(f.scope.queuedPrompt?.id).toBe("item"));
     expect(f.scope.events).toHaveLength(1);
     await f.scope.steerPrompt("now");

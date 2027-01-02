@@ -18,6 +18,11 @@ export type {
   OpenExternalTerminal,
 } from "./components/chat/chatPaneChrome";
 export {
+  attachmentDropIndicator,
+  attachmentTargetAt,
+  type DropPoint,
+} from "./components/chat/desktopAttachmentDrop";
+export {
   DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
   DESKTOP_OPEN_DIFF_TAB_EVENT,
   type DesktopNewTabAvailability,

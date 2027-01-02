@@ -89,6 +89,8 @@ describe("showDesktopContextMenu", () => {
         theme: customTheme,
         minWidth: 450,
         highlightStyle: "themed",
+        standardItems: true,
+        selectFirst: true,
       },
     );
 
@@ -99,6 +101,8 @@ describe("showDesktopContextMenu", () => {
         theme: customTheme,
         minWidth: 450,
         highlightStyle: "themed",
+        standardItems: true,
+        selectFirst: true,
         items,
       },
     ]);

@@ -58,5 +58,4 @@ export interface Runtime {
   handleDragOver(event: DragEvent): void;
   handleDragLeave(event: DragEvent): void;
   handleDrop(): void;
-  setIsDragging(value: boolean): void;
 }

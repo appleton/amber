@@ -426,10 +426,16 @@ export class ACPChatSessionScopeWriter {
     return created;
   }
 
-  enqueuePrompt(prompt: ACPQueuedPrompt): void {
+  sendFollowUp(text: string): Promise<boolean> {
+    const session = this.session;
+    if (!session) throw new Error("Cannot send follow-up without an active ACP session");
+    return session.sendFollowUp(text);
+  }
+
+  enqueuePrompt(prompt: ACPQueuedPrompt): Promise<boolean> {
     const session = this.session;
     if (!session) throw new Error("Cannot enqueue prompt");
-    session.enqueuePrompt(prompt);
+    return session.enqueuePrompt(prompt);
   }
 
   clearQueuedPrompt(id?: string): void {

@@ -41,7 +41,7 @@
       </GlobalProviders>
     </IdentityManager>
 
-    {#if runtime.hasFileContext && runtime.isDraggingFile}
+    {#if runtime.target !== "desktop" && runtime.hasFileContext && runtime.isDraggingFile}
       <div class="fullscreen-overlay"></div>
     {/if}
   </div>

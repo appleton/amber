@@ -18,6 +18,26 @@ export function applyShellToolOverride(update: ToolCallUpdate): ToolCallUpdate {
   };
 }
 
+// Home receives only the title. Some providers use the entire shell invocation
+// as that title, so the wrapper can fill the chip before the command appears.
+export function previewShellTool(title: string): ParsedShellToolCall | undefined {
+  if (!/^(?:\S+\/)?(?:ba|da|fi|z)?sh\s+-l?c\s+/.test(title)) return;
+  const command = getCommandFromShellArgv(shellSplit(title));
+  if (!command) return;
+
+  const parts = splitCommandList(command);
+  const first = parts.find((part) => !part.startsWith("cd ")) ?? parts[0];
+  if (!first) return;
+  const parsed = parseSimpleCommand(first);
+  if (parsed) return parsed;
+
+  const argv = shellSplit(first);
+  while (argv.length && /^[A-Za-z_]\w*=/.test(argv[0])) argv.shift();
+  if (!argv.length) return { kind: "execute", title: "Run command" };
+  argv[0] = stripCommandPath(argv[0]);
+  return { kind: "execute", title: argv.join(" ") };
+}
+
 function isShellToolCall(update: ToolCallUpdate): boolean {
   const title = update.title?.toLowerCase();
   if (title && SHELL_TOOL_TITLES.has(title)) return true;

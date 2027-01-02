@@ -3,10 +3,11 @@
 
   interface Props {
     style?: string;
+    fullRow?: boolean;
     children: Snippet;
   }
 
-  let { style, children }: Props = $props();
+  let { style, fullRow = false, children }: Props = $props();
 
   function portalToBody(node: HTMLElement) {
     document.body.appendChild(node);
@@ -18,7 +19,14 @@
   }
 </script>
 
-<div use:portalToBody class="reorder-drag-preview" {style} aria-hidden="true">
+<div
+  use:portalToBody
+  class="reorder-drag-preview"
+  class:full-row={fullRow}
+  {style}
+  aria-hidden="true"
+  inert
+>
   {@render children()}
 </div>
 
@@ -46,5 +54,11 @@
     opacity: 0.94;
     pointer-events: none;
     user-select: none;
+  }
+
+  .reorder-drag-preview.full-row {
+    display: flow-root;
+    padding: 0;
+    border: 0;
   }
 </style>

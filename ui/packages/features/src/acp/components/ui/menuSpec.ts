@@ -146,6 +146,10 @@ export interface NativeMenuOptions {
   host?: Pick<HostScope, "appState" | "rpc">;
   /** Use the app's outlined highlight for dropdowns that retain their themed appearance. */
   highlightStyle?: DesktopContextMenuRequest["highlightStyle"];
+  /** Use standard AppKit rows for simple menus that need Return to activate the selection. */
+  standardItems?: boolean;
+  /** Start keyboard navigation on the first item. */
+  selectFirst?: boolean;
   /**
    * Star-row clicks while the menu is open: `id` is the clicked action item's
    * id and `starred` its NEW pinned state (radio-with-toggle — the native
@@ -194,6 +198,8 @@ export async function presentNativeMenu(
     host: options?.host,
     align: anchor.align,
     highlightStyle: options?.highlightStyle,
+    standardItems: options?.standardItems,
+    selectFirst: options?.selectFirst,
     theme,
     minWidth: options?.minWidth,
   };

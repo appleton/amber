@@ -25,19 +25,11 @@
     activeWorkspaceKey?: string;
     canCreateRemoteWorktree?: boolean;
     project: ACPNavProject;
-    projectSessions: ACPConversationSummary[];
     workspaces: SidebarWorkspace[];
-    workspacePreviewTitle?: (row: SidebarWorkspace) => string;
-    searchQuery: string;
-    sessionVisibleLimit: number;
     projectContentVisible: boolean;
     projectCollapsed: boolean;
-    projectSessionsExpanded: boolean;
     sessionsFor: (workspacePath: string) => ACPConversationSummary[];
-    isSessionGroupExpanded: (workspacePath: string) => boolean;
     onToggleProjectCollapsed: (project: ACPNavProject) => void;
-    onToggleSessionsExpanded: (workspacePath: string) => void;
-    onNewConversation?: (path: string, event: MouseEvent) => void;
     isWorkspaceExiting?: (row: SidebarWorkspace) => boolean;
     remoteWorkspace?: Snippet<[HostedWorkspace]>;
     nestedCheckout?: boolean;
@@ -46,18 +38,8 @@
     onAddWorktree: (project: ACPNavProject, hostId: string) => void | Promise<void>;
     onOpenWorkspace: (path: string) => void | Promise<void>;
     onRemoveWorktree: (path: string) => void | Promise<void>;
-    onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) => void | Promise<void>;
-    onArchiveSessionNow: (
-      session: ACPConversationSummary,
-      event: MouseEvent,
-    ) => void | Promise<void>;
     onProjectContextMenu: (project: ACPNavProject, event: MouseEvent) => void;
     onWorktreeContextMenu: (worktree: ACPNavProject, event: MouseEvent) => void;
-    onSessionContextMenu: (session: ACPConversationSummary, event: MouseEvent) => void;
-    isSessionExiting?: (session: ACPConversationSummary) => boolean;
-    // True while a row is flying out, so empty-state copy holds back until the
-    // animation finishes instead of showing under the leaving row.
-    rowExitAnimating?: boolean;
     workspaceShortcutHint?: (key: string) => string | undefined;
     onReorderWorktrees: (
       rows: SidebarWorkspace[],
@@ -72,20 +54,12 @@
     host,
     activeWorkspaceKey,
     canCreateRemoteWorktree,
-    projectSessions,
     workspaces,
-    workspacePreviewTitle,
-    searchQuery,
-    sessionVisibleLimit,
     projectContentVisible,
     projectCollapsed,
-    projectSessionsExpanded,
 
     sessionsFor,
-    isSessionGroupExpanded,
     onToggleProjectCollapsed,
-    onToggleSessionsExpanded,
-    onNewConversation = (path, event) => void sidebar.newConversation(path, event),
     remoteWorkspace,
     isWorkspaceExiting,
     nestedCheckout = false,
@@ -94,13 +68,8 @@
     onAddWorktree,
     onOpenWorkspace,
     onRemoveWorktree,
-    onArchiveSession,
-    onArchiveSessionNow,
     onProjectContextMenu,
     onWorktreeContextMenu,
-    onSessionContextMenu,
-    isSessionExiting,
-    rowExitAnimating = false,
     workspaceShortcutHint,
     onReorderWorktrees,
     onWorktreeDragActiveChange,
@@ -238,21 +207,6 @@
         </span>
       </button>
 
-      <button
-        type="button"
-        class={[
-          "text-psx-icon outline-hidden focus-visible:outline-psx-focus size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50",
-          "hover:bg-psx-menu-hover-background hidden group-focus-within/project:flex group-hover/project:flex",
-        ]}
-        aria-label={`New conversation in ${projectName}`}
-        title={withShortcut("New conversation", "newConversation")}
-        disabled={host ? !host.online : sidebar.isLoading}
-        onclick={(event) => onNewConversation(project.path, event)}
-        oncontextmenu={suppressContextMenu}
-      >
-        <Icon name="new" size={14} />
-      </button>
-
       {#if worktreeHosts?.length && onAddHost}
         <HostPicker
           catalogs={worktreeHosts}
@@ -303,39 +257,24 @@
       <WorkspaceList
         isExiting={isWorkspaceExiting}
         {workspaces}
-        previewTitle={workspacePreviewTitle}
         {onReorderWorktrees}
         {onWorktreeDragActiveChange}
       >
         {#snippet children(row)}
           {@const worktree = row.project}
-          {@const main = !worktree.isWorktree}
           {#if row.remote}
             {@render remoteWorkspace?.(row.remote)}
           {:else}
-            {@const worktreeSessions = main ? projectSessions : sessionsFor(worktree.path)}
             <WorkspaceRow
               {worktree}
               active={row.key === activeWorkspaceKey}
               shortcutHint={workspaceShortcutHint?.(row.key)}
               onOpenWorkspace={() => onOpenWorkspace(worktree.path)}
-              onNewConversation={(event) => onNewConversation(worktree.path, event)}
+              onNewConversation={() => sidebar.newConversation(worktree.path)}
               onRemoveWorktree={() => onRemoveWorktree(worktree.path)}
               oncontextmenu={(event) => onWorktreeContextMenu(worktree, event)}
-              {rowExitAnimating}
-              conversations={{
-                sessions: worktreeSessions,
-                searchQuery,
-                expanded: main
-                  ? projectSessionsExpanded
-                  : searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path),
-                visibleLimit: sessionVisibleLimit,
-                onToggleExpanded: onToggleSessionsExpanded,
-                onArchiveSession,
-                onArchiveSessionNow,
-                onSessionContextMenu,
-                isSessionExiting,
-              }}
+              sessions={sessionsFor(worktree.path)}
+              showHost={!!worktreeHosts?.length}
             />
           {/if}
         {/snippet}

@@ -76,6 +76,7 @@ export const desktopRoutes = {
   showDesktopSystemContextMenu: "presentation",
   fileIconDataUri: "unavailable",
   systemSymbolDataUri: "unavailable",
+  formatConversationTimes: "presentation",
   showNativeConfirmDialog: "presentation",
   showNativeErrorDialog: "presentation",
   fileUrlPasteboardHasFiles: "presentation",

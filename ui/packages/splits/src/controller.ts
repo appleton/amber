@@ -274,6 +274,16 @@ export class SplitsController {
   configuration: SplitsConfigurationType;
 
   private state: SplitsState;
+
+  /** Insert a permanent tab without stealing focus from the selected tab. */
+  prependPermanentTab(title: string): TabID {
+    const first = allPanes(this.state.rootNode)[0]!;
+    const tab = createTabItem({ title, isClosable: false });
+    insertTab(first, tab, 0, !first.selectedTabId);
+    this.emit();
+    return tab.id;
+  }
+
   private subscribers = new Set<SplitsSubscriber>();
   private isExternalUpdateInProgress = false;
   private lastGeometryNotificationTime = 0;
@@ -383,7 +393,12 @@ export class SplitsController {
     }
 
     const insertIndex = this.newTabInsertionIndex(targetPane);
-    insertTab(targetPane, tab, insertIndex);
+    insertTab(
+      targetPane,
+      tab,
+      insertIndex,
+      tabOptions.select !== false || !targetPane.selectedTabId,
+    );
 
     this.emit();
     this.delegate?.didCreateTab?.(this, cloneTab(tab), targetPaneId);
@@ -596,6 +611,7 @@ export class SplitsController {
   }
 
   closePane(paneId: PaneID): boolean {
+    if (this.tabs(paneId).some((tab) => tab.isClosable === false)) return false;
     if (!this.configuration.allowCloseLastPane && allPaneIds(this.state.rootNode).length <= 1) {
       return false;
     }

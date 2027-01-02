@@ -110,8 +110,9 @@
   }>();
   let archiveHostId = $state("local");
   let projectHostId = $state<string>();
-  const dropRemoteFiles = new Map<string, () => void>();
+  const dropRemoteFiles = new Map<string, (target: EventTarget) => void>();
   const caches = new Map<string, DesktopSplitsCache>();
+  let desktopSidebar = $state<ReturnType<typeof DesktopSideBar>>();
   const views = new Map<string, DesktopRuntime>();
   const preparedDrafts = new SvelteMap<string, string>();
   const connectionErrors = new SvelteMap<string, string>();
@@ -147,16 +148,8 @@
     ),
   );
   const desktop = new DesktopRuntime(core, {
-    tauriDragDropSubscriber:
-      tauriDragDropSubscriber &&
-      ((callbacks) =>
-        tauriDragDropSubscriber!({
-          ...callbacks,
-          onDrop(paths, readVideoFile) {
-            if (visibleHost) dropRemoteFiles.get(visibleHost)?.();
-            else callbacks.onDrop(paths, readVideoFile);
-          },
-        })),
+    tauriDragDropSubscriber,
+    dropRemoteFiles: (hostId, target) => dropRemoteFiles.get(hostId)?.(target),
     onNavigationChange: () => {
       closeWorkspace();
       if (desktop.view !== "project-settings") projectHostId = undefined;
@@ -311,16 +304,19 @@
 
   function closeConversationForRemoval(hostId: string, id: string) {
     const view = desktop.visibleWorkspace;
-    const replacement = workspacePane?.closeConversationForRemoval(hostId, id);
-    if (!replacement) return;
+    const removal = workspacePane?.closeConversationForRemoval(hostId, id);
+    if (!removal) return;
     // A file or terminal can take focus without changing the active conversation.
-    return replacement.then(async (conversationId) => {
+    return removal.replacement.then(async (conversationId) => {
       await tick();
       const tabId = activeSplitNavigation?.tabId;
-      return () => {
+      return (background = false) => {
+        if (desktop.view !== "chat" || desktop.visibleWorkspace !== view) return;
+        if (background) {
+          removal.restoreBackground?.();
+          return;
+        }
         if (
-          desktop.view === "chat" &&
-          desktop.visibleWorkspace === view &&
           view.activeConversationId === conversationId &&
           activeSplitNavigation?.tabId === tabId
         ) {
@@ -406,7 +402,7 @@
         }
         return;
       }
-      restoreWorkspace = saved && remembered === id ? key : undefined;
+      restoreWorkspace = saved ? key : undefined;
       if (local) await desktop.openWorkspaceTarget({ workspacePath: path, conversationId: id });
       else await openWorkspace(hostId, { workspacePath: path, conversationId: id }, true);
     } catch (error) {
@@ -757,15 +753,7 @@
     left: DesktopNewTabAvailability,
     right: DesktopNewTabAvailability,
   ): boolean {
-    for (const kind of [
-      "chat",
-      "terminal",
-      "files",
-      "diff",
-      "review",
-      "github",
-      "changes",
-    ] as const) {
+    for (const kind of ["chat", "terminal", "files", "diff", "review", "changes"] as const) {
       const leftState = left[kind];
       const rightState = right[kind];
       if (leftState?.disabled !== rightState?.disabled) return false;
@@ -1028,6 +1016,7 @@
       <!-- VS borrows this panel: desktop sidebar chrome vs the IDE sidebar (temporary; see note above) -->
       {#if desktop.isDesktop}
         <DesktopSideBar
+          bind:this={desktopSidebar}
           collapsed={desktop.sidebarCollapsed}
           currentView={desktop.view}
           width={desktop.desktopSidebarWidth}
@@ -1139,6 +1128,7 @@
         <AcpDesktopSplitsPane
           bind:this={workspacePane}
           layoutKey={view.workspaceLayoutKey}
+          workspaceActions={(id, path) => desktopSidebar?.workspaceActions(id, path)}
           splitsCache={cache}
           terminalWorktreePath={view.terminalWorktreePath}
           sidebarCollapsed={desktop.sidebarCollapsed}

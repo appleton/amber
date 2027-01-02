@@ -38,10 +38,11 @@ type codexFrame struct {
 	Error  *acpsdk.RequestError `json:"error"`
 }
 
-func (s *codexSession) start(binary, cwd string) error {
+func (s *codexSession) start(binary, cwd string, env []string) error {
 	r := &s.rpc
 	r.cmd = exec.Command(binary, "app-server")
 	r.cmd.Dir = cwd
+	r.cmd.Env = env
 	in, err := r.cmd.StdinPipe()
 	if err != nil {
 		return err

@@ -53,6 +53,9 @@ export class ACPConversationRepositoryWriter {
   readonly sessions = $derived(
     this.refreshState.status === "success" ? this.refreshState.value : [],
   );
+  // Keep the archive from the same host snapshot as the active list. Home
+  // can filter by workspace without querying every agent's session history.
+  archived = $state.raw<ACPNavConversation[]>([]);
 
   constructor(private owned?: Pick<OwnedOverview, "snapshot" | "refresh">) {
     this.api = getHostScope().api;
@@ -183,7 +186,9 @@ export class ACPConversationRepositoryWriter {
       );
       return;
     }
-    const title = text.trim() ? titleFromPrompt(text) : "New conversation";
+    const title = text.trim()
+      ? titleFromPrompt(text, session?.workspacePath === "CHAT" ? 80 : undefined)
+      : "New conversation";
     if (session?.sessionId && !draftPromptPresent && session.title && session.title !== title) {
       this.clearedDraftTitles.set(conversationId, {
         sessionId: session.sessionId,
@@ -440,6 +445,7 @@ export class ACPConversationRepositoryWriter {
   private conversationsFromNavConversations(
     conversations: ACPNavConversation[],
   ): ACPConversationSummary[] {
+    this.archived = conversations.filter((row) => row.archived && row.sessionId);
     return this.applySessionOverrides(
       dedupeConversationSummaries(
         conversations

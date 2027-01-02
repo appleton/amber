@@ -5,6 +5,7 @@ import {
 } from "../../components/events/tool/execCommandTool";
 import { getDiffPath, getLocationPath, getRawInputPath } from "../../components/shared/toolPaths";
 import { getBasename, getReadableFileInfo } from "../../shared/paths";
+import type { SubagentSummary } from "../../subagents";
 import type { ToolCall } from "../../types";
 import { normalizeSessionConfigSnapshot, type ACPSessionConfigSnapshot } from "./configOptions";
 
@@ -38,6 +39,7 @@ export type ACPSessionMetadataSnapshot = Record<string, unknown> & {
   explored: string[];
   edited: ACPEditedFileMetadata[];
   sessionConfig?: ACPSessionConfigSnapshot;
+  subagents?: SubagentSummary[];
 };
 
 export const EMPTY_ACP_SESSION_METADATA: ACPSessionMetadataSnapshot = {
@@ -113,7 +115,7 @@ export function normalizeACPSessionMetadata(
   const sessionConfig = normalizeSessionConfigSnapshot(
     (candidate as Record<string, unknown>).sessionConfig,
   );
-  const base = {
+  const base: ACPSessionMetadataSnapshot = {
     processes: cloneStringArray(candidate.processes),
     explored: cloneStringArray(candidate.explored),
     edited: Array.isArray(candidate.edited)
@@ -125,6 +127,17 @@ export function normalizeACPSessionMetadata(
         })
       : [],
   };
+  if (Array.isArray(candidate.subagents)) {
+    base.subagents = candidate.subagents.filter(
+      (item) =>
+        item &&
+        typeof item.key === "string" &&
+        /^(codex|claude):.+/.test(item.key) &&
+        typeof item.title === "string" &&
+        (item.status === undefined || typeof item.status === "string") &&
+        (item.parentKey === undefined || typeof item.parentKey === "string"),
+    );
+  }
   if (sessionConfig !== undefined) {
     return { ...base, sessionConfig };
   }

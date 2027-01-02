@@ -23,9 +23,16 @@ export interface GitHubPRStatus {
   title: string;
   url: string;
   isDraft: boolean;
+  headRefName?: string;
+  baseRefName?: string;
+  author?: string;
+  authorAvatarUrl?: string;
+  additions?: number;
+  deletions?: number;
   reviewDecision: GitHubReviewDecision;
   checks: GitHubChecks;
   commentCount: number;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -53,6 +60,12 @@ export interface GitHubCheckRun {
   status: string;
   conclusion: string;
   url: string;
+  permalink?: string;
+  startedAt?: string;
+  completedAt?: string;
+  appSlug?: string;
+  workflow?: string;
+  event?: string;
 }
 
 export interface GitHubComment {

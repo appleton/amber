@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -328,6 +329,31 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 				return true, nil, conversationError(methods.ConversationReasonStaleRevision)
 			}
 		}
+	case methods.ConversationReadPreviewsMethod:
+		p, err := decodeDesktop[methods.ConversationReadPreviews](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		previews, err := h.acpNavHandler.ReadConversationPreviews(ctx, p.ConversationIDs)
+		return true, previews, conversationReadError(err)
+	case methods.ConversationReadSubagentMethod:
+		p, err := decodeDesktop[methods.ConversationReadSubagent](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		parent, err := h.acpNavHandler.ControlConversation(ctx, p.ConversationID)
+		if err != nil || parent.SessionID == "" {
+			return true, nil, conversationError(methods.ConversationReasonNotFound)
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		cfg := h.activeACPAgentServers(readCtx)[parent.AgentServer]
+		updates, next, err := acpproxy.ReadCodexSubagent(readCtx, cfg, parent.SessionID, p.ThreadID, p.Cursor)
+		if err != nil {
+			return true, nil, conversationReadError(err)
+		}
+		page, err := subagentHistoryPage(updates, next, p.KnownRevision)
+		return true, page, err
 	case methods.ConversationReadTurnsMethod:
 		p, err := decodeDesktop[methods.ConversationReadTurns](req.Params)
 		if err != nil {
@@ -1168,4 +1194,26 @@ func (h *CamberHandler) watchDebug(m *desktopConversations, ctx context.Context,
 			seen = revisions
 		}
 	}
+}
+
+// Check the cached prefix on each poll. In-place edits or a changed page
+// boundary invalidate it, so the caller gets a replacement instead of a delta.
+func subagentHistoryPage(updates []map[string]any, next, known string) (methods.ConversationSubagentHistory, error) {
+	page := methods.ConversationSubagentHistory{Updates: updates, NextCursor: next}
+	count, _, _ := strings.Cut(known, ":")
+	cached, _ := strconv.Atoi(count)
+	digest := sha256.New()
+	revision := func(n int) string { return fmt.Sprintf("%d:%x", n, digest.Sum(nil)) }
+	encoder := json.NewEncoder(digest)
+	for i, update := range updates {
+		if err := encoder.Encode(update); err != nil {
+			return methods.ConversationSubagentHistory{}, err
+		}
+		if i+1 == cached && known == revision(cached) {
+			page.Append = true
+			page.Updates = updates[cached:]
+		}
+	}
+	page.Revision = revision(len(updates))
+	return page, nil
 }

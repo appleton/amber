@@ -13,6 +13,24 @@ beforeEach(() => {
 });
 
 describe("ACPConversationRepositoryWriter", () => {
+  it("keeps archived sessions separate and removes restored rows on the next snapshot", () => {
+    const repo = new ACPConversationRepositoryWriter();
+    const archived = { ...navConversation("old", "echo", "s-old"), active: false, archived: true };
+    repo.replaceConversations([
+      archived,
+      { ...navConversation("blank", "echo"), active: false, archived: true },
+      navConversation("current", "echo", "s-current"),
+    ]);
+    expect(repo.archived).toEqual([archived]);
+    expect(repo.sessions.map((row) => row.id)).toEqual(["current"]);
+    repo.applyNavState({
+      projects: [],
+      conversations: [{ ...archived, active: true, archived: false }],
+    });
+    expect(repo.archived).toEqual([]);
+    expect(repo.sessions.map((row) => row.id)).toEqual(["old"]);
+  });
+
   it("previews a pending conversation before its nav upsert resolves", async () => {
     const upsert = deferredPromise<ReturnType<typeof pendingNavState>>();
     initializeHelperApi({
@@ -405,6 +423,19 @@ describe("conversation draft projection", () => {
     expect(repo.sessions[0]?.title).toBe("Investigate test failures");
     repo.replaceConversations([bound]);
     expect(repo.sessions[0]?.title).toBe("New conversation");
+  });
+
+  it("keeps wider project draft titles while preserving the compact Chats preview", () => {
+    const repo = create();
+    repo.replaceConversations([
+      navConversation("project", DEFAULT_AGENT_SERVER),
+      { ...navConversation("chat", DEFAULT_AGENT_SERVER), workspacePath: "CHAT" },
+    ]);
+    const prompt = "A longer project conversation title ".repeat(5).trim();
+    repo.setDraftTitle("project", prompt);
+    repo.setDraftTitle("chat", prompt);
+    expect(repo.sessions.find((row) => row.id === "project")?.title).toBe(prompt);
+    expect(repo.sessions.find((row) => row.id === "chat")?.title).toBe(prompt.slice(0, 77) + "...");
   });
 
   it("previews a draft title from typed text and falls back to 'New conversation' when empty", () => {

@@ -50,6 +50,7 @@ function normalizeWorktreeSetupSurface(value: unknown): DesktopWorktreeSetupSurf
 }
 
 export type PersistedDesktopTabDescriptor =
+  | { kind: "home" }
   | {
       kind: "chat";
       conversationId?: string;
@@ -58,6 +59,7 @@ export type PersistedDesktopTabDescriptor =
       kind: "subagent-chat";
       conversationId: string;
       subagentKey: string;
+      parentThreadId?: string;
       title: string;
     }
   | {
@@ -78,10 +80,6 @@ export type PersistedDesktopTabDescriptor =
       rootPath: string;
       /** Sidebar subview at capture time; "changes" restores in review mode. */
       viewMode?: "tree" | "changes";
-    }
-  | {
-      kind: "github";
-      worktreePath: string;
     }
   | {
       /**
@@ -283,8 +281,30 @@ export function renameStoredDesktopLayout(fromKey: string, toKey: string): void 
   writeDesktopLayoutStore(store);
 }
 
-export function readStoredDefaultDesktopLayout(): PersistedDesktopLayout | undefined {
-  return readDesktopLayoutStore().defaultLayout;
+export function readStoredDefaultDesktopLayout(
+  forStandaloneChat = false,
+): PersistedDesktopLayout | undefined {
+  const layout = readDesktopLayoutStore().defaultLayout;
+  if (!layout || !forStandaloneChat) return layout;
+
+  // A project template can also be applied to standalone chats. Only projects
+  // have Home, which may have moved to any surface.
+  const home = Object.keys(layout.descriptors).find(
+    (id) => layout.descriptors[id]?.kind === "home",
+  );
+  if (!home) return layout;
+  const descriptors = { ...layout.descriptors };
+  delete descriptors[home];
+  const excluded = new Set([home]);
+  return {
+    ...layout,
+    descriptors,
+    surfaces: {
+      main: sanitizeSerializedSplitsState(layout.surfaces.main, excluded),
+      rightSidebar: sanitizeSerializedSplitsState(layout.surfaces.rightSidebar, excluded),
+      bottomPanel: sanitizeSerializedSplitsState(layout.surfaces.bottomPanel, excluded),
+    },
+  };
 }
 
 export function readStoredApplyDefaultDesktopLayoutToChats(): boolean {
@@ -353,6 +373,8 @@ function persistedDescriptorForDesktopTab(
   if (!descriptor) return undefined;
 
   switch (descriptor.kind) {
+    case "home":
+      return { kind: "home" };
     case "chat":
       return options.excludeConversationSpecificTabs ? { kind: "chat" } : { ...descriptor };
     case "subagent-chat":
@@ -373,11 +395,6 @@ function persistedDescriptorForDesktopTab(
         // The tree keeps its subview in per-worktree prefs; capture it so a
         // layout saved while reviewing changes restores in changes mode.
         viewMode: readDesktopFilesTreePrefs(descriptor.rootPath)?.viewMode,
-      };
-    case "github":
-      return {
-        kind: "github",
-        worktreePath: descriptor.worktreePath,
       };
     case "file":
       return {
@@ -488,7 +505,10 @@ function normalizeDesktopLayout(value: unknown): PersistedDesktopLayout | undefi
     bottomPanelVisible: value.bottomPanelVisible === true,
     activeSurface,
     lastChatTab: typeof value.lastChatTab === "string" ? value.lastChatTab : undefined,
-    lastFocusedTab: typeof value.lastFocusedTab === "string" ? value.lastFocusedTab : undefined,
+    lastFocusedTab:
+      typeof value.lastFocusedTab === "string" && !unsupportedTabIds.has(value.lastFocusedTab)
+        ? value.lastFocusedTab
+        : undefined,
   };
 }
 
@@ -510,7 +530,10 @@ function normalizePersistedDescriptors(
 
   const descriptors: Record<TabID, PersistedDesktopTabDescriptor> = {};
   for (const [tabId, descriptor] of Object.entries(value)) {
-    if (isRecord(descriptor) && descriptor.kind === "trajectory") {
+    if (
+      isRecord(descriptor) &&
+      (descriptor.kind === "trajectory" || descriptor.kind === "github")
+    ) {
       unsupportedTabIds.add(tabId);
       continue;
     }
@@ -536,6 +559,8 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
   }
 
   switch (value.kind) {
+    case "home":
+      return { kind: "home" };
     case "chat":
       return typeof value.conversationId === "string"
         ? { kind: "chat", conversationId: value.conversationId }
@@ -552,6 +577,8 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
         kind: "subagent-chat",
         conversationId: value.conversationId,
         subagentKey: value.subagentKey,
+        ...(typeof value.parentThreadId === "string" &&
+          value.parentThreadId && { parentThreadId: value.parentThreadId }),
         title: value.title,
       };
     case "terminal":
@@ -570,10 +597,6 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
         viewMode:
           value.viewMode === "changes" || value.viewMode === "tree" ? value.viewMode : undefined,
       };
-    case "github":
-      return typeof value.worktreePath === "string"
-        ? { kind: "github", worktreePath: value.worktreePath }
-        : undefined;
     case "changes":
       return typeof value.worktreePath === "string"
         ? { kind: "changes", worktreePath: value.worktreePath }

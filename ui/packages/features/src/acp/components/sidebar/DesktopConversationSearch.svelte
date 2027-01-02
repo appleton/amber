@@ -27,7 +27,7 @@
   import { sourceTitleFromHandoffContext } from "../../features/session/handoffContext";
   import { stripInjectedContextFromText } from "../../features/session/hostContext";
   import { formatRelativeTimeWithoutAgo } from "../../shared/time";
-  import DotsLoader from "../ui/DotsLoader.svelte";
+  import ProgressRing from "../ui/ProgressRing.svelte";
   import DesktopConversationRow from "./DesktopConversationRow.svelte";
   import { conversationProjectLabel } from "./conversationProjectLabel";
   import { getAcpSidebarController } from "./SidebarController.svelte";
@@ -193,13 +193,6 @@
     //   icon: "review",
     //   aliases: ["task", "diff"],
     // },
-    {
-      kind: "github",
-      label: "GitHub",
-      detail: "Pull-request status and checks",
-      icon: "github",
-      aliases: ["pr", "pull request", "git"],
-    },
   ];
 
   let search = $state("");
@@ -984,8 +977,12 @@
               aria-label="Waiting for your input"
             ></span>
           {:else if rowState.working}
-            <span class="desktop-conversation-search-status text-psx-info-foreground">
-              <DotsLoader size={14} color="currentColor" ariaLabel="Conversation responding" />
+            <!-- Animate the HTML layer. WebKit can stop repainting SVG strokes
+                 under the picker's backdrop filter. -->
+            <span
+              class="flex size-3.5 shrink-0 items-center justify-center motion-safe:animate-spin"
+            >
+              <ProgressRing animated={false} label="Conversation responding" />
             </span>
           {:else if rowState.unread}
             <span
@@ -1327,13 +1324,6 @@
     font-size: 0.75rem;
     line-height: 1rem;
     white-space: nowrap;
-  }
-
-  .desktop-conversation-search-status {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
   }
 
   .desktop-conversation-search-unread {

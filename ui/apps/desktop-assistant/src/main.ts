@@ -537,7 +537,9 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   });
 
   void shellWindow.listen(DESKTOP_NEW_TAB_EVENT, () => {
-    dispatchDesktopCommand(DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT, { initialQuery: "+" });
+    if (!dispatchDesktopCommand(DESKTOP_NEW_TAB_EVENT)) {
+      dispatchDesktopCommand(DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT, { initialQuery: "+" });
+    }
   });
 
   void shellWindow.listen(DESKTOP_CLOSE_TAB_EVENT, () => {

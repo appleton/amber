@@ -10,6 +10,8 @@ import (
 
 const (
 	ConversationOpenMethod                 = "camber/conversation/open"
+	ConversationReadPreviewsMethod         = "camber/conversation/readPreviews"
+	ConversationReadSubagentMethod         = "camber/conversation/readSubagent"
 	ConversationReadTurnsMethod            = "camber/conversation/readTurns"
 	ConversationSubscribeV2Method          = "camber/conversation/subscribeV2"
 	ConversationActivateSubscriptionMethod = "camber/conversation/activateSubscription"
@@ -135,6 +137,39 @@ type ConversationOpenResult struct {
 	State    ConversationSessionState `json:"state"`
 	ReadOnly bool                     `json:"readOnly"`
 	Revision int64                    `json:"revision" minimum:"0" maximum:"9007199254740991"`
+}
+
+type ConversationReadPreviews struct {
+	ConversationIDs []string `json:"conversationIds" minItems:"1" maxItems:"32" nullable:"false"`
+}
+
+type ConversationPreviews struct {
+	Previews map[string]string `json:"previews" nullable:"false"`
+	// Recent tool activity for running conversations, newest first.
+	Tools map[string][]ConversationPreviewTool `json:"tools,omitempty"`
+}
+
+type ConversationPreviewTool struct {
+	ToolCallID string `json:"toolCallId"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind,omitempty"`
+	Status     string `json:"status,omitempty"`
+}
+
+type ConversationReadSubagent struct {
+	ConversationID string `json:"conversationId" minLength:"1"`
+	ThreadID       string `json:"threadId" format:"uuid"`
+	Cursor         string `json:"cursor,omitempty" maxLength:"8192"`
+	KnownRevision  string `json:"knownRevision,omitempty" maxLength:"96"`
+}
+
+// When Append is true, Updates only contains the suffix after KnownRevision.
+// Revision identifies the reconstructed page, including the reused prefix.
+type ConversationSubagentHistory struct {
+	Revision   string           `json:"revision,omitempty"`
+	Append     bool             `json:"append,omitempty"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+	Updates    []map[string]any `json:"updates" nullable:"false"`
 }
 
 // Cursor is absent on open. PreviousCursor selects an older window; NextCursor

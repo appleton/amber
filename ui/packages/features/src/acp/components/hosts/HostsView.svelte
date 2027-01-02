@@ -2,7 +2,8 @@
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { onDestroy, onMount } from "svelte";
-  import { hostStatusLabel, type RemoteWorkspaceCatalog } from "./federatedProjects";
+  import type { RemoteWorkspaceCatalog } from "./federatedProjects";
+  import HostStatusDot from "./HostStatusDot.svelte";
   import { extractErrorMessage } from "../../errors";
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "../settings/SettingsSection.svelte";
@@ -241,20 +242,7 @@
                     {host.name}
                   </span>
                   {#if catalogs}
-                    {@const status = hostStatusLabel(catalog)}
-                    <span
-                      role="img"
-                      aria-label={status}
-                      title={status}
-                      class={[
-                        "size-2 shrink-0 rounded-full",
-                        status === "Online"
-                          ? "bg-psx-diff-insert-foreground"
-                          : status === "Offline"
-                            ? "bg-psx-error-foreground"
-                            : "bg-psx-foreground-tertiary",
-                      ]}
-                    ></span>
+                    <HostStatusDot host={catalog} />
                   {/if}
                 </span>
                 <span

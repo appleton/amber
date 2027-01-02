@@ -1,5 +1,8 @@
 import { videoMimeType } from "@camber/components/assistant-ui";
 import {
+  attachmentDropIndicator,
+  attachmentTargetAt,
+  type DropPoint,
   requestDesktopFilePromptChip,
   requestDesktopImageAttachment,
   requestDesktopVideoAttachment,
@@ -7,12 +10,16 @@ import {
 import { onMount } from "svelte";
 
 export interface TauriDragDropCallbacks {
-  // Called when file paths enter the window (drag started hovering).
-  onDragEnter(): void;
+  // Called on entry and on each move through the window.
+  onDragEnter(position: DropPoint): void;
   // Called when the drag leaves the window or is cancelled.
   onDragLeave(): void;
   // Called with the dropped file paths when the user releases.
-  onDrop(paths: string[], readVideoFile?: (path: string) => Promise<ArrayBuffer>): void;
+  onDrop(
+    paths: string[],
+    position: DropPoint,
+    readVideoFile?: (path: string) => Promise<ArrayBuffer>,
+  ): void;
 }
 
 // A function that subscribes to native drag-drop events and forwards them to
@@ -23,10 +30,6 @@ export interface TauriDragDropCallbacks {
 export type TauriDragDropSubscriber = (callbacks: TauriDragDropCallbacks) => Promise<() => void>;
 
 // Svelte integration: wire drag-drop events during component init.
-// Drives `setIsDragging` for the visual affordance and dispatches
-// `requestDesktopFilePromptChip` for each dropped path so the active
-// conversation's composer picks them up.
-//
 // Pass a `subscriber` that wraps `getCurrentWebview().onDragDropEvent(…)` from
 // the desktop app. When no subscriber is provided (non-Tauri hosts, tests),
 // the function is a safe no-op.
@@ -54,6 +57,7 @@ export function initTauriDragDrop(
 
     return () => {
       disposed = true;
+      callbacks.onDragLeave();
       cleanup?.();
     };
   });
@@ -66,19 +70,31 @@ export interface TauriDragDropRPC {
 
 // Send images as inline data and videos as paths with a lazy preview.
 // Ordinary files keep the inline file chip.
-export function makeTauriDragDropCallbacks(
-  runtime: { setIsDragging(value: boolean): void },
-  { rpc }: { rpc?: TauriDragDropRPC } = {},
-): TauriDragDropCallbacks {
+export function makeTauriDragDropCallbacks({
+  rpc,
+  dropRemoteFiles,
+}: {
+  rpc?: TauriDragDropRPC;
+  dropRemoteFiles?: (hostId: string, target: EventTarget) => void;
+} = {}): TauriDragDropCallbacks {
+  const highlight = attachmentDropIndicator();
   return {
-    onDragEnter() {
-      runtime.setIsDragging(true);
+    onDragEnter(position) {
+      highlight(attachmentTargetAt(position));
     },
     onDragLeave() {
-      runtime.setIsDragging(false);
+      highlight();
     },
-    onDrop(paths, readVideoFile) {
-      runtime.setIsDragging(false);
+    onDrop(paths, position, readVideoFile) {
+      highlight();
+      const target = attachmentTargetAt(position);
+      if (!target || !paths.length) return;
+      const { prompt, hostId } = target;
+      target.reveal();
+      if (hostId !== "local") {
+        dropRemoteFiles?.(hostId, prompt);
+        return;
+      }
       // Process asynchronously so the drag-state reset is not blocked, but
       // sequential to preserve drop order.
       void (async () => {
@@ -87,10 +103,13 @@ export function makeTauriDragDropCallbacks(
           if (mimeType && readVideoFile) {
             // Keep the path as the attachment. Only the receiving prompt loads a preview.
             if (
-              requestDesktopVideoAttachment({
-                path,
-                load: async () => new Blob([await readVideoFile(path)], { type: mimeType }),
-              })
+              requestDesktopVideoAttachment(
+                {
+                  path,
+                  load: async () => new Blob([await readVideoFile(path)], { type: mimeType }),
+                },
+                prompt,
+              )
             )
               continue;
           }
@@ -98,11 +117,15 @@ export function makeTauriDragDropCallbacks(
             const image = await rpc.getImageFileData(path);
             if (image) {
               const name = path.split("/").pop() ?? path;
-              requestDesktopImageAttachment({ name, data: image.data, mimeType: image.mimeType });
+              requestDesktopImageAttachment(
+                { name, data: image.data, mimeType: image.mimeType },
+                hostId,
+                prompt,
+              );
               continue;
             }
           }
-          requestDesktopFilePromptChip(path);
+          requestDesktopFilePromptChip(path, hostId, prompt);
         }
       })();
     },

@@ -954,7 +954,9 @@ func (h *CamberHandler) newRequestContext(method string) (context.Context, conte
 	if _, ok := h.noDeadlineMethods[method]; ok {
 		return context.WithCancel(context.Background())
 	}
-	if _, ok := h.concurrentMethods[method]; ok {
+	// Conversation reads bypass the registration map. Allow the subagent
+	// reader its full 20 seconds to start the provider and read the thread.
+	if _, ok := h.concurrentMethods[method]; ok || method == methods.ConversationReadSubagentMethod {
 		return context.WithTimeout(context.Background(), concurrentRequestTimeout)
 	}
 	return context.WithTimeout(context.Background(), serializedRequestTimeout)

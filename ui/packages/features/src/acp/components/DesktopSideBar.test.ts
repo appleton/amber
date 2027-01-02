@@ -1,9 +1,10 @@
-import * as api from "@camber/helperapi";
+import * as helper from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick, type ComponentProps } from "svelte";
 import { get } from "svelte/store";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getConversationActions } from "../conversationActions.svelte";
+import { ACPAgentRepository } from "../features/AgentRepository.svelte";
 import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
 import { appState } from "../hostAdapter";
 import { initializeStatefulModule } from "../hostRpc";
@@ -13,9 +14,14 @@ import { showDesktopSystemContextMenu } from "./chat/desktopSystemContextMenu";
 import Harness from "./DesktopSideBar.test.svelte";
 import { FederatedWorkspaces } from "./hosts/FederatedWorkspaces.svelte";
 import { WorkspaceCreation } from "./hosts/WorkspaceCreation.svelte";
+import { ROW_EXIT_DURATION_MS } from "./sidebar/rowExitTransition";
 import * as menuSpec from "./ui/menuSpec";
 
 vi.mock("./chat/desktopSystemContextMenu", () => ({ showDesktopSystemContextMenu: vi.fn() }));
+
+function workspaceCard(name: string) {
+  return screen.getByRole("button", { name }).closest<HTMLElement>(".desktop-sidebar-workspace")!;
+}
 
 function selectMenuAction(label: string) {
   vi.mocked(showDesktopSystemContextMenu).mockImplementationOnce(async (items) => {
@@ -116,7 +122,7 @@ function remoteModel(localProjects: ACPNavProject[] = []) {
 it("keeps a new workspace first among siblings and only polls Git after checkout", async () => {
   // Leave the initial poll in flight while the checkout finishes.
   const statuses = vi
-    .spyOn(api, "camberGithubWorktreeStatuses")
+    .spyOn(helper, "camberGithubWorktreeStatuses")
     .mockReturnValue(new Promise(() => {}));
   try {
     const projects = [
@@ -326,7 +332,12 @@ it("drags Main checkout below a worktree and restores its position on remount", 
   }
   await fireEvent.pointerDown(main, { button: 0, clientX: 10, clientY: 110 });
   await fireEvent.pointerMove(window, { clientX: 10, clientY: 198 });
+  const preview = document.querySelector<HTMLElement>(".reorder-drag-preview")!;
+  expect(preview).toHaveAttribute("inert");
+  expect(within(preview).getByText("Main checkout")).toBeInTheDocument();
+  expect(within(preview).getByText("1 conversation")).toBeInTheDocument();
   await fireEvent.pointerUp(window, { clientX: 10, clientY: 198 });
+  expect(preview).not.toBeInTheDocument();
   await waitFor(() => expect(below()).toBe(true));
   view.unmount();
   render(Harness, { props });
@@ -425,7 +436,9 @@ describe("Chats across hosts", () => {
     expect(chats.queryByText("This Mac")).toBeNull();
     expect(chats.queryByText("Server")).toBeNull();
     expect(chats.queryByTitle("This Mac")).toBeNull();
-    expect(chats.getByTitle("Server").querySelector('[data-icon="cloud"]')).toBeInTheDocument();
+    const hostIcon = chats.getByTitle("Server");
+    expect(hostIcon.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(hostIcon.querySelector(".host-app-icon")).toBeNull();
     expect(chats.getByRole("button", { name: "Remote on Server" })).toBeEnabled();
     expect(chats.getByRole("button", { name: "Away on Laptop" })).toBeDisabled();
     await fireEvent.keyDown(window, { metaKey: true, key: "2" });
@@ -500,18 +513,20 @@ describe("New workspace host picker", () => {
     );
   });
 
-  it("shows the host icon and name inline only on remote workspaces", () => {
+  it("shows the conversation count followed by on, a monochrome symbol and the host name", () => {
     setup([root], [clone, worktree("/remote/feature", clone.path)]);
-    expect(screen.queryByRole("button", { name: "Server" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Main checkout" })).toHaveTextContent(
-      /^Main checkout$/,
-    );
-    for (const name of ["Main checkout on Server", "feature on Server"]) {
+    for (const name of ["Main checkout", "Main checkout on Server", "feature on Server"]) {
       const row = screen.getByRole("button", { name });
-      expect(row).toHaveTextContent("on Server");
-      const label = within(row).getByText("Server").parentElement!;
-      expect(label.querySelector('svg, [data-symbol="cloud"]')).toBeInTheDocument();
-      expect(label.querySelector('[data-icon="cloud"]')).toBeNull();
+      expect(row).not.toHaveTextContent("on Server");
+      const card = workspaceCard(name);
+      const local = name === "Main checkout";
+      const on = within(card).getByText("on");
+      expect(on.previousElementSibling).toHaveTextContent("0 conversations");
+      const icon = on.nextElementSibling!;
+      expect(icon.firstElementChild).toHaveAttribute("aria-hidden", "true");
+      expect(icon.querySelector(".host-app-icon")).toBeNull();
+      expect(icon.querySelector('[aria-label="Online"]')).toBeNull();
+      expect(icon?.nextElementSibling).toHaveTextContent(local ? "This Mac" : "Server");
     }
   });
 
@@ -609,6 +624,7 @@ describe("federated sidebar", () => {
   function setup(
     activeRemote?: { hostId: string; conversationId: string },
     draft?: ACPNavConversation,
+    homePath?: string,
   ) {
     const { open, model } = remoteModel();
     model.catalogs = [
@@ -642,11 +658,11 @@ describe("federated sidebar", () => {
           ? [
               {
                 ...navToConversationSummary(draft),
-                title: "On the server",
+                title: draft.sessionId ? draft.title : "On the server",
                 draftPromptPresent: true,
               },
             ]
-          : [],
+          : model.catalogs[0]!.state!.conversations!.map(navToConversationSummary),
         archiveSession,
         renameConversation,
         restoreConversation,
@@ -656,6 +672,7 @@ describe("federated sidebar", () => {
     } as unknown as Parameters<typeof model.runtimes.set>[1]);
     const editWorkspace = vi.spyOn(model, "editWorkspace").mockResolvedValue(undefined);
     const props = {
+      home: homePath ? { hostId: "server", path: homePath } : undefined,
       projects: [project("/repo")],
       conversations: [conv("same", "/repo")],
       onSelectWorkspace: vi.fn(),
@@ -687,7 +704,7 @@ describe("federated sidebar", () => {
     };
   }
 
-  it("collapses only the selected host’s list and shows its own activity", async () => {
+  it("summarizes activity on the matching host only", async () => {
     const { props, openConversation } = setup(
       undefined,
       conv("same", "/repo", {
@@ -695,30 +712,31 @@ describe("federated sidebar", () => {
       }),
     );
     const remote = within(screen.getByRole("group", { name: "Server · /repo" }));
-    await fireEvent.click(remote.getByRole("button", { name: "Collapse Main checkout on Server" }));
-    expect(remote.queryByRole("listitem")).toBeNull();
+    expect(remote.queryByRole("button", { name: /Collapse Main checkout/ })).toBeNull();
     expect(remote.getByLabelText("Workspace responding")).toBeVisible();
-    // Label queries include hidden rows. Their animation timers must be gone.
-    expect(remote.queryByLabelText("Conversation responding")).toBeNull();
-    await fireEvent.click(remote.getByRole("button", { name: "Expand Main checkout on Server" }));
-    expect(remote.getByLabelText("Conversation responding")).toBeVisible();
-    expect(remote.queryByLabelText("Workspace responding")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
+    expect(screen.getAllByLabelText("Workspace responding")).toHaveLength(1);
+    expect(remote.queryByTestId("acp-conversation-row")).toBeNull();
+
     expect(props.onSelectWorkspace).not.toHaveBeenCalled();
     expect(openConversation).not.toHaveBeenCalled();
   });
 
   it("uses the draft preview from the workspace's own host", () => {
-    setup(undefined, conv("same", "/repo", { sessionId: undefined, title: "New conversation" }));
+    setup(
+      undefined,
+      conv("same", "/repo", { sessionId: undefined, title: "New conversation" }),
+      "/repo",
+    );
     const remote = screen.getByRole("button", { name: "On the server" });
-    expect(within(remote).getByLabelText("Unsent draft")).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
+    expect(within(remote.parentElement!).getByLabelText("Unsent draft")).toBeVisible();
+    expect(workspaceCard("Main checkout on Server")).toHaveTextContent("2 conversations");
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
   it("marks an unsent remote reply without changing the saved title or the matching local row", () => {
-    setup(undefined, conv("same", "/repo", { title: "Saved title" }));
+    setup(undefined, conv("same", "/repo", { title: "Saved title" }), "/repo");
     const remote = screen.getByRole("button", { name: "Saved title" });
-    expect(within(remote).getByLabelText("Unsent draft")).toBeVisible();
+    expect(within(remote.parentElement!).getByLabelText("Unsent draft")).toBeVisible();
     expect(screen.getAllByLabelText("Unsent draft")).toHaveLength(1);
   });
 
@@ -783,11 +801,11 @@ describe("federated sidebar", () => {
       await fireEvent.click(remove());
       expect(props.onSelectWorkspace).not.toHaveBeenCalled();
       expect(screen.queryByText("Delete workspace?")).toBeNull();
-      expect(screen.queryByText("Title branch")).toBeNull();
-      expect(screen.getByText("Remote parent")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "wt on Server" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Main checkout on Server" })).toBeVisible();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting workspace..." }));
       expect(remove()).toBeVisible();
-      expect(screen.getByText("Title branch")).toBeVisible();
+      expect(screen.getByRole("button", { name: "wt on Server" })).toBeVisible();
       await vi.advanceTimersByTimeAsync(4000);
       expect(editWorkspace).not.toHaveBeenCalled();
     });
@@ -875,6 +893,23 @@ describe("federated sidebar", () => {
     expect(onSelectWorkspace).toHaveBeenCalledTimes(3);
   });
 
+  it("routes Cmd-T to the tab menu and keeps Cmd-P for the search palette", async () => {
+    setup();
+    const open = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("camber:desktop-new-tab", open);
+    onTestFinished(() => window.removeEventListener("camber:desktop-new-tab", open));
+    expect(await fireEvent.keyDown(window, { metaKey: true, key: "t" })).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull();
+    await fireEvent.keyDown(window, { metaKey: true, key: "p" });
+    expect(await screen.findByRole("dialog", { name: "Search conversations" })).toBeVisible();
+    await fireEvent.keyDown(window, { metaKey: true, key: "t" });
+    expect(
+      window.dispatchEvent(new CustomEvent("camber:desktop-new-tab", { cancelable: true })),
+    ).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   it("opens spawned remote conversations through search on the matching host", async () => {
     const { openConversation } = setup();
     await fireEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -907,11 +942,11 @@ describe("federated sidebar", () => {
   });
 
   it("renames and archives only on the owning host despite identical local IDs", async () => {
-    const { renameConversation, archiveSession, refresh } = setup();
+    const { renameConversation, archiveSession, refresh } = setup(undefined, undefined, "/repo");
     selectMenuAction("Rename Conversation");
     await fireEvent.contextMenu(screen.getByText("Remote parent"));
     const input = await screen.findByLabelText("Rename Remote parent");
-    expect(present("Title same")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     await fireEvent.input(input, { target: { value: "New title" } });
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(renameConversation).toHaveBeenCalledWith("same", "New title");
@@ -935,11 +970,47 @@ describe("federated sidebar", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledWith("server", { force: true }));
   });
 
+  it("shows only offline dots in the sidebar and every connection state on Home", async () => {
+    const { view, props } = setup({ hostId: "server", conversationId: "same" }, undefined, "/repo");
+    const { model } = props.federation;
+    for (const [status, label] of [
+      ["checking", "Checking…"],
+      ["accessFailed", "Offline"],
+      ["authorizing", "Connecting…"],
+      [undefined, "Online"],
+    ] as const) {
+      model.catalogs = [{ ...model.catalogs[0]!, online: !status, status }];
+      await view.rerender({ federation: { ...props.federation, projects: model.projects } });
+      const home = within(screen.getByRole("region", { name: "Workspace home" }));
+      const remote = within(workspaceCard("Main checkout on Server"));
+      expect(home.getByRole("img", { name: label })).toBeVisible();
+      const dot = remote.queryByRole("img", { name: /^(Online|Offline|Checking…|Connecting…)$/ });
+      if (label === "Offline") expect(dot).toHaveAccessibleName("Offline");
+      else expect(dot).toBeNull();
+    }
+  });
+
+  it("targets the remote checkout from Home when the same path exists locally", async () => {
+    const { props } = setup({ hostId: "server", conversationId: "same" }, undefined, "/repo");
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    selectMenuAction("New Conversation");
+    await fireEvent.contextMenu(home.getByRole("heading", { level: 1 }));
+    await waitFor(() =>
+      expect(props.federation.chooseWorkspace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: expect.objectContaining({ id: "server" }),
+          project: expect.objectContaining({ path: "/repo" }),
+        }),
+      ),
+    );
+  });
+
   it("keeps the local row when the composer archives a matching remote ID", async () => {
-    setup({ hostId: "server", conversationId: "same" });
+    setup({ hostId: "server", conversationId: "same" }, undefined, "/repo");
+    expect(screen.getByText("Remote parent")).toBeVisible();
     expect(getConversationActions()?.archiveConversation("same")).toBe(true);
     await waitFor(() => expect(screen.queryByText("Remote parent")).toBeNull());
-    expect(present("Title same")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     expect(screen.queryByText("Title kid")).toBeNull();
   });
 
@@ -974,19 +1045,18 @@ describe("DesktopSideBar workspace conversations", () => {
           ],
         },
       });
-      expect(present("Title old")).toBe(true);
-      expect(present("Title project")).toBe(true);
-      expect(present("Title chat")).toBe(true);
+      const chats = within(screen.getByRole("group", { name: "Chats" }));
+      expect(chats.getByText("Title old")).toBeVisible();
+      expect(chats.getByText("Title chat")).toBeVisible();
+      expect(chats.queryByText("Title project")).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: /Collapse Chats/ }));
-      await waitFor(() => expect(present("Title old")).toBe(false));
-      expect(present("Title chat")).toBe(false);
-      expect(present("Title project")).toBe(true);
+      expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     } finally {
       appState.set(previous);
     }
   });
 
-  it("lists spawned conversations at the same level as their parent", () => {
+  it("counts all generations of spawned conversations", () => {
     render(Harness, {
       props: {
         projects: [project("/repo")],
@@ -998,9 +1068,9 @@ describe("DesktopSideBar workspace conversations", () => {
         activeConversationId: "g",
       },
     });
-    const list = screen.getByText("Title p").closest("ul")!;
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    for (const id of ["c", "g"]) expect(screen.getByText("Title " + id).closest("ul")).toBe(list);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("3 conversations");
+    expect(screen.queryByTestId("acp-conversation-row")).toBeNull();
+
     expect(screen.queryByRole("button", { name: /sub-agent/ })).toBeNull();
   });
 
@@ -1011,8 +1081,9 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", "/repo/wt"), child("c", "/repo", "p")],
       },
     });
-    expect(present("Title p")).toBe(true);
-    expect(present("Title c")).toBe(true);
+    for (const name of ["Main checkout", "wt"])
+      expect(workspaceCard(name)).toHaveTextContent("1 conversation");
+
     expect(screen.queryByRole("button", { name: /sub-agent/ })).toBeNull();
   });
 
@@ -1023,8 +1094,7 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", "/a"), child("c", "/b", "p")],
       },
     });
-    expect(present("Title p")).toBe(false);
-    expect(present("Title c")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
   it("keeps a child top-level in its own group when the parent lives in another", async () => {
@@ -1034,11 +1104,9 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", ACP_CHAT_WORKSPACE_PATH), child("c", "/repo", "p")],
       },
     });
-    expect(present("Title c")).toBe(true);
-    expect(screen.queryByRole("button", { name: /1 sub-agent/ })).toBeNull();
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
     await fireEvent.click(screen.getByRole("button", { name: /Collapse Chats/ }));
-    await waitFor(() => expect(present("Title p")).toBe(false));
-    expect(present("Title c")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
   it("renders a sub-agent in another worktree under that worktree, not its parent", () => {
@@ -1048,11 +1116,11 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [conv("p", "/repo"), child("c", "/wt", "p")],
       },
     });
-    expect(present("Title c")).toBe(true);
-    expect(screen.queryByRole("button", { name: /1 sub-agent/ })).toBeNull();
+    expect(workspaceCard("wt")).toHaveTextContent("1 conversation");
+    expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation");
   });
 
-  it("rolls up activity and lists every conversation inline", () => {
+  it("includes older spawned conversations in workspace activity", () => {
     const others = [0, 1, 2, 3, 4].map((i) => conv(`o${i}`, "/repo", { age: i }));
     const hiddenPlain = conv("plain", "/repo", { age: 10 });
     const hiddenPlainKid = child("plain-kid", "/repo", "plain", { age: 10 });
@@ -1067,12 +1135,9 @@ describe("DesktopSideBar workspace conversations", () => {
         conversations: [...others, hiddenPlain, hiddenPlainKid, busyParent, busyKid],
       },
     });
-    expect(screen.getAllByRole("listitem")).toHaveLength(9);
-    expect(screen.getByLabelText("Conversation responding")).toBeVisible();
-    expect(present("Title busy")).toBe(true);
-    expect(present("Title plain")).toBe(true);
-    expect(present("Title busy-kid")).toBe(true);
-    expect(present("Title plain-kid")).toBe(true);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("9 conversations");
+    expect(screen.getByLabelText("Workspace responding")).toBeVisible();
+    expect(screen.queryByTestId("acp-conversation-row")).toBeNull();
   });
 
   describe("archive cascade", () => {
@@ -1083,6 +1148,7 @@ describe("DesktopSideBar workspace conversations", () => {
       );
     const archivedIds = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.map((call) => call[3]);
     const props = (archiveSession: ReturnType<typeof vi.fn>) => ({
+      home: { hostId: "local", path: "/repo" },
       projects: [project("/repo")],
       conversations: [conv("p", "/repo"), child("c", "/repo", "p")],
       archiveSession,
@@ -1127,6 +1193,7 @@ describe("DesktopSideBar workspace conversations", () => {
       const archiveSession = vi.fn(async () => {});
       render(Harness, {
         props: {
+          home: { hostId: "local", path: "/repo" },
           projects: [project("/repo")],
           conversations: [
             conv("p", "/repo"),
@@ -1145,6 +1212,7 @@ describe("DesktopSideBar workspace conversations", () => {
       const archiveSession = vi.fn(async () => {});
       render(Harness, {
         props: {
+          home: { hostId: "local", path: "/repo" },
           projects: [project("/repo"), worktree("/wt", "/repo")],
           conversations: [
             conv("p", "/repo"),
@@ -1157,7 +1225,7 @@ describe("DesktopSideBar workspace conversations", () => {
       });
       await middleClick("Title p");
       await waitFor(() => expect(archivedIds(archiveSession).sort()).toEqual(["c", "p", "wg"]));
-      expect(present("Title w")).toBe(true);
+      expect(workspaceCard("wt")).toHaveTextContent("1 conversation");
     });
 
     it("leaves sub-agents alone when the parent archive fails", async () => {
@@ -1176,10 +1244,401 @@ describe("DesktopSideBar workspace conversations", () => {
 });
 
 describe("Workspace conversation rows", () => {
+  it("keeps active conversations first and moves finished turns into completion order", async () => {
+    const working = conv("running", "/repo", {
+      age: 30,
+      liveStatus: { working: true, waitingForUser: false, unread: false },
+    });
+    const waiting = conv("waiting", "/repo", {
+      age: 40,
+      liveStatus: { working: false, waitingForUser: true, unread: false },
+    });
+    const recent = conv("recent", "/repo", {
+      age: 20,
+      lastTurnEndedAt: "2026-07-29T11:59:00.000Z",
+    });
+    const unread = conv("unread", "/repo", {
+      age: 5,
+      lastTurnEndedAt: "2026-07-29T11:56:00.000Z",
+      liveStatus: { working: false, waitingForUser: false, unread: true },
+    });
+    const legacy = conv("legacy", "/repo", { age: 2 });
+    let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [legacy, unread, recent, working, waiting],
+        onConversationRepo: (value) => (repo = value),
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const titles = () => home.getAllByText(/^Title /).map((node) => node.textContent);
+    expect(titles()).toEqual([
+      "Title running",
+      "Title waiting",
+      "Title recent",
+      "Title legacy",
+      "Title unread",
+    ]);
+    expect(home.getAllByRole("time").map((time) => time.getAttribute("datetime"))).toEqual([
+      working.updatedAt,
+      waiting.updatedAt,
+      recent.lastTurnEndedAt,
+      legacy.updatedAt,
+      unread.lastTurnEndedAt,
+    ]);
+
+    repo!.replaceConversations([
+      legacy,
+      unread,
+      recent,
+      waiting,
+      { ...working, liveStatus: undefined, lastTurnEndedAt: "2026-07-29T12:00:00.000Z" },
+    ]);
+    await waitFor(() =>
+      expect(titles()).toEqual([
+        "Title waiting",
+        "Title running",
+        "Title recent",
+        "Title legacy",
+        "Title unread",
+      ]),
+    );
+  });
+
+  it("moves focus through visible Home conversations and expanded children in display order", async () => {
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("a", "/repo", { age: 1 }),
+          child("worker", "/repo", "a"),
+          conv("b", "/repo", { age: 2 }),
+        ],
+      },
+    });
+    const page = screen.getByRole("region", { name: "Workspace home" });
+    const home = within(page);
+    const first = home.getByRole("button", { name: /^Title a/ });
+    const last = home.getByRole("button", { name: /^Title b/ });
+    expect(await fireEvent.keyDown(page, { key: "j", metaKey: true })).toBe(true);
+    await fireEvent.keyDown(page, { key: "ArrowDown" });
+    expect(first).toHaveFocus();
+    await fireEvent.keyDown(first, { key: "j" });
+    const worker = home.getByRole("button", { name: /^Title worker/ });
+    expect(worker).toHaveFocus();
+    await fireEvent.keyDown(worker, { key: "j" });
+    expect(last).toHaveFocus();
+    await fireEvent.keyDown(last, { key: "ArrowDown" });
+    expect(last).toHaveFocus();
+    await fireEvent.keyDown(last, { key: "k" });
+    expect(worker).toHaveFocus();
+    await fireEvent.keyDown(worker, { key: "ArrowUp" });
+    expect(first).toHaveFocus();
+    await fireEvent.keyDown(first, { key: "k" });
+    expect(first).toHaveFocus();
+    await fireEvent.keyDown(first, { key: "h" });
+    await fireEvent.keyDown(first, { key: "j" });
+    expect(last).toHaveFocus();
+  });
+
+  it("reveals the undo countdown when archiving from the Home context menu", async () => {
+    const onCollapsedChange = vi.fn();
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo")],
+        collapsed: true,
+        onCollapsedChange,
+      },
+    });
+    selectMenuAction("Archive Conversation");
+    await fireEvent.contextMenu(
+      within(screen.getByRole("region", { name: "Workspace home" })).getByText("Title a"),
+    );
+    expect(onCollapsedChange).toHaveBeenCalledWith(false);
+    expect(screen.getByText("Archiving conversation...")).toBeInTheDocument();
+  });
+
+  it("archives the focused Home conversation with e and lets ⌘Z cancel the countdown", async () => {
+    const archiveSession = vi.fn(async () => []);
+    const onCollapsedChange = vi.fn();
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("a", "/repo", { age: 1 }),
+          child("worker", "/repo", "a"),
+          conv("b", "/repo", { age: 2 }),
+        ],
+        collapsed: true,
+        onCollapsedChange,
+        archiveSession,
+      },
+    });
+    const page = screen.getByRole("region", { name: "Workspace home" });
+    const home = within(page);
+    const first = home.getByRole("button", { name: /^Title a/ });
+    const next = home.getByRole("button", { name: /^Title b/ });
+    expect(await fireEvent.keyDown(page, { key: "e" })).toBe(true);
+    first.focus();
+    expect(await fireEvent.keyDown(first, { key: "e", metaKey: true })).toBe(true);
+    const animate = vi.spyOn(first.closest(".home-thread")!, "animate");
+    await fireEvent.keyDown(first, { key: "e" });
+    expect(animate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ duration: ROW_EXIT_DURATION_MS }),
+    );
+    expect(onCollapsedChange).toHaveBeenCalledWith(false);
+    expect(screen.getByText("Archiving 2 conversations...")).toBeInTheDocument();
+    expect(home.queryByText("Title a")).toBeNull();
+    expect(home.queryByText("Title worker")).toBeNull();
+    expect(next).toHaveFocus();
+    await fireEvent.keyDown(next, { key: "e", repeat: true });
+    expect(next).toHaveFocus();
+    const archive = home.getByRole("button", { name: "2 archived conversations" });
+    await fireEvent.click(archive);
+    expect(home.getByRole("button", { name: "Restore Title a" })).toBeEnabled();
+    expect(home.getByRole("button", { name: "Restore Title worker" })).toBeEnabled();
+
+    await fireEvent.keyDown(next, { key: "z", metaKey: true });
+    expect(archive).not.toBeInTheDocument();
+    expect(screen.queryByText("Archiving 2 conversations...")).toBeNull();
+    expect(home.getByText("Title a")).toBeVisible();
+    expect(home.getByText("Title worker")).toBeVisible();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("restores a pending child together with a subsequently archived parent", async () => {
+    const archiveSession = vi.fn(async () => []);
+    const restoreChild = vi.fn();
+    render(Harness, {
+      props: {
+        onCloseConversationForRemoval: (_host, id) =>
+          id === "worker" ? Promise.resolve(restoreChild) : undefined,
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo"), child("worker", "/repo", "a")],
+        archiveSession,
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    for (const title of [/^Title worker/, /^Title a/]) {
+      const button = home.getByRole("button", { name: title });
+      button.focus();
+      await fireEvent.keyDown(button, { key: "e" });
+    }
+    expect(restoreChild).toHaveBeenCalledExactlyOnceWith(true);
+    await fireEvent.click(home.getByRole("button", { name: "2 archived conversations" }));
+    await fireEvent.click(home.getByRole("button", { name: "Restore Title worker" }));
+    expect(home.getByRole("button", { name: /^Title worker/ })).toBeVisible();
+    expect(home.getByRole("button", { name: /^Title a/ })).toBeVisible();
+    expect(screen.queryByText(/Archiving/)).toBeNull();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("restores a pending archive from Home before it reaches the helper", async () => {
+    const archiveSession = vi.fn(async () => []);
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo"), child("worker", "/repo", "a")],
+        archiveSession,
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const worker = home.getByRole("button", { name: /^Title worker/ });
+    const animate = vi.spyOn(worker.closest("li")!, "animate");
+    worker.focus();
+    await fireEvent.keyDown(worker, { key: "e" });
+    expect(animate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ duration: ROW_EXIT_DURATION_MS }),
+    );
+    await fireEvent.click(home.getByRole("button", { name: "1 archived conversation" }));
+    await fireEvent.click(home.getByRole("button", { name: "Restore Title worker" }));
+    expect(home.getByRole("button", { name: /^Title worker/ })).toBeVisible();
+    expect(screen.queryByText("Archiving conversation...")).toBeNull();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("opens and closes only the focused conversation’s subagents with h/l and the arrow keys", async () => {
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo"), child("worker", "/repo", "a"), conv("b", "/repo")],
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const parent = home.getByRole("button", { name: /^Title a/ });
+    const disclosure = home.getByRole("button", { name: "1 subagent for Title a" });
+    const other = home.getByRole("button", { name: /^Title b/ });
+    other.focus();
+    expect(await fireEvent.keyDown(other, { key: "ArrowRight" })).toBe(true);
+    parent.focus();
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await fireEvent.keyDown(parent, { key: "h" });
+    expect(await fireEvent.keyDown(parent, { key: "l", metaKey: true })).toBe(true);
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    for (const [open, close] of [
+      ["l", "h"],
+      ["ArrowRight", "ArrowLeft"],
+    ] as const) {
+      await fireEvent.keyDown(parent, { key: open });
+      await fireEvent.keyDown(parent, { key: open, repeat: true });
+      expect(disclosure).toHaveAttribute("aria-expanded", "true");
+      expect(home.getByText("Title worker")).toBeVisible();
+      expect(parent).toHaveFocus();
+      await fireEvent.keyDown(parent, { key: "j" });
+      const worker = home.getByRole("button", { name: /^Title worker/ });
+      expect(worker).toHaveFocus();
+      expect(await fireEvent.keyDown(worker, { key: open })).toBe(false);
+      expect(worker).toHaveFocus();
+      await fireEvent.keyDown(worker, { key: close });
+      expect(parent).toHaveFocus();
+      await fireEvent.keyDown(parent, { key: close, repeat: true });
+      expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      expect(home.queryByText("Title worker")).toBeNull();
+      expect(parent).toHaveFocus();
+    }
+  });
+
+  it("nests single-line CLI and saved native agents under their own Home conversation", async () => {
+    const openSubagent = vi.fn();
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        openSubagent,
+        conversations: [
+          child("nested", "/repo", "cli"),
+          child("cli", "/repo", "parent"),
+          conv("other", "/repo", { age: 1 }),
+          conv("parent", "/repo", {
+            age: 2,
+            metadata: {
+              subagents: [
+                { key: "claude:a", title: "Check docs", status: "completed" },
+                { key: "claude:b", parentKey: "claude:a", title: "Check links" },
+                { key: "codex:worker", title: "Review tests", status: "running" },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const disclosure = home.getByRole("button", { name: "5 subagents for Title parent" });
+    expect(home.getAllByRole("button", { name: /subagents for/ })).toHaveLength(1);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const agentList = home.getAllByRole("list")[0]!;
+    expect(agentList.previousElementSibling).toHaveTextContent("Title parent");
+    expect(agentList.children).toHaveLength(3);
+    const cli = within(agentList).getByRole("button", { name: /^Title cli/ });
+    expect(cli.querySelector(".grid")).toBeNull();
+    expect(cli.closest("li")).toHaveTextContent("Title nested");
+    expect(within(agentList).queryByRole("button", { name: /Archive Title cli/ })).toBeNull();
+    const claude = within(agentList).getByRole("button", { name: /Check docs/ });
+    expect(claude).not.toHaveTextContent("Completed");
+    expect(claude.closest("li")).toHaveTextContent("Check links");
+    await fireEvent.click(claude);
+    expect(openSubagent).toHaveBeenCalledWith(
+      "parent",
+      expect.objectContaining({ key: "claude:a" }),
+      false,
+    );
+    await fireEvent.click(home.getByRole("button", { name: /Review tests/ }), { metaKey: true });
+    expect(openSubagent).toHaveBeenCalledWith(
+      "parent",
+      expect.objectContaining({ key: "codex:worker" }),
+      true,
+    );
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(home.queryByRole("list")).toBeNull();
+    expect(home.getByRole("button", { name: /^Title parent/ })).toBeVisible();
+    expect(home.getByRole("button", { name: /^Title other/ })).toBeVisible();
+    await fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(home.getByText("Title nested")).toBeVisible();
+    expect(home.getByText("Check links")).toBeVisible();
+    expect(home.getByText("Review tests")).toBeVisible();
+    const nested = home.getByRole("button", { name: "Check links" });
+    nested.focus();
+    expect(await fireEvent.keyDown(nested, { key: "e" })).toBe(true);
+    expect(nested).toHaveFocus();
+    await fireEvent.keyDown(nested, { key: "ArrowLeft" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(home.getByRole("button", { name: /^Title parent/ })).toHaveFocus();
+  });
+
+  it("shows each conversation's model, fast mode and effort beneath the title", () => {
+    const cache = vi.spyOn(ACPAgentRepository.prototype, "cachedConfigFor").mockReturnValue({
+      agentServer: "codex",
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "other",
+          options: [
+            { value: "other", name: "Other model" },
+            { value: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+          ],
+        },
+        {
+          id: "reasoning_effort",
+          name: "Reasoning effort",
+          type: "select",
+          currentValue: "high",
+          options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+        },
+        { id: "fast-mode", name: "Fast mode", type: "boolean", currentValue: false },
+      ],
+      availableCommands: [],
+      modes: null,
+      promptCapabilities: null,
+      agentInfo: null,
+      cachedAt: new Date().toISOString(),
+    });
+    onTestFinished(() => cache.mockRestore());
+    const selections = { model: "gpt-6.3-astra", "fast-mode": true, reasoning_effort: "low" };
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("fast", "/repo", {
+            agentServer: "codex",
+            metadata: { sessionConfig: { selections } },
+          }),
+          conv("older", "/repo", { agentServer: "codex" }),
+        ],
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const fast = home.getByRole("button", { name: /^Title fast/ });
+    expect(within(fast).getByText("GPT-6.3 Astra")).toBeVisible();
+    expect(within(fast).getByText("Light")).toBeVisible();
+    expect(within(fast).getByLabelText("Fast mode")).toBeVisible();
+    const older = home.getByRole("button", { name: /^Title older/ });
+    expect(within(older).getByText("codex")).toBeVisible();
+    expect(older).not.toHaveTextContent(/GPT-6.3 Astra|Light/);
+    expect(within(older).queryByLabelText("Fast mode")).toBeNull();
+  });
+
   it("shows the draft pencil only while a prompt is pending", async () => {
     let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
     render(Harness, {
       props: {
+        home: { hostId: "local", path: "/repo" },
         projects: [project("/repo")],
         conversations: [conv("a", "/repo")],
         onConversationRepo: (value) => (repo = value),
@@ -1187,13 +1646,106 @@ describe("Workspace conversation rows", () => {
     });
     repo!.setDraftPromptPresence("a", true);
     expect(await screen.findByLabelText("Unsent draft")).toBeVisible();
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    expect(home.getByRole("time")).toBeVisible();
     repo!.setDraftPromptPresence("a", false);
+    expect(await home.findByRole("time")).toBeVisible();
     await waitFor(() => expect(screen.queryByLabelText("Unsent draft")).toBeNull());
+  });
+
+  it("previews closed conversations, refreshing only active rows until the turn settles", async () => {
+    const read = vi
+      .spyOn(helper, "camberConversationReadPreviews")
+      .mockResolvedValueOnce({
+        previews: {
+          idle: "**Most recent reply**\n\n## See [details](https://example.org)",
+          busy: "Running\n  tests",
+        },
+      })
+      .mockResolvedValueOnce({ previews: { busy: "Testing the second case" } })
+      .mockResolvedValue({ previews: { busy: "Both tests passed" } });
+    onTestFinished(() => read.mockRestore());
+    let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
+    const idle = conv("idle", "/repo", { age: 2 });
+    const busy = conv("busy", "/repo", {
+      liveStatus: { working: true, waitingForUser: false, unread: false },
+    });
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [idle, busy],
+        onConversationRepo: (value) => (repo = value),
+      },
+    });
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    const reply = await home.findByText("Most recent reply See details");
+    expect(reply.textContent).toBe("Most recent reply See details");
+    expect(home.getByText("Running tests").textContent).toBe("Running tests");
+    expect(await home.findByText("Testing the second case", {}, { timeout: 2500 })).toBeVisible();
+    expect(read).toHaveBeenLastCalledWith({ conversationIds: ["busy"] });
+    repo!.replaceConversations([
+      idle,
+      { ...busy, liveStatus: undefined, lastTurnEndedAt: "2026-07-29T12:05:00Z" },
+    ]);
+    expect(await home.findByText("Both tests passed")).toBeVisible();
+    expect(reply).toBeVisible();
+    expect(read).toHaveBeenLastCalledWith({ conversationIds: ["busy"] });
+  });
+
+  it("moves recent tools through the live preview until reply text resumes", async () => {
+    const first = { toolCallId: "a", title: "Read /repo/main.go", kind: "read" };
+    const read = vi
+      .spyOn(helper, "camberConversationReadPreviews")
+      .mockResolvedValueOnce({
+        previews: { busy: "Read /repo/main.go" },
+        tools: { busy: [{ ...first, status: "in_progress" }] },
+      })
+      .mockResolvedValueOnce({
+        previews: { busy: "Run tests" },
+        tools: {
+          busy: [
+            {
+              toolCallId: "b",
+              title: "/bin/zsh -lc 'cd /repo && CI=1 pnpm test'",
+              kind: "execute",
+              status: "failed",
+            },
+            { ...first, status: "completed" },
+          ],
+        },
+      })
+      .mockResolvedValue({ previews: { busy: "I found the failure." } });
+    onTestFinished(() => read.mockRestore());
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [
+          conv("busy", "/repo", {
+            liveStatus: { working: true, waitingForUser: false, unread: false },
+          }),
+        ],
+      },
+    });
+    const calls = within(await screen.findByRole("list", { name: "Recent tool calls" }));
+    const initial = calls.getByRole("listitem");
+    expect(initial).toHaveTextContent("Read ./main.go");
+    expect(initial).toHaveTextContent("in progress");
+    await calls.findByText("pnpm test", {}, { timeout: 2500 });
+    const items = calls.getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("failed");
+    expect(items[1]).toBe(initial);
+    expect(initial).toHaveTextContent("completed");
+    expect(await screen.findByText("I found the failure.", {}, { timeout: 2500 })).toBeVisible();
+    expect(initial).not.toBeInTheDocument();
   });
 
   it("shows each conversation’s activity on its own row", () => {
     render(Harness, {
       props: {
+        home: { hostId: "local", path: "/repo" },
         projects: [project("/repo")],
         conversations: [
           conv("a", "/repo", {
@@ -1202,20 +1754,27 @@ describe("Workspace conversation rows", () => {
           conv("b", "/repo", {
             liveStatus: { working: false, waitingForUser: true, unread: false },
           }),
+          conv("c", "/repo", {
+            liveStatus: { working: false, waitingForUser: false, unread: true },
+          }),
+          conv("idle", "/repo", { age: 9 }),
         ],
       },
     });
-    const rows = screen.getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByRole("button", { name: /^Title a/ })).toBeVisible();
-    expect(within(rows[1]).getByRole("button", { name: /^Title b/ })).toBeVisible();
-    expect(screen.queryByText("2 conversations")).toBeNull();
-    expect(within(rows[0]).getByLabelText("Conversation responding")).toBeVisible();
-    expect(within(rows[1]).getByLabelText("Waiting for your input")).toBeVisible();
-    expect(screen.queryByLabelText("Workspace responding")).toBeNull();
+    const home = within(screen.getByRole("region", { name: "Workspace home" }));
+    expect(home.queryByRole("img", { name: "Online" })).toBeNull();
+    expect(home.getByLabelText("Conversation responding")).toBeVisible();
+    expect(home.getByLabelText("Waiting for your input")).toBeVisible();
+    expect(home.getByLabelText("Unread conversation")).toBeVisible();
+    expect(home.queryByRole("button", { name: /^Archive Title / })).toBeNull();
+    expect(home.getAllByRole("time")).toHaveLength(4);
+    expect(
+      within(home.getByRole("button", { name: /^Title idle/ })).getByRole("time"),
+    ).toHaveAttribute("datetime", conv("idle", "/repo", { age: 9 }).updatedAt);
+    expect(workspaceCard("Main checkout")).toHaveTextContent("4 conversations");
   });
 
-  it("updates the collapsed status as conversations wait, respond, and become unread", async () => {
+  it("updates the workspace status as conversations wait, respond, and become unread", async () => {
     const unread = conv("a", "/repo", {
       liveStatus: { working: false, waitingForUser: false, unread: true },
     });
@@ -1234,7 +1793,7 @@ describe("Workspace conversation rows", () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Collapse Main checkout" }));
+    expect(screen.queryByRole("button", { name: "Collapse Main checkout" })).toBeNull();
     expect(screen.queryByRole("listitem")).toBeNull();
     expect(screen.getByRole("img", { name: "Waiting for your input" })).toBeVisible();
     expect(screen.queryByRole("img", { name: "Workspace responding" })).toBeNull();
@@ -1248,11 +1807,11 @@ describe("Workspace conversation rows", () => {
     await waitFor(() =>
       expect(screen.queryByRole("img", { name: "Unread conversation" })).toBeNull(),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Expand Main checkout" }));
-    expect(screen.getByText("Title a")).toBeVisible();
+
+    expect(screen.queryByText("Title a")).toBeNull();
   });
 
-  it("shows activity once on the only conversation row", () => {
+  it("shows activity once on the workspace row", () => {
     render(Harness, {
       props: {
         projects: [project("/repo")],
@@ -1263,12 +1822,12 @@ describe("Workspace conversation rows", () => {
         ],
       },
     });
-    expect(screen.getByLabelText("Conversation responding")).toBeVisible();
-    expect(screen.queryByLabelText("Workspace responding")).toBeNull();
-    expect(present("Title a")).toBe(true);
+    expect(screen.getByLabelText("Workspace responding")).toBeVisible();
+    expect(screen.queryByLabelText("Conversation responding")).toBeNull();
+    expect(present("Title a")).toBe(false);
   });
 
-  it("keeps the unread dot on the nested conversation when its sibling disappears", async () => {
+  it("keeps the unread dot on the workspace when its sibling disappears", async () => {
     const projects = [project("/repo")];
     const session = conv("a", "/repo", {
       liveStatus: { working: false, waitingForUser: false, unread: true },
@@ -1281,17 +1840,11 @@ describe("Workspace conversation rows", () => {
         onConversationRepo: (value) => (repo = value),
       },
     });
-    expect(
-      within(screen.getAllByRole("listitem")[0]).getByLabelText("Unread conversation"),
-    ).toBeVisible();
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByLabelText("Unread conversation")).toBeVisible();
+    expect(workspaceCard("Main checkout")).toHaveTextContent("2 conversations");
     repo!.replaceConversations([session]);
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
-    expect(present("Title b")).toBe(false);
-    expect(present("Title a")).toBe(true);
-    expect(
-      within(screen.getAllByRole("listitem")[0]).getByLabelText("Unread conversation"),
-    ).toBeVisible();
+    await waitFor(() => expect(workspaceCard("Main checkout")).toHaveTextContent("1 conversation"));
+    expect(screen.getByLabelText("Unread conversation")).toBeVisible();
   });
 });
 
@@ -1305,34 +1858,28 @@ describe("DesktopSideBar empty states", () => {
         onActiveConversationIdChange,
       },
     });
-    expect(await screen.findByText("No conversations")).toBeVisible();
-    const checkout = screen.getByRole("button", { name: "Main checkout" });
-    const card = checkout.closest(".desktop-sidebar-workspace")!;
-    expect(card).toContainElement(screen.getByText("No conversations"));
+    const card = workspaceCard("Main checkout");
+    expect(card).toHaveTextContent("0 conversations");
     expect(card).not.toHaveTextContent("This Mac");
-    const toggle = screen.getByRole("button", { name: "Collapse Main checkout" });
-    const list = document.getElementById(toggle.getAttribute("aria-controls")!);
-    expect(list).toContainElement(screen.getByText("No conversations"));
-    await fireEvent.click(toggle);
-    expect(list).toHaveAttribute("aria-hidden", "true");
-    expect(list).toHaveProperty("inert", true);
-    await fireEvent.click(screen.getByRole("button", { name: "Expand Main checkout" }));
-    expect(list).toHaveProperty("inert", false);
-    expect(list).toHaveAttribute("aria-hidden", "false");
+    expect(within(card).queryByText("on")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collapse Main checkout" })).toBeNull();
+
     expect(onActiveConversationIdChange).not.toHaveBeenCalled();
   });
 
   it("keeps empty sections visible while a project conversation exits", async () => {
     render(Harness, {
       props: {
+        home: { hostId: "local", path: "/repo" },
         projects: [project("/empty"), project("/repo")],
         conversations: [conv("a", "/repo"), conv("b", "/repo")],
       },
     });
     const noChats = await screen.findByText("No chats");
-    const emptyProject = screen.getByText("No conversations");
+    const emptyProject = screen.getByText("0 conversations");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Archive Title a" }));
+    selectMenuAction("Archive Conversation");
+    await fireEvent.contextMenu(screen.getByText("Title a"));
 
     expect(screen.getByText("Archiving conversation...")).toBeInTheDocument();
     expect(noChats).toBeVisible();

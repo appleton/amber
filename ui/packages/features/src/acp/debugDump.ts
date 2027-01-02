@@ -32,9 +32,8 @@ export interface ACPDebugCaptureState {
 }
 
 /**
- * Capture is opt-in per conversation (see `ACPLogCaptureConfirmation.svelte`
- * and `acpLogCapture.ts`). A conversation can opt in before its agent session
- * exists; that pending opt-in is promoted to the session returned by
+ * Capture is opt-in per conversation in the ACP Events viewer. When collection
+ * starts before a session exists, the pending opt-in is promoted to the session returned by
  * `session/new`. There is deliberately no global on/off switch here.
  */
 export interface ACPDebugCaptureAPI {

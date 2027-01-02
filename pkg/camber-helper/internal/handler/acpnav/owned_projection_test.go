@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -45,6 +46,39 @@ func TestOwnedToolIndexUpgradeAndReplacement(t *testing.T) {
 	require.Equal(t, 9, storageCount(t, s.store, `SELECT first_seq FROM owned_tool_items WHERE category='explored' AND display_key='same.go' AND latest=1`))
 }
 
+func TestOwnedSubagentSummaries(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		for i, frame := range []string{
+			`{"toolCallId":"a","status":"in_progress","_meta":{"claudeCode":{"subagent":true,"parentToolUseId":"root"}}}`,
+			`{"toolCallId":"a","rawInput":{"description":"Check tests","prompt":"private"}}`,
+			`{"toolCallId":"a","status":"completed"}`,
+			`{"toolCallId":"spawn","_meta":{"codex":{"collaboration":{"tool":"spawnAgent","receiverThreadIds":["b"],"prompt":"private"}}}}`,
+			`{"toolCallId":"start","_meta":{"codex":{"subagent":{"threadId":"b","activity":"started","path":"/root/reviewer"}}}}`,
+			`{"toolCallId":"done","_meta":{"codex":{"subagent":{"threadId":"b","activity":"completed","path":"/root/reviewer"}}}}`,
+		} {
+			c, err := tx.projectionConversation()
+			require.NoError(t, err)
+			var update ownedProjectionUpdate
+			require.NoError(t, json.Unmarshal([]byte(frame), &update))
+			require.NoError(t, tx.projectOwnedTool(c, int64(i+1), update, &methods.ConversationSummaryChanged{}))
+		}
+		c, err := tx.projectionConversation()
+		require.NoError(t, err)
+		var metadata struct{ Subagents []ownedSubagent }
+		require.NoError(t, json.Unmarshal([]byte(c.metadata), &metadata))
+		assert.Equal(t, []ownedSubagent{
+			{Key: "codex:b", Title: "reviewer", Status: "completed"},
+			{Key: "claude:a", ParentKey: "claude:root", Title: "Check tests", Status: "completed"},
+		}, metadata.Subagents)
+		assert.NotContains(t, c.metadata, "private")
+		return nil
+	}))
+}
+
 func BenchmarkOwnedReadOnlyToolProjection(b *testing.B) {
 	ctx := b.Context()
 	store, err := OpenOwned(ctx, filepath.Join(b.TempDir(), "state", "nav.db"))
@@ -67,6 +101,39 @@ func BenchmarkOwnedReadOnlyToolProjection(b *testing.B) {
 			}
 			return t.projectOwnedTool(c, int64(i), ownedProjectionUpdate{Kind: &kind, ToolCallID: id, RawInput: json.RawMessage(`{"path":"` + id + `.go"}`)}, &methods.ConversationSummaryChanged{})
 		}))
+	}
+}
+
+func TestProjectPromptTitlesUseAvailableSpace(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	prompt := strings.Repeat("A longer project conversation title ", 5) + "end"
+	short := limitOwnedText(prompt, 80)
+	for _, tc := range []struct{ id, workspace, title, nickname, want string }{
+		{"project", "/repo", "New conversation", "", prompt},
+		{"legacy", "/repo", short, "", prompt},
+		{"renamed", "/repo", short, "my title", short},
+		{"provider", "/repo", "Other title...", "", "Other title..."},
+		{"chat", chatWorkspacePath, "New conversation", "", short},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			require.NoError(t, s.store.UpsertConversation(ctx, methods.ACPNavConversation{ID: tc.id, WorkspacePath: tc.workspace, Cwd: "/repo", AgentServer: "agent", SessionID: tc.id, Title: tc.title, Nickname: tc.nickname}))
+			require.NoError(t, s.EnrollOwned(ctx, tc.id, nil))
+			require.NoError(t, s.OwnedWrite(ctx, tc.id, func(tx *OwnedTx) error {
+				projectTestEvent(t, tx, "userMessage", methods.ConversationUserMessage{Text: prompt}, false)
+				return nil
+			}))
+			state, err := s.listWithLiveStatus(ctx)
+			require.NoError(t, err)
+			for _, row := range state.Conversations {
+				if row.ID == tc.id {
+					assert.Equal(t, tc.want, row.Title)
+					assert.Equal(t, tc.nickname, row.Nickname)
+					return
+				}
+			}
+			t.Fatal("missing conversation")
+		})
 	}
 }
 
@@ -193,6 +260,14 @@ func TestOwnedProjectionReadAfterCommit(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, enabled)
 	assert.Nil(t, status)
+	// A viewed completion has no live status, but still determines Home recency.
+	nav, err = s.List(ctx, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, nav.Conversations, 1)
+	var endedAt string
+	require.NoError(t, s.store.db.QueryRowContext(ctx, `SELECT at FROM conversation_events
+ WHERE conversation_id='chat' AND kind='turnEnded' ORDER BY seq DESC LIMIT 1`).Scan(&endedAt))
+	assert.Equal(t, endedAt, nav.Conversations[0].LastTurnEndedAt)
 }
 
 func TestOwnedProjectionReadDescendantsAndWaiting(t *testing.T) {

@@ -46,7 +46,7 @@ func (f *fakeStore) Get(_ context.Context, name string) (*commonsecrets.Secret, 
 func (f *fakeStore) List(context.Context) ([]commonsecrets.Secret, error) { return nil, nil }
 
 const listResponse = `{"data":{"repository":{"pullRequests":{"nodes":[
-  {"number":1,"title":"Feature A","url":"https://github.com/o/r/pull/1","state":"OPEN","isDraft":false,"headRefName":"feature-a","reviewDecision":"APPROVED","updatedAt":"2026-06-29T00:00:00Z","comments":{"totalCount":2},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
+  {"number":1,"title":"Feature A","url":"https://github.com/o/r/pull/1","state":"OPEN","isDraft":false,"headRefName":"feature-a","baseRefName":"release","author":{"login":"octo","avatarUrl":"https://avatars.githubusercontent.com/u/42"},"additions":1234,"deletions":56,"reviewDecision":"APPROVED","createdAt":"2026-06-25T00:00:00Z","updatedAt":"2026-06-29T00:00:00Z","comments":{"totalCount":2},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS","contexts":{"checkRunCountsByState":[{"state":"SUCCESS","count":10}],"statusContextCountsByState":[{"state":"SUCCESS","count":1}]}}}}]}},
   {"number":2,"title":"Feature B","url":"https://github.com/o/r/pull/2","state":"OPEN","isDraft":true,"headRefName":"feature-b","reviewDecision":"","updatedAt":"2026-06-28T00:00:00Z","comments":{"totalCount":0},"commits":{"nodes":[]}}
 ]}}}}`
 
@@ -73,9 +73,45 @@ func TestRepoListMapsBranchesAndCaches(t *testing.T) {
 	// The converted status reflects the rollup + review decision.
 	status := convertStatus(list["feature-a"])
 	assert.Equal(t, "open", status.State)
-	assert.Equal(t, "success", status.Checks.Status)
+	assert.Equal(t, "feature-a", status.HeadRefName)
+	assert.Equal(t, "release", status.BaseRefName)
+	assert.Equal(t, "octo", status.Author)
+	assert.Equal(t, "https://avatars.githubusercontent.com/u/42", status.AuthorAvatarURL)
+	assert.Equal(t, 1234, status.Additions)
+	assert.Equal(t, 56, status.Deletions)
+	assert.Equal(t, "2026-06-25T00:00:00Z", status.CreatedAt)
+	assert.Equal(t, methods.GitHubChecks{Status: "success", Total: 11, Passed: 11}, status.Checks)
 	assert.Equal(t, "approved", status.ReviewDecision)
 	assert.Equal(t, 2, status.CommentCount)
+}
+
+func TestFetchRemainingChecks(t *testing.T) {
+	rollup := &gqlRollup{ID: "commit-checks", State: "FAILURE"}
+	rollup.Contexts.PageInfo = gqlPageInfo{HasNextPage: true, EndCursor: "next"}
+	rollup.Contexts.Nodes = []gqlCheckContext{{Name: "lint", Conclusion: "FAILURE"}}
+	doer := &fakeDoer{body: `{"data":{"node":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+		{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS","permalink":"https://github.com/o/r/runs/123",
+        "startedAt":"2026-06-25T12:00:00Z","completedAt":"2026-06-25T12:01:00Z",
+        "checkSuite":{"app":{"slug":"github-actions"},"workflowRun":{"event":"pull_request","workflow":{"name":"UI CI"}}}},
+		{"__typename":"StatusContext","context":"deploy","state":"PENDING","targetUrl":"https://github.com/o/r/actions/runs/456"}
+	]}}}}`}
+	s := NewServerWithDeps(doer, &fakeStore{})
+	require.NoError(t, s.fetchRemainingChecks(context.Background(), repoRef{Host: "github.com"}, "test", rollup))
+	require.Equal(t, 1, doer.calls)
+	var pr gqlPR
+	pr.Commits.Nodes = make([]gqlCommitNode, 1)
+	pr.Commits.Nodes[0].Commit.StatusCheckRollup = rollup
+	detail := convertDetail(pr)
+	require.Len(t, detail.CheckRuns, 3)
+	run := detail.CheckRuns[1]
+	assert.Equal(t, "https://github.com/o/r/runs/123", run.Permalink)
+	assert.Equal(t, "github-actions", run.AppSlug)
+	assert.Equal(t, "UI CI", run.Workflow)
+	assert.Equal(t, "pull_request", run.Event)
+	assert.Equal(t, "2026-06-25T12:00:00Z", run.StartedAt)
+	assert.Equal(t, "2026-06-25T12:01:00Z", run.CompletedAt)
+	assert.Equal(t, "https://github.com/o/r/actions/runs/456", detail.CheckRuns[2].URL)
+	assert.Equal(t, methods.GitHubChecks{Status: "failure", Total: 3, Failed: 1, Passed: 1, Pending: 1}, detail.Checks)
 }
 
 func TestRepoListReturnsFalseWithoutAuth(t *testing.T) {

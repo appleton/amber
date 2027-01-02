@@ -299,8 +299,8 @@ func TestConversationV2OpenAPIDictionary(t *testing.T) {
 	api := conversationSchemaAPI{spec: huma.DefaultConfig("fixture", "1").OpenAPI}
 	RegisterConversationV2Schemas(api)
 	spec := api.OpenAPI()
-	assert.Len(t, spec.Paths, 34)
-	for _, method := range []string{ConversationReadTurnsMethod, ConversationSubscribeV2Method, ConversationSendBlocksMethod, ConversationAgentStateMethod, ConversationDebugReadMethod} {
+	assert.Len(t, spec.Paths, 36)
+	for _, method := range []string{ConversationReadPreviewsMethod, ConversationReadSubagentMethod, ConversationReadTurnsMethod, ConversationSubscribeV2Method, ConversationSendBlocksMethod, ConversationAgentStateMethod, ConversationDebugReadMethod} {
 		require.Contains(t, spec.Paths, "/"+method)
 		require.NotNil(t, spec.Paths["/"+method].Post.RequestBody)
 		require.Contains(t, spec.Paths["/"+method].Post.Responses, "200")

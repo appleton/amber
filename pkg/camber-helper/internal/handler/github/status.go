@@ -165,9 +165,9 @@ func classifyCheck(status, conclusion, contextState string) string {
 	// CheckRun: status QUEUED/IN_PROGRESS/COMPLETED, conclusion set when COMPLETED.
 	if conclusion != "" {
 		switch strings.ToUpper(conclusion) {
-		case "SUCCESS", "NEUTRAL", "SKIPPED":
+		case "SUCCESS", "NEUTRAL", "SKIPPED", "COMPLETED":
 			return "success"
-		case "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE":
+		case "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE":
 			return "failure"
 		default:
 			return "pending"

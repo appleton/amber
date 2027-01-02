@@ -3,6 +3,26 @@ import { SplitsController } from "./controller.js";
 import type { SerializedSplitsState, SplitsDelegate } from "./types.js";
 
 describe("SplitsController", () => {
+  it("lets permanent tabs move within and between panes and controllers without closing", () => {
+    const controller = new SplitsController({ allowCrossControllerTabMove: true });
+    const main = controller.focusedPaneId!;
+    const original = controller.selectedTab(main)!;
+    const home = controller.prependPermanentTab("Home");
+    expect(controller.selectedTab(main)).toEqual(original);
+    expect(controller.allTabIds).toEqual([home, original.id]);
+    expect(controller.moveTab(home, main, main, 2)).toBe(true);
+    expect(controller.allTabIds).toEqual([original.id, home]);
+    const left = controller.moveTabToSplit(home, main, main, "horizontal", { insertFirst: true })!;
+    expect(controller.tabs(left)[0]?.id).toBe(home);
+    expect(controller.closePane(left)).toBe(false);
+    expect(controller.moveTab(home, left, main)).toBe(true);
+    const other = new SplitsController({ allowCrossControllerTabMove: true });
+    expect(other.moveTabFromController(controller, home, main, other.focusedPaneId!)).toBe(true);
+    expect(other.closeTab(home)).toBe(false);
+    expect(other.closeTab(home, undefined, "cleanup")).toBe(false);
+    expect(other.tab(home)?.isClosable).toBe(false);
+  });
+
   it("starts with one focused welcome pane", () => {
     const controller = new SplitsController();
 
@@ -13,6 +33,19 @@ describe("SplitsController", () => {
       title: "Welcome",
       icon: "star",
     });
+  });
+
+  it("can create a background tab without publishing a selection change", () => {
+    const controller = new SplitsController();
+    const pane = controller.focusedPaneId!;
+    const original = controller.selectedTab(pane)!.id;
+    const selections: (string | undefined)[] = [];
+    controller.subscribe(() => selections.push(controller.selectedTab(pane)?.id));
+    const background = controller.createTab("Background", { select: false })!;
+    expect(controller.allTabIds).toEqual([original, background]);
+    expect(selections).toEqual([original, original]);
+    expect(controller.selectTab(background)).toBe(true);
+    expect(controller.selectedTab(pane)?.id).toBe(background);
   });
 
   it("creates, retrieves, updates, selects, and closes tabs", () => {

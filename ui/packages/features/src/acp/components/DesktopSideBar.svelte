@@ -31,6 +31,7 @@
     compareWorktreesByDisplayOrder,
     dedupeConversationSummaries,
     isACPChatConversation,
+    isListedWorkspaceConversation,
     remoteConversationWorkspace,
     navToConversationSummary,
     sortConversationSummaries,
@@ -78,7 +79,6 @@
     workspaceBlocked,
     workspaceTitle,
     type SidebarWorkspace,
-    workspaceHeading,
   } from "./sidebar/workspaceOrder";
   import WorkspaceList from "./sidebar/WorkspaceList.svelte";
   import WorkspaceRow from "./sidebar/WorkspaceRow.svelte";
@@ -92,6 +92,7 @@
   import ConversationGroup from "./sidebar/ConversationGroup.svelte";
   import SidebarEmptyState from "./sidebar/SidebarEmptyState.svelte";
   import { needsAttention, sliceVisibleSessions } from "./sidebar/conversationTree";
+  import type { BranchRename, WorkspaceActions } from "./chat/WorkspaceHome.svelte";
   import ConversationPreview from "./sidebar/ConversationPreview.svelte";
   import ReorderDragPreview from "./sidebar/ReorderDragPreview.svelte";
   import { ReorderMotion } from "./sidebar/ReorderMotion.svelte";
@@ -103,10 +104,7 @@
   } from "./chat/desktopSystemContextMenu";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import ProjectIcon from "./ui/ProjectIcon.svelte";
-  import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
   import { collectSubAgentDescendants } from "../conversationDescendants";
-  import ACPLogCaptureConfirmation from "./sidebar/ACPLogCaptureConfirmation.svelte";
-  import { acpLogCaptureMenuAction, type ACPLogCaptureTarget } from "./sidebar/acpLogCapture";
   import SidebarNavButton from "./sidebar/SidebarNavButton.svelte";
   import SidebarIconButton from "./sidebar/SidebarIconButton.svelte";
   import SidebarToasts from "./sidebar/SidebarToasts.svelte";
@@ -124,6 +122,7 @@
     type DesktopSettingsNavSection,
   } from "./settings/settingsSections";
   import {
+    DESKTOP_NEW_TAB_EVENT,
     DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
     type DesktopNewTabAvailability,
     type DesktopOpenConversationSearchEventDetail,
@@ -266,7 +265,6 @@
 
   const conversations = getACPConversationRepo();
   const agentUpdates = getACPAgentUpdateRepo();
-  const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const projects = getACPProjectRepo();
   const localHost = getHostScope();
   const github = getACPGithubRepo();
@@ -404,8 +402,6 @@
   let worktreeDragActive = $state(false);
   let chatsSectionCollapsed = $state(false);
   let projectsSectionCollapsed = $state(false);
-  let expandedSessionGroups = $state(new Set<string>());
-  let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
   let linkGroupKey = $state<string>();
   const linkGroup = $derived(federation?.projects.find((group) => group.key === linkGroupKey));
   let removeProjectTarget = $state<{ path: string; name: string; remote?: HostedWorkspace } | null>(
@@ -421,20 +417,27 @@
     host?: WorkspaceHost;
     name: string;
   } | null>(null);
-  let exitingConversationIds = $state(new Set<string>());
+  const exitingConversationIds = new SvelteMap<string, "archive" | "delete">();
   let exitingWorktreePaths = $state(new Set<string>());
   let rowExitAnimating = $derived(rowExitAnimation.animating);
-  const conversationArchiveCountdown = new UndoCountdown(() => {});
+  // Selecting any tab covered by an undoable archive keeps that conversation.
+  // Remove the action before expiry starts the irreversible provider request.
+  const pendingArchives = new SvelteMap<
+    string,
+    { keys: string[]; cancel: (background?: boolean) => void }
+  >();
+  const conversationArchiveCountdown = new UndoCountdown((key, remaining) => {
+    if (remaining === undefined) pendingArchives.delete(key);
+  });
   const worktreeRemovalCountdown = new UndoCountdown(() => {});
   type SelectionRollback = {
     replacementConversationId: string | null | Promise<string | null>;
     replacementWorkspaceKey?: string;
     remote?: HostedWorkspace;
   } & ({ conversationId: string } | { workspacePath: string });
-  type ConversationRollback = Promise<() => void>;
+  type ConversationRollback = Promise<(background?: boolean) => void>;
   const conversationSelectionRollbacks = new Map<string, ConversationRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
-  const SESSION_VISIBLE_LIMIT = 5;
   let canOpenWorkspace = $derived(Boolean($appState.environment.capabilities.openWorkspace));
   let canAddFolderToWorkspace = $derived(
     Boolean($appState.environment.capabilities.addFolderToWorkspace),
@@ -442,9 +445,12 @@
   let isLoading = $derived(sidebar.isLoading);
   let hasAgentUpdate = $derived(agentUpdates.updates.some((update) => update.kind !== "install"));
   const CHATS_GROUP_KEY = ACP_CHAT_WORKSPACE_PATH;
+  const SESSION_VISIBLE_LIMIT = 5;
+  let showAllChats = $state(false);
   let chatsSectionContentVisible = $derived(!chatsSectionCollapsed);
   let projectsSectionContentVisible = $derived(!projectsSectionCollapsed);
   let searching = $derived(searchQuery.trim() !== "");
+  const chatsExpanded = $derived(searching || showAllChats);
   let localChatSessions = $derived(
     navSessions.filter(
       (session) =>
@@ -510,7 +516,12 @@
           draftPromptPresent: draft.draftPromptPresent,
         };
       })
-      .filter((session) => !exitingRemote.has(idFor(session)) && sessionMatchesSearch(session))
+      .filter(
+        (session) =>
+          !exitingRemote.has(idFor(session)) &&
+          (!workspace || isListedWorkspaceConversation(session)) &&
+          sessionMatchesSearch(session),
+      )
       .sort(sortConversationSummaries);
     const remote: RemoteConversationTarget = {
       host,
@@ -536,7 +547,6 @@
       workspace,
       remote,
       sessions,
-      expanded: searching || isSessionGroupExpanded(key),
     };
   }
 
@@ -577,7 +587,7 @@
   }
 
   const remoteChatGroups = $derived(
-    (federation?.model.catalogs ?? []).map(({ host, online, state }) => {
+    (federation?.model.catalogs ?? []).map(({ host, online, status, state }) => {
       const chats = (state?.conversations ?? []).filter(
         (session) =>
           session.active &&
@@ -586,27 +596,39 @@
             ACP_CHAT_WORKSPACE_PATH,
       );
       return remoteGroup(
-        { id: host.id, ...hostSettings(host), online },
+        { id: host.id, ...hostSettings(host), online, status },
         JSON.stringify([CHATS_GROUP_KEY, host.id]),
         chats,
       );
     }),
   );
   // Helpers may use the same IDs. Keep actions bound to each row during its exit.
-  const remoteChatRows = new WeakMap<
-    ACPConversationSummary,
-    ReturnType<typeof remoteConversationProps>
-  >();
+  const remoteChatRows = new WeakMap<ACPConversationSummary, ReturnType<typeof remoteChatProps>>();
   const chatSessions = $derived.by(() => {
     const sessions = [...localChatSessions];
     for (const group of remoteChatGroups) {
-      const props = remoteConversationProps(group);
+      const props = remoteChatProps(group);
       for (const session of group.sessions) remoteChatRows.set(session, props);
       sessions.push(...group.sessions);
     }
     return sessions.sort(sortConversationSummaries);
   });
-  const chatsExpanded = $derived(searching || isSessionGroupExpanded(CHATS_GROUP_KEY));
+
+  function remoteChatProps({ remote }: ReturnType<typeof remoteGroup>) {
+    const { host } = remote;
+    return {
+      remote,
+      sessionShortcutHint: sidebarShortcutHint,
+      onSessionContextMenu: (session: ACPConversationSummary, event: MouseEvent) =>
+        openSessionContextMenu(session, event, host),
+      onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event),
+      onArchiveSessionNow: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event, true),
+      isSessionExiting: (session: ACPConversationSummary) =>
+        exitingRemote.has(remoteConversationKey(host.id, session.id)),
+    };
+  }
 
   // Keep the group available to the outgoing row until its animation finishes.
   // Only visible rows, shortcuts and search exclude pending deletions.
@@ -662,25 +684,46 @@
     });
   });
 
-  function remoteConversationProps(group: ReturnType<typeof remoteGroup>) {
-    const { key, remote, sessions, expanded } = group;
-    const { host } = remote;
-    const idFor = (session: ACPConversationSummary) => remoteConversationKey(host.id, session.id);
+  export function workspaceActions(hostId: string, path?: string): WorkspaceActions | undefined {
+    const host = remoteChatGroups.find((group) => group.remote.host.id === hostId)?.remote.host;
+    if (hostId !== LOCAL_WORKSPACE_HOST && !host) return;
+    const remote = host && remoteWorkspaceGroups.get(JSON.stringify([hostId, path]))?.workspace;
+    const worktree = host ? remote?.project : navProjects.find((project) => project.path === path);
+    const change = path ? branchChange(path, host?.id) : undefined;
+    const status =
+      !path || change
+        ? undefined
+        : host
+          ? federation?.model.statusFor(host.id, path)
+          : github.worktreeStatusFor(path);
+    function pendingArchive(id: string) {
+      const key = host ? remoteConversationKey(host.id, id) : id;
+      return [...pendingArchives.values()].find((pending) => pending.keys.includes(key));
+    }
     return {
-      sessions,
-      remote,
-      expanded,
-      searchQuery,
-      visibleLimit: SESSION_VISIBLE_LIMIT,
-      sessionShortcutHint: group.workspace ? undefined : sidebarShortcutHint,
-      onToggleExpanded: () => toggleSessionsExpanded(key),
-      onSessionContextMenu: (session: ACPConversationSummary, event: MouseEvent) =>
-        openSessionContextMenu(session, event, host),
-      onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) =>
-        archiveRemote(host, session, event),
-      onArchiveSessionNow: (session: ACPConversationSummary, event: MouseEvent) =>
-        archiveRemote(host, session, event, true),
-      isSessionExiting: (session: ACPConversationSummary) => exitingRemote.has(idFor(session)),
+      sidebar,
+      host,
+      branch: change?.name ?? status?.branch,
+      branchContextMenu: worktree
+        ? (event, rename) => openWorktreeContextMenu(worktree, event, remote, rename)
+        : undefined,
+      githubColorMode: github.colorMode,
+      githubStatus: status?.status,
+      conversationExit: (id) => {
+        const reason = host
+          ? exitingRemote.has(remoteConversationKey(host.id, id)) && "archive"
+          : exitingConversationIds.get(id);
+        if (!reason) return;
+        if (reason === "delete") return "deleting";
+        return pendingArchive(id) ? "pending-archive" : "archiving";
+      },
+      cancelPendingArchive: (id) => pendingArchive(id)?.cancel(),
+      archive: (row, event, immediate) => {
+        if (host) archiveRemote(host, row, event, immediate);
+        else if (immediate) handleArchiveSessionNow(row, event);
+        else handleArchiveSession(row, event);
+      },
+      contextMenu: (row, event) => openSessionContextMenu(row, event, host),
     };
   }
 
@@ -914,6 +957,13 @@
       (!isTerminalKeyboardTarget(event.target) || event.metaKey)
     ) {
       event.preventDefault();
+      if (
+        !conversationSearchOpen &&
+        event.key.toLowerCase() === "t" &&
+        !window.dispatchEvent(new CustomEvent(DESKTOP_NEW_TAB_EVENT, { cancelable: true }))
+      ) {
+        return;
+      }
       openConversationSearch("+");
       return;
     }
@@ -1041,6 +1091,14 @@
       const detail = (event as CustomEvent<DesktopOpenConversationSearchEventDetail>).detail;
       openConversationSearch(detail?.initialQuery ?? "");
     };
+    // macOS can deliver the menu command without a webview keydown.
+    const handleSearchNewTab = (event: Event) => {
+      if (!conversationSearchOpen || (event as CustomEvent).detail?.kind) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openConversationSearch("+");
+    };
+    window.addEventListener(DESKTOP_NEW_TAB_EVENT, handleSearchNewTab, true);
     projects.emitter.addEventListener(ACP_DESKTOP_PROJECTS_EVENT, handleProjectState);
     conversations.emitter.addEventListener(
       ACP_DESKTOP_CONVERSATIONS_EVENT,
@@ -1056,6 +1114,7 @@
     github.start(() => (githubPathsKey ? githubPathsKey.split("\n") : []));
     return () => {
       github.stop();
+      window.removeEventListener(DESKTOP_NEW_TAB_EVENT, handleSearchNewTab, true);
       projects.emitter.removeEventListener(ACP_DESKTOP_PROJECTS_EVENT, handleProjectState);
       conversations.emitter.removeEventListener(
         ACP_DESKTOP_CONVERSATIONS_EVENT,
@@ -1075,7 +1134,7 @@
     for (const key of exitingRemote) sidebarToasts.dismiss(conversationArchiveToastId(key));
     worktreeRemovalCountdown.destroy();
     for (const key of exitingRemoteWorktrees) sidebarToasts.dismiss(worktreeDeleteToastId(key));
-    for (const conversationId of exitingConversationIds) {
+    for (const conversationId of exitingConversationIds.keys()) {
       sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     }
     for (const path of exitingWorktreePaths) {
@@ -1134,7 +1193,7 @@
         isACPChatConversation(session)
       )
         return false;
-      return sessionMatchesSearch(session);
+      return isListedWorkspaceConversation(session) && sessionMatchesSearch(session);
     });
   }
 
@@ -1202,17 +1261,10 @@
     return `worktree-delete:${path}`;
   }
 
-  function isSessionExiting(session: ACPConversationSummary): boolean {
-    return exitingConversationIds.has(session.id);
-  }
-
-  function setConversationExiting(conversationId: string, exiting: boolean) {
-    if (exitingConversationIds.has(conversationId) === exiting) return;
-    const next = new Set(exitingConversationIds);
-    if (exiting) next.add(conversationId);
-    else next.delete(conversationId);
-    exitingConversationIds = next;
-    if (exiting) rowExitAnimation.hold();
+  function startConversationExit(id: string, reason: "archive" | "delete") {
+    if (exitingConversationIds.has(id)) return;
+    exitingConversationIds.set(id, reason);
+    rowExitAnimation.hold();
   }
 
   function setWorktreeExiting(path: string, exiting: boolean) {
@@ -1575,17 +1627,6 @@
     }
   }
 
-  function toggleSessionsExpanded(workspacePath: string) {
-    const updated = new Set(expandedSessionGroups);
-    if (updated.has(workspacePath)) updated.delete(workspacePath);
-    else updated.add(workspacePath);
-    expandedSessionGroups = updated;
-  }
-
-  function isSessionGroupExpanded(workspacePath: string): boolean {
-    return expandedSessionGroups.has(workspacePath);
-  }
-
   function toggleChatsSectionCollapsed() {
     chatsSectionCollapsed = !chatsSectionCollapsed;
   }
@@ -1693,10 +1734,6 @@
     );
   }
 
-  function workspacePreviewTitle({ project, remote }: SidebarWorkspace) {
-    return workspaceHeading(workspaceLabel(project, remote), remote?.host.name);
-  }
-
   async function handleReorderWorktrees(rows: SidebarWorkspace[], from: number, to: number) {
     const moved = moveItem(rows, from, to);
     const previousSlots = workspaceSlots;
@@ -1772,7 +1809,7 @@
   ): Promise<Set<string> | undefined> {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
-    setConversationExiting(conversationId, true);
+    startConversationExit(conversationId, "archive");
     try {
       if (sessionToCancel) {
         await sessionToCancel.cancel();
@@ -1791,7 +1828,7 @@
       return undefined;
     } finally {
       conversationSelectionRollbacks.delete(conversationId);
-      setConversationExiting(conversationId, false);
+      exitingConversationIds.delete(conversationId);
     }
   }
 
@@ -1805,13 +1842,15 @@
 
   function beginCascade(session: ACPConversationSummary): ACPConversationSummary[] {
     // Archive linked conversations in the same workspace even when search hides them.
-    const descendants = collectSubAgentDescendants(
-      navSessions.filter((item) => !exitingConversationIds.has(item.id)),
-      session.id,
-    );
+    const all = collectSubAgentDescendants(navSessions, session.id);
+    // The helper archives the whole tree. Absorb any child countdown so
+    // restoring a child cancels the single parent operation. Put any closed
+    // child tab back in the background like other tabs pending removal.
+    for (const child of all) pendingArchives.get(child.id)?.cancel(true);
+    const descendants = all.filter((child) => !exitingConversationIds.has(child.id));
     if (descendants.length === 0) return descendants;
     cascadedArchives.set(session.id, descendants);
-    for (const child of descendants) setConversationExiting(child.id, true);
+    for (const child of descendants) startConversationExit(child.id, "archive");
     return descendants;
   }
 
@@ -1859,20 +1898,20 @@
       const spawned = collectSubAgentDescendants(navSessions, session.id).filter(
         (child) => !known.has(child.id) && !exitingConversationIds.has(child.id),
       );
-      for (const child of spawned) setConversationExiting(child.id, true);
+      for (const child of spawned) startConversationExit(child.id, "archive");
       const remaining = [...cascaded, ...spawned].filter((child) => {
         if (!archived.has(child.id)) return true;
-        setConversationExiting(child.id, false);
+        exitingConversationIds.delete(child.id);
         closeConversationForRemoval(child);
         return false;
       });
       await archiveCascadedDescendants(remaining);
     } else {
-      for (const child of cascaded) setConversationExiting(child.id, false);
+      for (const child of cascaded) exitingConversationIds.delete(child.id);
     }
   }
 
-  function handleArchiveSession(session: ACPConversationSummary, event?: MouseEvent) {
+  function handleArchiveSession(session: ACPConversationSummary, event?: Event) {
     event?.preventDefault();
     event?.stopPropagation();
     const agentServer = getSessionAgentServer(session);
@@ -1881,11 +1920,12 @@
       : null;
     // Before the parent starts exiting: an exiting parent no longer hosts nested rows.
     const cascaded = beginCascade(session);
-    setConversationExiting(session.id, true);
+    startConversationExit(session.id, "archive");
     const selectionRollback = closeConversationForRemoval(session);
     if (selectionRollback) {
       conversationSelectionRollbacks.set(session.id, selectionRollback);
     }
+    if (collapsed) onCollapsedChange(false);
     sidebarToasts.addProgressToast(
       conversationArchiveToastId(session.id),
       cascaded.length > 0
@@ -1894,6 +1934,10 @@
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
       { label: "Cancel", onClick: () => undoArchiveSession(session.id) },
     );
+    pendingArchives.set(session.id, {
+      keys: [session.id, ...cascaded.map((child) => child.id)],
+      cancel: (background) => undoArchiveSession(session.id, background),
+    });
     conversationArchiveCountdown.start(session.id, () => {
       cascadedArchives.delete(session.id);
       void archiveWithDescendants(
@@ -1906,7 +1950,7 @@
     });
   }
 
-  function handleArchiveSessionNow(session: ACPConversationSummary, event: MouseEvent) {
+  function handleArchiveSessionNow(session: ACPConversationSummary, event: Event) {
     event.preventDefault();
     event.stopPropagation();
     const agentServer = getSessionAgentServer(session);
@@ -1919,17 +1963,17 @@
     void archiveWithDescendants(session, agentServer, sessionToCancel, selectionRollback, cascaded);
   }
 
-  function undoArchiveSession(conversationId: string) {
+  function undoArchiveSession(conversationId: string, background = false) {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
-    setConversationExiting(conversationId, false);
+    exitingConversationIds.delete(conversationId);
     for (const child of cascadedArchives.get(conversationId) ?? []) {
-      setConversationExiting(child.id, false);
+      exitingConversationIds.delete(child.id);
     }
     cascadedArchives.delete(conversationId);
     const selectionRollback = conversationSelectionRollbacks.get(conversationId);
     conversationSelectionRollbacks.delete(conversationId);
-    void selectionRollback?.then((restore) => restore());
+    void selectionRollback?.then((restore) => restore(background));
   }
 
   async function deleteConversation(
@@ -1954,7 +1998,7 @@
 
   async function handleDeleteSession(session: ACPConversationSummary) {
     const agentServer = getSessionAgentServer(session);
-    setConversationExiting(session.id, true);
+    startConversationExit(session.id, "delete");
     try {
       if (shouldInterruptSelectedSession(session.sessionId, agentServer)) {
         await sidebar.cancelActiveSession();
@@ -1966,7 +2010,7 @@
         InfoMessageType.error,
       );
     } finally {
-      setConversationExiting(session.id, false);
+      exitingConversationIds.delete(session.id);
     }
   }
 
@@ -2326,7 +2370,6 @@
         canArchive: (id) => item?.session.id === id,
         archiveConversation: (id) => {
           if (!item || item.session.id !== id) return false;
-          if (collapsed) onCollapsedChange(false);
           archiveRemote(item.remote.host, item.session);
           return true;
         },
@@ -2346,7 +2389,6 @@
       archiveConversation: (conversationId) => {
         const session = archivableSession(conversationId);
         if (!session) return false;
-        if (collapsed) onCollapsedChange(false);
         handleArchiveSession(session);
         return true;
       },
@@ -2386,9 +2428,18 @@
     branch: string,
     prefix?: string,
     remote?: HostedWorkspace,
+    rename?: (edit: BranchRename) => void,
   ) {
     sidebar.closeConversationPreview();
     const selectionStart = prefix && branch.startsWith(prefix) ? prefix.length : 0;
+    if (rename) {
+      rename({
+        branch,
+        selectionStart,
+        submit: (name) => renameBranch(path, branch, name, remote?.host.id),
+      });
+      return;
+    }
     sidebar.beginRename(
       { kind: "branch", path, branch, selectionStart, hostId: remote?.host.id },
       (newBranch) => renameBranch(path, branch, newBranch, remote?.host.id),
@@ -2450,6 +2501,7 @@
     worktree: ACPNavProject,
     event: MouseEvent,
     remote?: HostedWorkspace,
+    rename?: (edit: BranchRename) => void,
   ) {
     event.preventDefault();
     event.stopPropagation();
@@ -2539,7 +2591,8 @@
         icon: "pencil",
         disabled: !canRename,
         callback: () => {
-          if (currentBranch) beginBranchRename(worktree.path, currentBranch, prefix, remote);
+          if (currentBranch)
+            beginBranchRename(worktree.path, currentBranch, prefix, remote, rename);
         },
       },
       { kind: "submenu", name: "Switch Branch", disabled: !canSwitch, items: branches },
@@ -2582,17 +2635,22 @@
   function archiveRemote(
     host: WorkspaceHost,
     session: ACPConversationSummary,
-    event?: MouseEvent,
+    event?: Event,
     immediate = false,
   ) {
     event?.preventDefault();
     event?.stopPropagation();
     const key = remoteConversationKey(host.id, session.id);
     if (!host.online || exitingRemote.has(key)) return;
-    const visible = remoteItems
-      .filter((item) => item.remote.host.id === host.id)
-      .map((item) => item.session);
-    const children = collectSubAgentDescendants(visible, session.id);
+    const catalog = federation?.model.catalogs.find((entry) => entry.host.id === host.id);
+    const sessions =
+      catalog?.state?.conversations
+        .filter((item) => !item.archived)
+        .map(navToConversationSummary) ??
+      remoteItems.filter((item) => item.remote.host.id === host.id).map((item) => item.session);
+    const children = collectSubAgentDescendants(sessions, session.id);
+    for (const child of children)
+      pendingArchives.get(remoteConversationKey(host.id, child.id))?.cancel(true);
     const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
     for (const id of keys) exitingRemote.add(id);
     const toastId = conversationArchiveToastId(key);
@@ -2602,9 +2660,9 @@
       sidebarToasts.dismiss(toastId);
       for (const id of keys) exitingRemote.delete(id);
     }
-    function cancel() {
+    function cancel(background = false) {
       finish();
-      void rollback?.then((restore) => restore());
+      void rollback?.then((restore) => restore(background));
     }
     function archive() {
       sidebarToasts.dismiss(toastId);
@@ -2624,14 +2682,16 @@
       });
     }
     if (immediate) return archive();
+    if (collapsed) onCollapsedChange(false);
     sidebarToasts.addProgressToast(
       toastId,
       children.length
         ? `Archiving ${children.length + 1} conversations...`
         : "Archiving conversation...",
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
-      { label: "Cancel", onClick: cancel },
+      { label: "Cancel", onClick: () => cancel() },
     );
+    pendingArchives.set(key, { keys, cancel });
     conversationArchiveCountdown.start(key, archive);
   }
 
@@ -2659,19 +2719,6 @@
           );
         },
       },
-      ...(host
-        ? []
-        : [
-            acpLogCaptureMenuAction(
-              acpConnectionPool?.debug?.capture,
-              {
-                agentServer: getSessionAgentServer(session),
-                conversationId: session.id,
-                sessionId: session.sessionId,
-              },
-              (target) => (acpLogCaptureTarget = target),
-            ),
-          ]),
       { kind: "separator" },
       {
         name: "Copy Session ID",
@@ -2779,7 +2826,7 @@
         onNewConversation={() => chooseRemote(workspace)}
         oncontextmenu={(event) => openWorktreeContextMenu(project, event, workspace)}
         onRemoveWorktree={() => handleRemoveWorktree(project.path, workspace)}
-        conversations={remoteConversationProps(remoteWorkspaceGroups.get(workspace.key)!)}
+        sessions={remoteWorkspaceGroups.get(workspace.key)?.sessions ?? []}
       />
     </div>
   {/if}
@@ -2796,37 +2843,24 @@
     host={remote?.host}
     canCreateRemoteWorktree={!!federation?.createWorktree}
     {activeWorkspaceKey}
-    projectSessions={remote ? [] : sessionsFor(project.path)}
     workspaces={workspacesFor(project, remotes, remote)}
-    {workspacePreviewTitle}
-    {searchQuery}
-    sessionVisibleLimit={SESSION_VISIBLE_LIMIT}
     projectContentVisible={remote ? remoteVisible(remote) : shouldShowProjectContent(project)}
     projectCollapsed={remote ? !remoteVisible(remote) : isProjectCollapsed(project)}
-    projectSessionsExpanded={searchQuery.trim() !== "" || isSessionGroupExpanded(project.path)}
     {sessionsFor}
-    {isSessionGroupExpanded}
     onToggleProjectCollapsed={remote
       ? () => setRemoteCollapsed(remote, remoteVisible(remote))
       : toggleProjectCollapsed}
-    onToggleSessionsExpanded={toggleSessionsExpanded}
     worktreeHosts={federation?.model.catalogs}
     onAddHost={federation?.onAddHost}
     onAddWorktree={(root, hostId) => addWorktreeOnHost(root, hostId, remote)}
-    onNewConversation={remote ? () => chooseRemote(remote) : handleNewSession}
     remoteWorkspace={remoteRow}
     isWorkspaceExiting={(row) =>
       row.remote ? exitingRemoteWorktrees.has(row.key) : exitingWorktreePaths.has(row.project.path)}
     {nestedCheckout}
     onOpenWorkspace={openLocalWorkspace}
     onRemoveWorktree={handleRemoveWorktree}
-    onArchiveSession={handleArchiveSession}
-    onArchiveSessionNow={handleArchiveSessionNow}
     onProjectContextMenu={(project, event) => openProjectContextMenu(project, event, remote)}
     onWorktreeContextMenu={openWorktreeContextMenu}
-    onSessionContextMenu={openSessionContextMenu}
-    {isSessionExiting}
-    {rowExitAnimating}
     workspaceShortcutHint={sidebarShortcutHint}
     onReorderWorktrees={handleReorderWorktrees}
     onWorktreeDragActiveChange={(active) => (worktreeDragActive = active)}
@@ -2852,7 +2886,7 @@
   {remoteItems}
   {remoteArchive}
   projects={navProjects}
-  excludedConversationIds={[...exitingConversationIds]}
+  excludedConversationIds={[...exitingConversationIds.keys()]}
   {activeConversationId}
   fileHost={federation?.fileHostId
     ? (federation.model.runtimes.get(federation.fileHostId)?.host ?? null)
@@ -3086,11 +3120,11 @@
                               rowIconSlotSize={16}
                               rowLeadingPaddingClass="pl-1"
                               desktop
-                              onToggleExpanded={toggleSessionsExpanded}
+                              onToggleExpanded={() => (showAllChats = !showAllChats)}
                               onArchiveSession={handleArchiveSession}
                               onArchiveSessionNow={handleArchiveSessionNow}
                               onSessionContextMenu={openSessionContextMenu}
-                              {isSessionExiting}
+                              isSessionExiting={(session) => exitingConversationIds.has(session.id)}
                               sessionShortcutHint={sidebarShortcutHint}
                             />
                           </div>
@@ -3303,7 +3337,6 @@
                                                 undefined,
                                                 remoteWorkspaces,
                                               )}
-                                              previewTitle={workspacePreviewTitle}
                                               onReorderWorktrees={handleReorderWorktrees}
                                               onWorktreeDragActiveChange={(active) =>
                                                 (worktreeDragActive = active)}
@@ -3429,13 +3462,6 @@
 {/snippet}
 
 <ConversationPreview model={federation?.model} />
-
-{#if acpLogCaptureTarget}
-  <ACPLogCaptureConfirmation
-    target={acpLogCaptureTarget}
-    onClose={() => (acpLogCaptureTarget = null)}
-  />
-{/if}
 
 {#if linkGroup && federation}
   <ProjectLinkDialog

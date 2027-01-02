@@ -245,12 +245,6 @@
           label: "Files",
           icon: { type: "product", name: "folder-open" },
         };
-      case "github":
-        return {
-          kind: "github",
-          label: "GitHub",
-          icon: { type: "product", name: "github" },
-        };
       case "changes":
         return {
           kind: "changes",

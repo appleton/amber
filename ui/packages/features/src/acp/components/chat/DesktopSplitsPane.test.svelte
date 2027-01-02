@@ -32,6 +32,8 @@
   import type { AppStore } from "../../hostAdapter";
   import type { HostMessageSender } from "../../hostRpc";
   import type { SessionEvent } from "../../types";
+  import type { ACPNavConversation } from "../../navTypes";
+  import type { WorkspaceActions } from "./WorkspaceHome.svelte";
   import DesktopSplitsPane from "./DesktopSplitsPane.svelte";
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
 
@@ -39,6 +41,9 @@
 
   interface Props {
     draftIds?: string[];
+    rows?: { id: string; workspacePath: string; title: string }[];
+    archived?: ACPNavConversation[];
+    restoreConversation?: ACPConversationRepository["restoreConversation"];
     workspace?: { layoutKey: string };
     activeConversationId?: string;
     conversationFocusToken?: number;
@@ -48,12 +53,27 @@
     showFiles?: boolean;
     remote?: { state: AppStore; send: HostMessageSender };
     events: SessionEvent[];
+    sendPrompt?: (text: string) => Promise<string | null>;
+    enqueuePrompt?: (prompt: { text: string }) => Promise<boolean>;
+    loadOlder?: () => Promise<void>;
+    archiving?: string[];
+    committing?: string[];
+    cancelPendingArchive?: (id: string) => void;
     splitsCache: DesktopSplitsCache;
   }
 
   let {
     events,
+    sendPrompt,
+    enqueuePrompt,
+    loadOlder,
+    archiving = [],
+    committing = [],
+    cancelPendingArchive,
     draftIds = [],
+    rows = [],
+    archived = [],
+    restoreConversation,
     splitsCache,
     title,
     showFiles = false,
@@ -65,6 +85,11 @@
     onNewWorkspaceDraft,
   }: Props = $props();
   if (remote) provideHostScope("remote-test", remote.state, remote.send, new EventTarget());
+
+  let pane: ReturnType<typeof DesktopSplitsPane>;
+  export function closeForRemoval(id: string) {
+    return pane.closeConversationForRemoval("local", id);
+  }
 
   const session = {
     sessionId: "session-test",
@@ -100,7 +125,21 @@
     get activeTurnStartIndex() {
       return this.isPrompting ? 0 : null;
     },
-    isSending: false,
+    sendFollowUp: async (text: string) => {
+      await sendPrompt?.(text);
+      return true;
+    },
+    get canEnqueuePrompt() {
+      return !!enqueuePrompt;
+    },
+    enqueuePrompt: (prompt: { text: string }) => enqueuePrompt?.(prompt),
+    get isSending() {
+      return this.isPrompting;
+    },
+    get hasOlder() {
+      return !!loadOlder;
+    },
+    loadOlder: () => loadOlder?.(),
     pendingPermissionRequests: [],
   };
   const claudeAgent = {
@@ -112,20 +151,49 @@
     distribution: {},
   } satisfies ACPRegistryAgent;
   const sessionRepo = {
+    clearUnread: vi.fn(),
+    clearDescendantUnread: vi.fn(),
     getSessionByConversationId: (id: string) =>
       draftIds.includes(id)
         ? { ...session, conversationId: id, sessionId: null, pendingConversationId: id }
-        : session,
+        : id === session.conversationId
+          ? session
+          : { ...session, conversationId: id },
     getConversationStatus: () => ({
       working: session.isPrompting,
       waitingForUser: false,
       unread: false,
     }),
-    agents: { defaultAgentServer: "claude-acp" },
+    agents: { defaultAgentServer: "claude-acp", cachedConfigFor: vi.fn() },
   } as unknown as ACPSessionRepository;
 
+  const workspaceActions = () =>
+    ({
+      sidebar: {
+        rowState: () => ({ working: session.isPrompting, waitingForUser: false, unread: false }),
+        isRenamingConversation: () => false,
+        getAgentName: () => "Test agent",
+        getAgentIconUrl: () => undefined,
+      },
+      conversationExit: (id: string) =>
+        committing.includes(id)
+          ? "archiving"
+          : archiving.includes(id)
+            ? "pending-archive"
+            : undefined,
+      cancelPendingArchive,
+    }) as unknown as WorkspaceActions;
+
   _setACPContextForTests(sessionRepo);
-  _setACPConversationContextForTests({ sessions: [] } as unknown as ACPConversationRepository);
+  _setACPConversationContextForTests({
+    get archived() {
+      return archived;
+    },
+    restoreConversation,
+    get sessions() {
+      return rows;
+    },
+  } as unknown as ACPConversationRepository);
   _setACPProjectContextForTests({ projects: [] } as unknown as ACPProjectRepository);
   _setACPAgentRegistryContextForTests({
     getAgent: (id: string) => (id === "claude-acp" ? claudeAgent : undefined),
@@ -142,10 +210,13 @@
       <ClipboardProvider onWrite={vi.fn()}>
         <DisplayProvider>
           <DesktopSplitsPane
+            bind:this={pane}
             layoutKey={workspace.layoutKey}
+            {workspaceActions}
             desktopFileViewerPanel={FileViewer}
             {splitsCache}
             rightSidebarVisible={showFiles}
+            onRightSidebarVisibleChange={(visible) => (showFiles = visible)}
             terminalWorktreePath="/workspace"
             {activeConversationId}
             {conversationFocusToken}

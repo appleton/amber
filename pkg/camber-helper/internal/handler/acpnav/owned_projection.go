@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS owned_agent_changes (
  agent TEXT PRIMARY KEY, revision INTEGER NOT NULL, overview_revision INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS owned_cli_turn_bounds ON conversation_events(conversation_id,json_extract(data_json,'$.turnId'),kind,seq) WHERE kind IN ('turnStarted','turnEnded');
+CREATE INDEX IF NOT EXISTS owned_first_prompt ON conversation_events(conversation_id,seq) WHERE kind='userMessage';
 CREATE INDEX IF NOT EXISTS owned_cli_leg_bounds ON conversation_events(conversation_id,seq) WHERE kind='sessionBound';
 CREATE TABLE IF NOT EXISTS owned_summary (
  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
@@ -289,17 +290,29 @@ func ownedPending(ctx context.Context, tx *sql.Tx, id string) ([]methods.Convers
 }
 
 // Navigation and targeted CLI reads project the same working, approval and unread flags.
-const ownedLiveStatusSQL = `SELECT c.id,
+const ownedLiveStatusColumns = `SELECT c.id,
  (coalesce(o.status IN ('running','cancelling'),0)
  OR EXISTS(SELECT 1 FROM owned_turns WHERE conversation_id=c.id)
  OR EXISTS(SELECT 1 FROM owned_queue WHERE conversation_id=c.id)) AND c.archived=0,
  EXISTS(SELECT 1 FROM owned_approvals WHERE conversation_id=c.id) AND c.archived=0,
- coalesce(o.settled_seq>o.read_seq,0) AND c.archived=0
+ coalesce(o.settled_seq>o.read_seq,0) AND c.archived=0`
+
+const ownedLiveStatusFrom = `
 FROM owned_conversations m JOIN conversations c ON c.id=m.conversation_id
 LEFT JOIN owned_summary o ON o.conversation_id=c.id`
 
 func (s *Server) ownedNavStatuses(ctx context.Context, state methods.ACPNavState) error {
-	rows, err := s.store.db.QueryContext(ctx, ownedLiveStatusSQL+` WHERE c.archived=0`)
+	// updated_at tracks turn starts. Read the last turn end by its settled
+	// sequence so later edits and read receipts don't change completion order.
+	// Older project titles were cut at 80 UTF-16 units. Look up only those
+	// candidates, without loading a session or rewriting stored titles.
+	const query = ownedLiveStatusColumns + `, coalesce(ended.at,''),
+ CASE WHEN c.workspace_path<>? AND c.nickname='' AND length(c.title)<=80 AND substr(c.title,-3)='...'
+ THEN (SELECT substr(json_extract(data_json,'$.text'),1,2048) FROM conversation_events
+       WHERE conversation_id=c.id AND kind='userMessage' ORDER BY seq LIMIT 1) END` + ownedLiveStatusFrom + `
+LEFT JOIN conversation_events ended ON ended.conversation_id=c.id AND ended.seq=o.settled_seq
+WHERE c.archived=0`
+	rows, err := s.store.db.QueryContext(ctx, query, chatWorkspacePath)
 	if err != nil {
 		return err
 	}
@@ -309,15 +322,21 @@ func (s *Server) ownedNavStatuses(ctx context.Context, state methods.ACPNavState
 		index[c.ID] = i
 	}
 	for rows.Next() {
-		var id string
+		var id, endedAt string
+		var prompt sql.NullString
 		var status methods.ACPNavConversationLiveStatus
-		if err := rows.Scan(&id, &status.Working, &status.WaitingForUser, &status.Unread); err != nil {
+		if err := rows.Scan(&id, &status.Working, &status.WaitingForUser, &status.Unread, &endedAt, &prompt); err != nil {
 			return err
 		}
 		if i, ok := index[id]; ok {
-			state.Conversations[i].LiveStatus = nil
+			c := &state.Conversations[i]
+			if prompt.Valid && c.Nickname == "" && limitOwnedText(prompt.String, 80) == c.Title {
+				c.Title = ownedPromptTitle(prompt.String, c.WorkspacePath)
+			}
+			c.LastTurnEndedAt = endedAt
+			c.LiveStatus = nil
 			if !liveStatusIsEmpty(status) {
-				state.Conversations[i].LiveStatus = &status
+				c.LiveStatus = &status
 			}
 		}
 	}
@@ -344,7 +363,7 @@ func (s *Server) OwnedConversationLiveStatus(ctx context.Context, id string) (st
 		return nil, false, nil
 	}
 	var projection methods.ACPNavConversationLiveStatus
-	err = s.store.db.QueryRowContext(ctx, ownedLiveStatusSQL+` WHERE c.id=?`, id).
+	err = s.store.db.QueryRowContext(ctx, ownedLiveStatusColumns+ownedLiveStatusFrom+` WHERE c.id=?`, id).
 		Scan(&id, &projection.Working, &projection.WaitingForUser, &projection.Unread)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil

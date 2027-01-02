@@ -20,7 +20,7 @@ export interface RemoteHostConnection {
   webviewRpcListener: EventTarget;
   rpcWebViewResponseHandler: WebviewResponseSender;
   dispose: () => void;
-  dropFiles: () => void;
+  dropFiles: (target?: EventTarget) => void;
   composite: CompositeHost;
 }
 
@@ -89,7 +89,7 @@ export async function connectRemoteHost(
       webviewRpcListener: events,
       rpcWebViewResponseHandler: createWebviewResponseSender(events),
       dispose,
-      dropFiles: () => void importDroppedFiles(remoteSession, events),
+      dropFiles: (target = events) => void importDroppedFiles(remoteSession, target),
       composite,
     };
   } catch (error) {

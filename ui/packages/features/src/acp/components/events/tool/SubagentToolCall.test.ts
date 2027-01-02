@@ -5,7 +5,7 @@ import { ToolCallExpansionState } from "../../SessionEventsState.svelte";
 import Fixture from "./SubagentToolCall.fixture.svelte";
 
 describe("SubagentToolCall", () => {
-  it("opens Claude transcripts but keeps Codex activity non-interactive", async () => {
+  it("opens both Claude and Codex transcripts", async () => {
     const onOpen = vi.fn();
     const claude = render(Fixture, {
       props: { events: claudeEvents(), eventId: "task-auth", turnActive: true, onOpen },
@@ -29,11 +29,12 @@ describe("SubagentToolCall", () => {
       props: { events: codexEvents("completed"), eventId: "spawn-codex", onOpen },
     });
 
-    expect(screen.getByLabelText("Started Codex researcher: Completed")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /^Open subagent transcript: Codex researcher/ }),
-    ).toBeNull();
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Open subagent transcript: Codex researcher, Completed" }),
+    );
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ key: "codex:codex-thread", provider: "codex" }),
+    );
   });
 
   it("keeps a Pool result behind the row and toggles it open", async () => {
@@ -96,7 +97,9 @@ describe("SubagentToolCall", () => {
       props: { events, eventId: "spawn-codex", turnActive: true },
     });
 
-    expect(screen.getByLabelText("Started Codex researcher: Running")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Open subagent transcript: Codex researcher, Running"),
+    ).toBeInTheDocument();
 
     await view.rerender({
       events: codexEvents("completed"),
@@ -104,8 +107,12 @@ describe("SubagentToolCall", () => {
       turnActive: true,
     });
 
-    expect(await screen.findByLabelText("Started Codex researcher: Completed")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Started Codex researcher: Running")).toBeNull();
+    expect(
+      await screen.findByLabelText("Open subagent transcript: Codex researcher, Completed"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Open subagent transcript: Codex researcher, Running"),
+    ).toBeNull();
   });
 
   it("completes a started-only Codex row when its parent turn settles", async () => {
@@ -114,7 +121,9 @@ describe("SubagentToolCall", () => {
       props: { events, eventId: "codex-started", turnActive: true },
     });
 
-    expect(screen.getByLabelText("Subagent cwd_check: Running")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Open subagent transcript: cwd_check, Running"),
+    ).toBeInTheDocument();
 
     await view.rerender({
       events,
@@ -122,8 +131,10 @@ describe("SubagentToolCall", () => {
       turnActive: false,
     });
 
-    expect(await screen.findByLabelText("Subagent cwd_check: Completed")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Subagent cwd_check: Running")).toBeNull();
+    expect(
+      await screen.findByLabelText("Open subagent transcript: cwd_check, Completed"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Open subagent transcript: cwd_check, Running")).toBeNull();
   });
 });
 

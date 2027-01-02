@@ -388,6 +388,10 @@
       return;
     }
 
+    // Tauri starts window drags on mousedown. Claim this press before the
+    // webview can synthesize that mouse event. Click still selects the tab.
+    if (tabBarWindowDrag) event.preventDefault();
+
     const tabElement = event.currentTarget as HTMLElement;
     const tabRect = tabElement.getBoundingClientRect();
     const previewTheme = dragPreviewTheme(tabElement);
@@ -406,6 +410,10 @@
       previewBorderColor: previewTheme.borderColor,
     };
 
+    // A release outside the webview can be missed. Retire this gesture
+    // before another press reaches a tab or the window drag region.
+    window.addEventListener("pointerdown", cancelPointerDrag, true);
+    window.addEventListener("blur", cancelPointerDrag);
     window.addEventListener("pointermove", pointerDragMove);
     window.addEventListener("pointerup", pointerDragEnd);
     window.addEventListener("pointercancel", pointerDragCancel);
@@ -420,6 +428,10 @@
 
     const pointerId = active?.pointerId ?? pending?.pointerId;
     if (event.pointerId !== pointerId) {
+      return;
+    }
+    if (event.pointerType === "mouse" && !(event.buttons & 1)) {
+      cancelPointerDrag();
       return;
     }
 
@@ -494,7 +506,11 @@
       return;
     }
 
-    cancelTabPointerDrag();
+    cancelPointerDrag();
+  }
+
+  function cancelPointerDrag() {
+    if (activePointerDrag) cancelTabPointerDrag();
     cleanupPointerDrag();
   }
 
@@ -504,6 +520,8 @@
     dragPreview = undefined;
     setPointerDragCursor(false);
     clearDropTarget();
+    window.removeEventListener("pointerdown", cancelPointerDrag, true);
+    window.removeEventListener("blur", cancelPointerDrag);
     window.removeEventListener("pointermove", pointerDragMove);
     window.removeEventListener("pointerup", pointerDragEnd);
     window.removeEventListener("pointercancel", pointerDragCancel);
@@ -938,13 +956,14 @@
     class:splits-tabs-overflow-start={hasOverflowStart}
     class:splits-tabs-overflow-end={hasOverflowEnd}
     class="splits-tabs-frame"
+    role="tablist"
+    data-splits-pane-id={pane.id}
   >
     <div
       bind:this={tabListElement}
       class="splits-tabs"
       data-splits-tab-list
       data-splits-pane-id={pane.id}
-      role="tablist"
       tabindex="-1"
       onscroll={updateOverflowState}
     >
@@ -962,7 +981,9 @@
             activeTransfer.tabId === item.tab.id}
           class:splits-tab-drop-space={item.type === "drop-space"}
           style={item.type === "drop-space" ? dropSpaceStyle : undefined}
+          data-tauri-drag-region="false"
           draggable={false}
+          aria-label={item.type === "tab" ? item.tab.title : undefined}
           aria-selected={item.type === "tab" ? selectedTabId === item.tab.id : undefined}
           aria-hidden={item.type === "drop-space" ? "true" : undefined}
           title={item.type === "tab" ? item.tab.title : undefined}
@@ -1002,6 +1023,9 @@
         >
           {#if item.type === "tab"}
             {@const shortcutLabel = shortcutLabelForTab(item.tab)}
+            {#if tabBarWindowDrag}
+              <span class="splits-tab-top-hit-area" aria-hidden="true"></span>
+            {/if}
             <span class="splits-tab-shoulder-edge splits-tab-shoulder-edge-left" aria-hidden="true"
             ></span>
             <span class="splits-tab-shoulder-edge splits-tab-shoulder-edge-right" aria-hidden="true"
@@ -1146,7 +1170,7 @@
 
   .splits-tab-bar:not(.splits-tab-bar-focused) .splits-tabs-frame,
   .splits-tab-bar:not(.splits-tab-bar-focused) .splits-tab-actions > .splits-icon-button {
-    filter: saturate(0);
+    filter: var(--splits-unfocused-tab-filter, saturate(0));
   }
 
   .splits-tabs-frame {
@@ -1248,6 +1272,14 @@
     box-sizing: border-box;
     cursor: default;
     user-select: none;
+  }
+
+  /* Keep grabs at the top edge of the tab in the tab drag handler. */
+  .splits-tab-top-hit-area {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 100%;
+    height: var(--splits-tab-shadow-gutter, 0px);
   }
 
   .splits-tab:not(.splits-tab-selected) {

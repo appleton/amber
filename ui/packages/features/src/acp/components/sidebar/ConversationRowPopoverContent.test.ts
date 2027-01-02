@@ -95,6 +95,19 @@ describe("ConversationRowPopoverContent", () => {
     expect(screen.queryByText("process 1")).not.toBeInTheDocument();
     expect(screen.getByText("process 8")).toBeInTheDocument();
     expect(screen.getByText("3 more")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Conversation responding")).toBeNull();
+  });
+
+  it("shows progress while the conversation is responding", () => {
+    sidebar.liveSessionFor.mockReturnValue({
+      configOptions: [],
+      usage: { used: 0, max: 0 },
+      plan: null,
+      metadata: { processes: ["Build"], explored: [], edited: [] },
+      isPrompting: true,
+    } as never);
+    render(ConversationRowPopoverContent, { props: { session, agentName: "Amber" } });
+    expect(screen.getByRole("img", { name: "Conversation responding" })).toBeVisible();
   });
 
   it("fetches the branch only after project details are expanded", async () => {

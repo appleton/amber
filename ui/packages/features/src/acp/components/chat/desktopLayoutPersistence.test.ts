@@ -17,7 +17,6 @@ import {
   writeStoredDefaultDesktopLayout,
   writeStoredDesktopLayout,
   writeStoredWorktreeSetupSurface,
-  type PersistedDesktopLayout,
 } from "./desktopLayoutPersistence";
 import { desktopWorkspaceLayoutKey, type DesktopSplitsEntry } from "./desktopSplitsCache";
 
@@ -44,6 +43,31 @@ describe("desktop layout persistence", () => {
       readStoredDesktopLayout(desktopWorkspaceLayoutKey("build", "CHAT", "two")),
     ).toBeUndefined();
   });
+
+  it.each(["mainController", "rightSidebarController", "bottomPanelController"] as const)(
+    "omits Home from %s when applying a default layout to a standalone chat",
+    (surface) => {
+      const entry = createEntry("project");
+      const chat = entry.mainController.allTabIds[0]!;
+      const home = entry[surface].prependPermanentTab("Workspace home");
+      entry.descriptors[chat] = { kind: "chat" };
+      entry.descriptors[home] = { kind: "home" };
+      writeStoredDefaultDesktopLayout(
+        captureDesktopSplitsLayout(entry, {
+          rightSidebarVisible: false,
+          bottomPanelVisible: false,
+          excludeConversationSpecificTabs: true,
+        })!,
+      );
+
+      const standalone = readStoredDefaultDesktopLayout(true)!;
+      expect(tabIdsForSplitNode(standalone.surfaces.main.rootNode)).toEqual([chat]);
+      expect(tabIdsForSplitNode(standalone.surfaces.rightSidebar.rootNode)).toEqual([]);
+      expect(tabIdsForSplitNode(standalone.surfaces.bottomPanel.rootNode)).toEqual([]);
+      expect(standalone.descriptors[home]).toBeUndefined();
+      expect(readStoredDefaultDesktopLayout()?.descriptors[home]).toEqual({ kind: "home" });
+    },
+  );
 
   it("keeps chat identities and focus per host and workspace, with a single anonymous chat in templates", () => {
     const key = desktopWorkspaceLayoutKey("local", "/repo", "one");
@@ -74,6 +98,37 @@ describe("desktop layout persistence", () => {
     })!;
     expect(Object.values(template.descriptors)).toEqual([{ kind: "chat" }]);
     expect(template.lastChatTab).toBeUndefined();
+  });
+
+  it("removes a selected legacy GitHub tab without losing the rest of the layout", () => {
+    const entry = createEntry("project");
+    const chat = entry.mainController.allTabIds[0]!;
+    const github = entry.mainController.createTab("GitHub")!;
+    entry.mainController.selectTab(github);
+    const layout = {
+      version: 1,
+      surfaces: {
+        main: entry.mainController.serializeState(),
+        rightSidebar: entry.rightSidebarController.serializeState(),
+        bottomPanel: entry.bottomPanelController.serializeState(),
+      },
+      descriptors: {
+        [chat]: { kind: "chat" },
+        [github]: { kind: "github", worktreePath: "/repo" },
+      },
+      lastFocusedTab: github,
+    };
+    window.localStorage.setItem(
+      "camber.desktop.layouts.v1",
+      JSON.stringify({ version: 1, defaultLayout: layout }),
+    );
+
+    const restored = readStoredDefaultDesktopLayout()!;
+    expect(restored.descriptors).toEqual({ [chat]: { kind: "chat" } });
+    expect(restored.lastFocusedTab).toBeUndefined();
+    expect(restored.surfaces.main.rootNode).toMatchObject({
+      pane: { selectedTabId: chat, tabs: [{ id: chat }] },
+    });
   });
 
   it("captures restorable descriptors without live terminal or file preview state", () => {
@@ -192,8 +247,8 @@ describe("desktop layout persistence", () => {
       subagentKey: "claude:task-1",
       title: "Auth researcher",
     });
-    expect(conversationLayout.descriptors[codexTabId]).toBeUndefined();
-    expect(tabIdsForSplitNode(conversationLayout.surfaces.main.rootNode)).not.toContain(codexTabId);
+    expect(conversationLayout.descriptors[codexTabId]).toEqual(entry.descriptors[codexTabId]);
+    expect(tabIdsForSplitNode(conversationLayout.surfaces.main.rootNode)).toContain(codexTabId);
 
     writeStoredDesktopLayout("conversation-subagent", conversationLayout);
     expect(readStoredDesktopLayout("conversation-subagent")?.descriptors[subagentTabId]).toEqual(
@@ -208,29 +263,10 @@ describe("desktop layout persistence", () => {
     expect(defaultLayout.descriptors[subagentTabId]).toBeUndefined();
     expect(tabIdsForSplitNode(defaultLayout.surfaces.main.rootNode)).not.toContain(subagentTabId);
 
-    const legacyLayout: PersistedDesktopLayout = {
-      version: 1,
-      surfaces: {
-        main: entry.mainController.serializeState(),
-        rightSidebar: entry.rightSidebarController.serializeState(),
-        bottomPanel: entry.bottomPanelController.serializeState(),
-      },
-      descriptors: {
-        ...conversationLayout.descriptors,
-        [codexTabId]: {
-          kind: "subagent-chat",
-          conversationId: "conversation-subagent",
-          subagentKey: "codex:thread-1",
-          title: "Codex researcher",
-        },
-      },
-      rightSidebarVisible: false,
-      bottomPanelVisible: false,
-    };
-    writeStoredDesktopLayout("legacy-codex-subagent", legacyLayout);
-    const migratedLayout = readStoredDesktopLayout("legacy-codex-subagent")!;
-    expect(migratedLayout.descriptors[codexTabId]).toBeUndefined();
-    expect(tabIdsForSplitNode(migratedLayout.surfaces.main.rootNode)).not.toContain(codexTabId);
+    expect(defaultLayout.descriptors[codexTabId]).toBeUndefined();
+    expect(readStoredDesktopLayout("conversation-subagent")?.descriptors[codexTabId]).toEqual(
+      entry.descriptors[codexTabId],
+    );
   });
 
   it("captures the files tree subview so changes mode round-trips", () => {

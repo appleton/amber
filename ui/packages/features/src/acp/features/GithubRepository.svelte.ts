@@ -1,9 +1,7 @@
 import type {
   GitHubAuthStatusOutput,
   GitHubLinksOutput,
-  GitHubPRDetailOutput,
   GitHubPRStatus,
-  GitHubPRUrlOutput,
   GitHubWorktreeStatus,
 } from "@camber/helperapi";
 import { createContext } from "svelte";
@@ -34,8 +32,8 @@ export type ACPGithubRepository = ACPGithubRepositoryWriter;
 
 // ACPGithubRepositoryWriter is a thin reactive cache over camber/github/*.
 // All GitHub I/O happens in the helper; this just holds the latest per-worktree
-// status keyed by path and exposes detail/auth passthroughs for the panel and
-// settings UI. The sidebar drives polling via start().
+// status keyed by path and exposes links and auth for the UI.
+// The sidebar drives polling via start().
 export class ACPGithubRepositoryWriter {
   private readonly api: HostScope["api"];
   private readonly appState: HostScope["appState"];
@@ -59,8 +57,6 @@ export class ACPGithubRepositoryWriter {
   // persisted in the acpNav settings DB. Defaults to "checks" until loaded.
   colorMode = $state<GitHubColorMode>("checks");
 
-  // Resolved data URIs for auth-gated GitHub images (keyed by source URL).
-  private imageCache = new Map<string, string>();
   private getPaths: () => string[] = () => [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -227,37 +223,10 @@ export class ACPGithubRepositoryWriter {
     }
   }
 
-  async prDetail(path: string): Promise<GitHubPRDetailOutput> {
-    return this.api.camberGithubPrDetail({ path });
-  }
-
-  // Resolves the URL to open for a worktree: the PR if it exists, otherwise the
-  // create-PR page for the current branch. Empty url => no GitHub remote.
-  async prUrl(path: string): Promise<GitHubPRUrlOutput> {
-    return this.api.camberGithubPrUrl({ path });
-  }
-
   // Resolves the full set of GitHub destinations for a path (repo, pulls,
   // issues, current/new PR) for the header dropdown.
   async links(path: string): Promise<GitHubLinksOutput> {
     return this.api.camberGithubLinks({ path });
-  }
-
-  // Fetches an auth-gated GitHub-hosted image as a data URI (cached), so the
-  // webview can display private-repo PR attachment images. Returns "" when the
-  // image can't be fetched.
-  async fetchImage(url: string): Promise<string> {
-    const cached = this.imageCache.get(url);
-    if (cached !== undefined) return cached;
-    let dataUri = "";
-    try {
-      const result = await this.api.camberGithubFetchImage({ url });
-      if (result.ok) dataUri = result.dataUri;
-    } catch {
-      // leave empty
-    }
-    this.imageCache.set(url, dataUri);
-    return dataUri;
   }
 
   async authStatus(): Promise<GitHubAuthStatusOutput> {

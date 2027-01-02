@@ -1,20 +1,18 @@
 <script lang="ts">
   import { reorderable } from "@camber/dnd";
-  import { workspaceTitle, type SidebarWorkspace } from "./workspaceOrder";
+  import type { SidebarWorkspace } from "./workspaceOrder";
   import ReorderDragPreview from "./ReorderDragPreview.svelte";
   import { ReorderMotion } from "./ReorderMotion.svelte";
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
-  import { fly } from "svelte/transition";
   import type { Snippet } from "svelte";
   import {
     handleWorktreeOutroEnd,
     handleWorktreeOutroStart,
-    worktreeExit,
+    rowExit,
   } from "./rowExitAnimation.svelte";
 
   interface Props {
     workspaces: SidebarWorkspace[];
-    previewTitle?: (row: SidebarWorkspace) => string;
     isExiting?: (row: SidebarWorkspace) => boolean;
     children: Snippet<[SidebarWorkspace]>;
     onReorderWorktrees: (
@@ -26,7 +24,6 @@
   }
   let {
     workspaces,
-    previewTitle = (row) => workspaceTitle(row.project),
     children,
     isExiting = () => true,
     onReorderWorktrees,
@@ -35,7 +32,6 @@
   const worktreeReorderMotion = new ReorderMotion(
     () => workspaces,
     (row) => row.key,
-    28,
   );
 </script>
 
@@ -60,7 +56,7 @@
       <div
         data-reorderable-item
         class="relative flow-root"
-        out:fly|global={worktreeExit(isExiting(row))}
+        out:rowExit|global={isExiting(row)}
         onoutrostart={(event) => isExiting(row) && handleWorktreeOutroStart(event)}
         onoutroend={handleWorktreeOutroEnd}
       >
@@ -77,8 +73,8 @@
 
   {#if worktreeReorderMotion.preview}
     {@const preview = worktreeReorderMotion.preview}
-    <ReorderDragPreview style={worktreeReorderMotion.previewStyle()}>
-      <span class="min-w-0 truncate font-mono text-[12px]">{previewTitle(preview.item)}</span>
+    <ReorderDragPreview fullRow style={worktreeReorderMotion.previewStyle()}>
+      {@render children(preview.item)}
     </ReorderDragPreview>
   {/if}
 </div>

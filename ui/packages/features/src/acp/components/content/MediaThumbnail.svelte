@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
+  import { dragChatMedia, type DragMedia } from "../chat/desktopAttachmentDrop";
   import type { VideoFrame } from "./videoFrame";
 
   interface Props {
@@ -8,10 +9,12 @@
     path?: string;
     alt?: string;
     video?: VideoFrame;
+    media?: DragMedia;
+    onMoved?: () => void;
     onRemove?: () => void;
   }
 
-  let { name, image, path, alt = name, video, onRemove }: Props = $props();
+  let { name, image, path, alt = name, video, media, onMoved, onRemove }: Props = $props();
   let frame = $state<string>();
   let failed = $state(false);
 
@@ -32,6 +35,7 @@
 
 <div class="relative size-16 shrink-0" title={name}>
   <div
+    use:dragChatMedia={{ media, onMoved }}
     class="bg-psx-chrome-hover ring-psx-input-border flex size-full items-center justify-center overflow-hidden rounded-lg ring-1"
   >
     {#if failed}

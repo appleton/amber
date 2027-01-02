@@ -150,6 +150,8 @@ export interface CreateTabOptions {
   isDirty?: boolean;
   isClosable?: boolean;
   inPane?: PaneID;
+  /** Set to false to keep the pane's current selection when adding a tab. */
+  select?: boolean;
 }
 
 export interface CreateTabObjectOptions extends CreateTabOptions {

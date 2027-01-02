@@ -41,6 +41,7 @@ export function isWorkspaceDraft(
 }
 
 export type DesktopTabDescriptor =
+  | { kind: "home" }
   | {
       kind: "chat";
       conversationId?: string;
@@ -49,6 +50,7 @@ export type DesktopTabDescriptor =
       kind: "subagent-chat";
       conversationId: string;
       subagentKey: string;
+      parentThreadId?: string;
       title: string;
     }
   | {
@@ -62,10 +64,6 @@ export type DesktopTabDescriptor =
   | {
       kind: "files";
       rootPath: string;
-    }
-  | {
-      kind: "github";
-      worktreePath: string;
     }
   | {
       kind: "file";
@@ -110,6 +108,7 @@ export type RestorableDesktopTabDescriptor =
       kind: "subagent-chat";
       conversationId: string;
       subagentKey: string;
+      parentThreadId?: string;
       title: string;
     }
   | {
@@ -120,10 +119,6 @@ export type RestorableDesktopTabDescriptor =
   | {
       kind: "files";
       rootPath: string;
-    }
-  | {
-      kind: "github";
-      worktreePath: string;
     }
   | {
       kind: "file";
@@ -154,7 +149,7 @@ export interface DesktopSplitsEntry {
   fileEdits?: Map<TabID, DesktopFileEditSession>;
   lastChatTab?: TabID;
   lastFocusedTab?: TabID;
-  subagentRevisionByTab?: Record<TabID, string>;
+  subagentRevisionByTab?: Record<TabID, { direct: string; nested?: string }>;
   unreadSubagentTabIds?: Set<TabID>;
   terminalPromises: Map<TabID, Promise<AssistantTerminalTab | undefined>>;
   lastClosedTab?: ClosedDesktopTab;
