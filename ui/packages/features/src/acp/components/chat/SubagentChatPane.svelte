@@ -84,7 +84,14 @@
   let claudeEvents = $derived(chatSession.subagents.claudeEvents(subagentKey));
   let codexEntries = $derived(source.codexEntries(subagentKey));
   const lastActivity = $derived(codexEntries.at(-1)?.event.toolCallId);
-  let running = $derived(subagentStatusIsRunning(reference?.status));
+  const directActivity = $derived(
+    parentThreadId && chatSession.subagents.codexEntries(subagentKey).at(-1)?.event.toolCallId,
+  );
+  let running = $derived(
+    subagentStatusIsRunning(reference?.status) ||
+      (!!parentThreadId &&
+        subagentStatusIsRunning(chatSession.subagents.referenceForKey(subagentKey)?.status)),
+  );
   const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
   const childHistory = watchHistory(() => codexThread, false);
   const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
@@ -133,7 +140,10 @@
       // An idle child may be resumed, or start and finish between renders.
       void refreshRequest;
       void parentActivity;
-      if (!isParent) void lastActivity;
+      if (!isParent) {
+        void lastActivity;
+        void directActivity;
+      }
       // Observe each transition, including a final read when any source settles.
       const refresh = [running, parentRunning, rootBusy].some(Boolean);
       let disposed = false;

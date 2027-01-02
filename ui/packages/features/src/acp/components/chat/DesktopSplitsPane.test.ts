@@ -603,31 +603,39 @@ describe("DesktopSplitsPane subagent tabs", () => {
     },
   );
 
-  it("keeps focus in the same split when closing its active conversation with Cmd+W", async () => {
-    const splitsCache = new DesktopSplitsCache();
-    const onActiveConversationIdChange = vi.fn();
-    const view = render(Harness, {
-      props: { events: [], splitsCache, onActiveConversationIdChange },
-    });
-    const controller = splitsCache.get("conversation-test")!.mainController;
-    const main = controller.allPaneIds[0]!;
-    await view.rerender({ activeConversationId: "second" });
-    const second = controller.allTabIds[2]!;
-    const other = controller.splitPane({ orientation: "horizontal", withTab: false })!;
-    controller.moveTab(second, main, other);
-    await view.rerender({ activeConversationId: "third" });
-    const third = controller.selectedTab(main)!.id;
-    controller.moveTab(third, main, other);
-    controller.selectTab(third);
-    onActiveConversationIdChange.mockClear();
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),
-    );
-    await waitFor(() => expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("second"));
-    expect(controller.focusedPaneId).toBe(other);
-    expect(controller.selectedTab(other)?.id).toBe(second);
-    expect(controller.allTabIds).not.toContain(third);
-  });
+  it.each([false, true])(
+    "chooses a live split on Cmd+W (sibling pending archive: %s)",
+    async (pending) => {
+      const splitsCache = new DesktopSplitsCache();
+      const onActiveConversationIdChange = vi.fn();
+      const view = render(Harness, {
+        props: { events: [], splitsCache, onActiveConversationIdChange },
+      });
+      const controller = splitsCache.get("conversation-test")!.mainController;
+      const main = controller.allPaneIds[0]!;
+      await view.rerender({ activeConversationId: "second" });
+      const second = controller.allTabIds[2]!;
+      const other = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+      controller.moveTab(second, main, other);
+      await view.rerender({ activeConversationId: "third" });
+      const third = controller.selectedTab(main)!.id;
+      controller.moveTab(third, main, other);
+      controller.selectTab(third);
+      if (pending) await view.rerender({ archiving: ["second"] });
+      onActiveConversationIdChange.mockClear();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),
+      );
+      await waitFor(() =>
+        expect(onActiveConversationIdChange).toHaveBeenLastCalledWith(
+          pending ? "conversation-test" : "second",
+        ),
+      );
+      expect(controller.focusedPaneId).toBe(pending ? main : other);
+      expect(controller.selectedTab(other)?.id).toBe(second);
+      expect(controller.allTabIds).not.toContain(third);
+    },
+  );
 
   it("reopens a closed draft in a blank tab opened from Home", async () => {
     const splitsCache = new DesktopSplitsCache();
@@ -1154,6 +1162,23 @@ describe("DesktopSplitsPane subagent tabs", () => {
         "unread",
       ),
     );
+    await fireEvent.click(screen.getByRole("tab", { name: "researcher" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    expect(tab.queryByTestId("desktop-subagent-tab-status")).toBeNull();
+    const direct = (activity: string): SessionEvent => ({
+      eventKind: "tool_call",
+      toolCallId: "subagent-" + activity + "-direct",
+      title: activity,
+      status: activity === "interacted" ? "in_progress" : "completed",
+      _meta: { codex: { subagent: { threadId: "nested-worker", activity } } },
+    });
+    await view.rerender({ events: [direct("interacted")] });
+    expect(tab.getByTestId("desktop-subagent-tab-status")).toHaveAttribute(
+      "data-status",
+      "working",
+    );
+    await view.rerender({ events: [direct("completed")] });
+    expect(tab.getByTestId("desktop-subagent-tab-status")).toHaveAttribute("data-status", "unread");
   });
 
   it("opens a nested Claude delegation under the source conversation from Home", async () => {

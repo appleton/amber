@@ -137,6 +137,7 @@
   import { setSubagentTranscriptNavigation } from "./subagentTranscriptNavigation";
   import {
     subagentProvidesTranscript,
+    subagentStatusIsRunning,
     subagentTranscriptRevision,
     type SubagentReference,
     type SubagentTranscriptIndex,
@@ -350,9 +351,19 @@
   // Use the same snapshot for the tab title, unread tracking and transcript.
   const nestedSources = new SvelteMap<TabID, SubagentTranscriptIndex>();
   function tabTranscript(tabId: TabID, descriptor: SubagentCreateOptions) {
-    return descriptor.parentThreadId
-      ? nestedSources.get(tabId)
-      : transcriptSources.get(descriptor.conversationId)?.subagents;
+    return (
+      (descriptor.parentThreadId && nestedSources.get(tabId)) ||
+      transcriptSources.get(descriptor.conversationId)?.subagents
+    );
+  }
+  // A follow-up can be sent directly by the root while the intermediate
+  // thread is idle. Both histories can therefore drive the same badge.
+  function tabSubagentStatus(tabId: TabID, descriptor: SubagentCreateOptions) {
+    const direct = transcriptSources
+      .get(descriptor.conversationId)
+      ?.subagents.referenceForKey(descriptor.subagentKey);
+    if (subagentStatusIsRunning(direct?.status)) return direct?.status;
+    return tabTranscript(tabId, descriptor)?.referenceForKey(descriptor.subagentKey)?.status;
   }
   const assistantTerminals = getCurrentAssistantTerminalRepo();
   const contextRepo = getContextRepoContext();
@@ -488,6 +499,7 @@
             const chat = targetEntry.descriptors[chatId];
             if (
               sibling &&
+              !tabExit(targetEntry, sibling) &&
               !remaining.includes(sibling) &&
               chat?.kind === "chat" &&
               chat.conversationId
@@ -953,14 +965,12 @@
 
     for (const [tabId, descriptor] of Object.entries(currentDescriptors)) {
       if (descriptor.kind !== "subagent-chat") continue;
-      const index = tabTranscript(tabId, descriptor);
-      if (!index) {
-        // A restored parent snapshot is still loading.
-        const previous = previousRevisions[tabId];
-        if (previous !== undefined) nextRevisions[tabId] = previous;
-        continue;
-      }
-      const revision = subagentTranscriptRevision(index, descriptor.subagentKey);
+      const root = transcriptSources.get(descriptor.conversationId)!.subagents;
+      const nested = descriptor.parentThreadId && nestedSources.get(tabId);
+      const direct = subagentTranscriptRevision(root, descriptor.subagentKey);
+      const revision = nested
+        ? JSON.stringify([direct, subagentTranscriptRevision(nested, descriptor.subagentKey)])
+        : direct;
       nextRevisions[tabId] = revision;
       const previousRevision = previousRevisions[tabId];
       if (
@@ -4570,7 +4580,7 @@
       ? chatStatus(descriptor.conversationId)
       : descriptor?.kind === "subagent-chat"
         ? desktopSubagentTabStatusKind(
-            tabTranscript(tab.id, descriptor)?.referenceForKey(descriptor.subagentKey)?.status,
+            tabSubagentStatus(tab.id, descriptor),
             unreadSubagentTabIds.has(tab.id),
           )
         : "default"}
