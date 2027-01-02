@@ -164,37 +164,48 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(cancelPendingArchive).toHaveBeenCalledWith("conversation-test");
   });
 
-  it("skips pending tabs on automatic replacement and refuses reopen during commit", async () => {
-    const splitsCache = new DesktopSplitsCache();
-    const layoutKey = 'workspace:["local","/workspace"]';
-    const rows = ["conversation-test", "child"].map((id) => ({
-      id,
-      sessionId: id,
-      workspacePath: "/workspace",
-      agentServer: "poolside",
-      title: id,
-    }));
-    const cancelPendingArchive = vi.fn();
-    const view = render(Harness, {
-      props: { events: [], rows, splitsCache, workspace: { layoutKey }, cancelPendingArchive },
-    });
-    const home = screen.getByRole("tab", { name: "Workspace home" });
-    await fireEvent.click(home);
-    await fireEvent.click(
-      within(screen.getByRole("region", { name: "Workspace home" })).getByText("child"),
-    );
-    await fireEvent.click(screen.getByRole("tab", { name: "conversation-test" }));
-    await view.rerender({ archiving: ["conversation-test", "child"] });
-    await fireEvent.click(screen.getByRole("button", { name: "Close conversation-test" }));
-    await tick();
-    expect(cancelPendingArchive).not.toHaveBeenCalled();
-    expect(home).toHaveAttribute("aria-selected", "true");
-    await view.rerender({ archiving: [], committing: ["conversation-test", "child"] });
-    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab", { cancelable: true }));
-    await tick();
-    expect(screen.queryByRole("tab", { name: "conversation-test" })).toBeNull();
-    expect(splitsCache.get(layoutKey)?.lastClosedTab).toBeUndefined();
-  });
+  it.each([false, true])(
+    "skips pending tabs on automatic replacement and refuses reopen during commit (other chat: %s)",
+    async (otherChat) => {
+      const splitsCache = new DesktopSplitsCache();
+      const layoutKey = 'workspace:["local","/workspace"]';
+      const rows = ["conversation-test", "child", "available"].map((id) => ({
+        id,
+        sessionId: id,
+        workspacePath: "/workspace",
+        agentServer: "poolside",
+        title: id,
+      }));
+      const cancelPendingArchive = vi.fn();
+      const view = render(Harness, {
+        props: { events: [], rows, splitsCache, workspace: { layoutKey }, cancelPendingArchive },
+      });
+      const home = screen.getByRole("tab", { name: "Workspace home" });
+      await fireEvent.click(home);
+      if (otherChat)
+        await fireEvent.click(
+          within(screen.getByRole("region", { name: "Workspace home" })).getByText("available"),
+          { metaKey: true },
+        );
+      await fireEvent.click(
+        within(screen.getByRole("region", { name: "Workspace home" })).getByText("child"),
+      );
+      await fireEvent.click(screen.getByRole("tab", { name: "conversation-test" }));
+      await view.rerender({ archiving: ["conversation-test", "child"] });
+      await fireEvent.click(screen.getByRole("button", { name: "Close conversation-test" }));
+      await tick();
+      expect(cancelPendingArchive).not.toHaveBeenCalled();
+      const replacement = otherChat ? screen.getByRole("tab", { name: "available" }) : home;
+      expect(replacement).toHaveAttribute("aria-selected", "true");
+      await view.rerender({ archiving: [], committing: ["conversation-test", "child"] });
+      window.dispatchEvent(
+        new CustomEvent("camber:desktop-reopen-closed-tab", { cancelable: true }),
+      );
+      await tick();
+      expect(screen.queryByRole("tab", { name: "conversation-test" })).toBeNull();
+      expect(splitsCache.get(layoutKey)?.lastClosedTab).toBeUndefined();
+    },
+  );
 
   it("cancels pending archives on focus and rejects stale closed tabs after archive", async () => {
     const splitsCache = new DesktopSplitsCache();
@@ -1179,6 +1190,13 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
     await view.rerender({ events: [direct("completed")] });
     expect(tab.getByTestId("desktop-subagent-tab-status")).toHaveAttribute("data-status", "unread");
+    await fireEvent.click(screen.getByRole("tab", { name: "researcher" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    await view.rerender({ workspace: { layoutKey: "another-conversation" } });
+    await view.rerender({ workspace: { layoutKey: 'workspace:["local","/workspace"]' } });
+    const restored = await screen.findByRole("tab", { name: "researcher" });
+    expect(restored).toHaveAttribute("aria-selected", "false");
+    expect(within(restored).queryByTestId("desktop-subagent-tab-status")).toBeNull();
   });
 
   it("opens a nested Claude delegation under the source conversation from Home", async () => {

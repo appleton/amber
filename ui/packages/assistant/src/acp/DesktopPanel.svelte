@@ -310,10 +310,13 @@
     return replacement.then(async (conversationId) => {
       await tick();
       const tabId = activeSplitNavigation?.tabId;
-      return () => {
+      return (background = false) => {
+        if (desktop.view !== "chat" || desktop.visibleWorkspace !== view) return;
+        if (background) {
+          workspacePane?.restoreBackgroundConversation(hostId, id);
+          return;
+        }
         if (
-          desktop.view === "chat" &&
-          desktop.visibleWorkspace === view &&
           view.activeConversationId === conversationId &&
           activeSplitNavigation?.tabId === tabId
         ) {

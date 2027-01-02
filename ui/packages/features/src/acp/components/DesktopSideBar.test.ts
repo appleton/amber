@@ -1415,8 +1415,11 @@ describe("Workspace conversation rows", () => {
 
   it("restores a pending child together with a subsequently archived parent", async () => {
     const archiveSession = vi.fn(async () => []);
+    const restoreChild = vi.fn();
     render(Harness, {
       props: {
+        onCloseConversationForRemoval: (_host, id) =>
+          id === "worker" ? Promise.resolve(restoreChild) : undefined,
         home: { hostId: "local", path: "/repo" },
         projects: [project("/repo")],
         conversations: [conv("a", "/repo"), child("worker", "/repo", "a")],
@@ -1429,6 +1432,7 @@ describe("Workspace conversation rows", () => {
       button.focus();
       await fireEvent.keyDown(button, { key: "e" });
     }
+    expect(restoreChild).toHaveBeenCalledExactlyOnceWith(true);
     await fireEvent.click(home.getByRole("button", { name: "2 archived conversations" }));
     await fireEvent.click(home.getByRole("button", { name: "Restore Title worker" }));
     expect(home.getByRole("button", { name: /^Title worker/ })).toBeVisible();

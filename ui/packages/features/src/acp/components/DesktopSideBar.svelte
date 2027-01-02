@@ -424,7 +424,7 @@
   // Remove the action before expiry starts the irreversible provider request.
   const pendingArchives = new SvelteMap<
     string,
-    { keys: string[]; cancel: (restoreSelection?: boolean) => void }
+    { keys: string[]; cancel: (background?: boolean) => void }
   >();
   const conversationArchiveCountdown = new UndoCountdown((key, remaining) => {
     if (remaining === undefined) pendingArchives.delete(key);
@@ -435,7 +435,7 @@
     replacementWorkspaceKey?: string;
     remote?: HostedWorkspace;
   } & ({ conversationId: string } | { workspacePath: string });
-  type ConversationRollback = Promise<() => void>;
+  type ConversationRollback = Promise<(background?: boolean) => void>;
   const conversationSelectionRollbacks = new Map<string, ConversationRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
   let canOpenWorkspace = $derived(Boolean($appState.environment.capabilities.openWorkspace));
@@ -1844,8 +1844,9 @@
     // Archive linked conversations in the same workspace even when search hides them.
     const all = collectSubAgentDescendants(navSessions, session.id);
     // The helper archives the whole tree. Absorb any child countdown so
-    // restoring a child cancels the single parent operation.
-    for (const child of all) pendingArchives.get(child.id)?.cancel(false);
+    // restoring a child cancels the single parent operation. Put any closed
+    // child tab back in the background like other tabs pending removal.
+    for (const child of all) pendingArchives.get(child.id)?.cancel(true);
     const descendants = all.filter((child) => !exitingConversationIds.has(child.id));
     if (descendants.length === 0) return descendants;
     cascadedArchives.set(session.id, descendants);
@@ -1935,7 +1936,7 @@
     );
     pendingArchives.set(session.id, {
       keys: [session.id, ...cascaded.map((child) => child.id)],
-      cancel: (restoreSelection) => undoArchiveSession(session.id, restoreSelection),
+      cancel: (background) => undoArchiveSession(session.id, background),
     });
     conversationArchiveCountdown.start(session.id, () => {
       cascadedArchives.delete(session.id);
@@ -1962,7 +1963,7 @@
     void archiveWithDescendants(session, agentServer, sessionToCancel, selectionRollback, cascaded);
   }
 
-  function undoArchiveSession(conversationId: string, restoreSelection = true) {
+  function undoArchiveSession(conversationId: string, background = false) {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     exitingConversationIds.delete(conversationId);
@@ -1972,7 +1973,7 @@
     cascadedArchives.delete(conversationId);
     const selectionRollback = conversationSelectionRollbacks.get(conversationId);
     conversationSelectionRollbacks.delete(conversationId);
-    if (restoreSelection) void selectionRollback?.then((restore) => restore());
+    void selectionRollback?.then((restore) => restore(background));
   }
 
   async function deleteConversation(
@@ -2649,7 +2650,7 @@
       remoteItems.filter((item) => item.remote.host.id === host.id).map((item) => item.session);
     const children = collectSubAgentDescendants(sessions, session.id);
     for (const child of children)
-      pendingArchives.get(remoteConversationKey(host.id, child.id))?.cancel(false);
+      pendingArchives.get(remoteConversationKey(host.id, child.id))?.cancel(true);
     const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
     for (const id of keys) exitingRemote.add(id);
     const toastId = conversationArchiveToastId(key);
@@ -2659,9 +2660,9 @@
       sidebarToasts.dismiss(toastId);
       for (const id of keys) exitingRemote.delete(id);
     }
-    function cancel(restoreSelection = true) {
+    function cancel(background = false) {
       finish();
-      if (restoreSelection) void rollback?.then((restore) => restore());
+      void rollback?.then((restore) => restore(background));
     }
     function archive() {
       sidebarToasts.dismiss(toastId);

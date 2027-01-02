@@ -457,7 +457,9 @@
         activeDesktopController(targetEntry) === controller
       ) {
         const pane = controller.layoutSnapshot().panes.find((item) => item.paneId === paneId);
-        restored = pane?.tabIds.find((id) => !tabExit(targetEntry, id));
+        const available = pane?.tabIds.filter((id) => !tabExit(targetEntry, id));
+        restored =
+          available?.find((id) => targetEntry.descriptors[id]?.kind === "chat") ?? available?.[0];
         if (restored) controller.selectTab(restored);
       }
       if (
@@ -958,7 +960,7 @@
 
     const previousRevisions = currentEntry.subagentRevisionByTab ?? {};
     const previousUnread = currentEntry.unreadSubagentTabIds ?? new Set<TabID>();
-    const nextRevisions: Record<TabID, string> = {};
+    const nextRevisions: NonNullable<DesktopSplitsEntry["subagentRevisionByTab"]> = {};
     const nextUnread = new Set(
       [...previousUnread].filter((tabId) => currentDescriptors[tabId]?.kind === "subagent-chat"),
     );
@@ -968,14 +970,17 @@
       const root = transcriptSources.get(descriptor.conversationId)!.subagents;
       const nested = descriptor.parentThreadId && nestedSources.get(tabId);
       const direct = subagentTranscriptRevision(root, descriptor.subagentKey);
-      const revision = nested
-        ? JSON.stringify([direct, subagentTranscriptRevision(nested, descriptor.subagentKey)])
-        : direct;
-      nextRevisions[tabId] = revision;
-      const previousRevision = previousRevisions[tabId];
+      const previous = previousRevisions[tabId];
+      // The parent snapshot is absent until the tab is first visited, and
+      // again on workspace remount. Only compare two known snapshots.
+      const parentRevision = nested
+        ? subagentTranscriptRevision(nested, descriptor.subagentKey)
+        : previous?.nested;
+      nextRevisions[tabId] = { direct, nested: parentRevision };
       if (
-        previousRevision !== undefined &&
-        previousRevision !== revision &&
+        previous &&
+        (previous.direct !== direct ||
+          (previous.nested !== undefined && previous.nested !== parentRevision)) &&
         !isSubagentTabRead(currentEntry, tabId)
       ) {
         nextUnread.add(tabId);
@@ -1124,7 +1129,11 @@
       } else if (descriptor.kind === "subagent-chat") {
         const reference = tabTranscript(tabId, descriptor)?.referenceForKey(descriptor.subagentKey);
         controllerForTab(currentEntry, tabId)?.updateTab(tabId, {
-          ...desktopSubagentTabOptions(reference?.title ?? descriptor.title),
+          ...desktopSubagentTabOptions(
+            descriptor.parentThreadId && !reference?.agentPath
+              ? descriptor.title
+              : (reference?.title ?? descriptor.title),
+          ),
         });
       }
     }
@@ -3354,6 +3363,20 @@
         ? undefined
         : previous;
     return true;
+  }
+
+  export function restoreBackgroundConversation(owner: string, id: string) {
+    if (
+      owner !== hostId ||
+      !entry ||
+      entry.cacheKey !== layoutKey ||
+      isDesktopChatLayoutKey(layoutKey)
+    )
+      return;
+    const row = chatSummary(id);
+    const exit = homeActions?.conversationExit(id);
+    if (row && (!exit || exit === "pending-archive") && belongsToWorkspace(layoutKey, id, row))
+      openWorkspaceChat(entry, id, { background: true });
   }
 
   export function closeConversationForRemoval(owner: string, id: string) {

@@ -149,7 +149,7 @@ export interface DesktopSplitsEntry {
   fileEdits?: Map<TabID, DesktopFileEditSession>;
   lastChatTab?: TabID;
   lastFocusedTab?: TabID;
-  subagentRevisionByTab?: Record<TabID, string>;
+  subagentRevisionByTab?: Record<TabID, { direct: string; nested?: string }>;
   unreadSubagentTabIds?: Set<TabID>;
   terminalPromises: Map<TabID, Promise<AssistantTerminalTab | undefined>>;
   lastClosedTab?: ClosedDesktopTab;

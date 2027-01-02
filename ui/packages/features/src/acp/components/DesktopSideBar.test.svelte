@@ -10,6 +10,9 @@
   interface Props {
     openSubagent?: ComponentProps<typeof WorkspaceHome>["openSubagent"];
     home?: { hostId: string; path: string };
+    onCloseConversationForRemoval?: ComponentProps<
+      typeof DesktopSideBar
+    >["onCloseConversationForRemoval"];
     onSelectWorkspace?: ComponentProps<typeof DesktopSideBar>["onSelectWorkspace"];
     onWorkspaceCreation?: ComponentProps<typeof DesktopSideBar>["onWorkspaceCreation"];
     onNewChat?: ComponentProps<typeof DesktopSideBar>["onNewChat"];
@@ -32,6 +35,7 @@
   let {
     home,
     openSubagent = noop,
+    onCloseConversationForRemoval,
     onSelectWorkspace,
     onWorkspaceCreation,
     onNewChat,
@@ -74,6 +78,7 @@
   >
     <DesktopSideBar
       bind:this={sidebar}
+      {onCloseConversationForRemoval}
       {onSelectWorkspace}
       {onWorkspaceCreation}
       {onNewChat}
