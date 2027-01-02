@@ -293,14 +293,14 @@ describe("AcpChatPane", () => {
       props: {
         sessionRepo,
         conversationRepo: makeConversationRepo(),
-        markReadWhenVisible: false,
+        isSurfaceVisible: false,
       },
     });
 
     // Hidden: the pane shell renders, but the transcript body does not.
     expect(rendered.container.querySelector("[data-user-message]")).not.toBeInTheDocument();
 
-    await rendered.rerender({ markReadWhenVisible: true });
+    await rendered.rerender({ isSurfaceVisible: true });
 
     // Visible again: the transcript remounts from the still-current session state.
     expect(rendered.container.querySelector("[data-user-message]")).toBeInTheDocument();
@@ -330,10 +330,10 @@ describe("AcpChatPane", () => {
       const row = rendered.container.querySelector("[data-user-message]");
       expect(row).toBeInTheDocument();
 
-      await rendered.rerender({ markReadWhenVisible: false });
+      await rendered.rerender({ isSurfaceVisible: false });
       expect(rendered.container.querySelector("[data-user-message]")).toBe(row);
 
-      await rendered.rerender({ markReadWhenVisible: true });
+      await rendered.rerender({ isSurfaceVisible: true });
       expect(rendered.container.querySelector("[data-user-message]")).toBe(row);
       expect(rendered.container.querySelector("[data-viewport-preview]")).toBeNull();
     } finally {

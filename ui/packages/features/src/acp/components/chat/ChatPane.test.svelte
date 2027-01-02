@@ -8,6 +8,7 @@
   } from "@camber/components/providers";
   import { _setContextRepoContextForTests } from "../../../context";
   import { setElicitationContext } from "../../../elicitation";
+  import PaneProvider from "./PaneProvider.svelte";
   import AcpChatPane from "./ChatPane.svelte";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import {
@@ -39,7 +40,7 @@
     promptBannerText?: string;
     promptCommandItemText?: string;
     agentServersState?: { status: string };
-    markReadWhenVisible?: boolean;
+    isSurfaceVisible?: boolean;
     readOnlyPreview?: boolean;
     onNewConversation?: () => void;
     onAddProject?: () => void;
@@ -54,7 +55,7 @@
     promptBannerText,
     promptCommandItemText,
     agentServersState = { status: "success" },
-    markReadWhenVisible = true,
+    isSurfaceVisible = true,
     readOnlyPreview = false,
     onNewConversation = vi.fn(),
     onAddProject = vi.fn(),
@@ -107,27 +108,28 @@
     <ClipboardProvider onWrite={vi.fn()}>
       <DisplayProvider>
         <AcpHandoffConfirmationProvider>
-          <AcpChatPane
-            activeConversationId={currentConversationId}
-            onActiveConversationIdChange={(id) => (currentConversationId = id)}
-            {markReadWhenVisible}
-            {readOnlyPreview}
-            {onNewConversation}
-            {onAddProject}
-            {onShowAgentSettings}
-            {workspaceComposer}
-          >
-            {#snippet promptBanners()}
-              {#if promptBannerText}
-                <div data-testid="injected-prompt-banner">{promptBannerText}</div>
-              {/if}
-            {/snippet}
-            {#snippet promptCommandItems()}
-              {#if promptCommandItemText}
-                <div data-testid="injected-command-item">{promptCommandItemText}</div>
-              {/if}
-            {/snippet}
-          </AcpChatPane>
+          <PaneProvider isActiveConversation isSelected isFocused {isSurfaceVisible}>
+            <AcpChatPane
+              activeConversationId={currentConversationId}
+              onActiveConversationIdChange={(id) => (currentConversationId = id)}
+              {readOnlyPreview}
+              {onNewConversation}
+              {onAddProject}
+              {onShowAgentSettings}
+              {workspaceComposer}
+            >
+              {#snippet promptBanners()}
+                {#if promptBannerText}
+                  <div data-testid="injected-prompt-banner">{promptBannerText}</div>
+                {/if}
+              {/snippet}
+              {#snippet promptCommandItems()}
+                {#if promptCommandItemText}
+                  <div data-testid="injected-command-item">{promptCommandItemText}</div>
+                {/if}
+              {/snippet}
+            </AcpChatPane>
+          </PaneProvider>
         </AcpHandoffConfirmationProvider>
       </DisplayProvider>
     </ClipboardProvider>

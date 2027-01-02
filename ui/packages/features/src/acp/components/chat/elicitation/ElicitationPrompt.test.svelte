@@ -33,7 +33,7 @@
 </script>
 
 {#if mounted}
-  <PaneProvider isActiveConversation isSelected isFocused={shortcutsActive}>
+  <PaneProvider isSurfaceVisible isActiveConversation isSelected isFocused={shortcutsActive}>
     <div data-acp-composer>
       <ElicitationPrompt {questions} />
       {#if questions}
