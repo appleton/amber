@@ -45,23 +45,24 @@ export function getAccountQuota(
 
 export function createAccountQuota(read: () => Promise<ACPReadQuotaOutput>) {
   let snapshot: ACPReadQuotaOutput = { buckets: [] };
-  const state = writable({ ...snapshot, loading: false, unavailable: false });
+  let updatedAt: number | undefined;
   let reading = false;
-  let readAfterTurn = false;
+  let refreshPending = false;
   let lastFinishedAt = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const state = writable({ ...snapshot, updatedAt, loading: false, unavailable: false });
 
-  function refresh(afterTurn = false): void {
+  function refresh(): void {
     if (reading) {
-      readAfterTurn ||= afterTurn;
+      refreshPending = true;
       return;
     }
     const delay = lastFinishedAt + refreshIntervalMs - Date.now();
     if (delay > 0) {
-      if (afterTurn && timer === undefined) {
+      if (timer === undefined) {
         timer = setTimeout(() => {
           timer = undefined;
-          refresh(true);
+          refresh();
         }, delay);
       }
       return;
@@ -73,19 +74,19 @@ export function createAccountQuota(read: () => Promise<ACPReadQuotaOutput>) {
 
   async function load(): Promise<void> {
     reading = true;
-    state.set({ ...snapshot, loading: true, unavailable: false });
+    state.set({ ...snapshot, updatedAt, loading: true, unavailable: false });
     try {
       snapshot = await read();
-      state.set({ ...snapshot, loading: false, unavailable: false });
+      updatedAt = Date.now();
+      state.set({ ...snapshot, updatedAt, loading: false, unavailable: false });
     } catch {
-      snapshot = { buckets: snapshot.buckets };
-      state.set({ ...snapshot, loading: false, unavailable: true });
+      state.set({ ...snapshot, updatedAt, loading: false, unavailable: true });
     } finally {
       reading = false;
       lastFinishedAt = Date.now();
-      if (readAfterTurn) {
-        readAfterTurn = false;
-        refresh(true);
+      if (refreshPending) {
+        refreshPending = false;
+        refresh();
       }
     }
   }

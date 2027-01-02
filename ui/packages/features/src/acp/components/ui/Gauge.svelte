@@ -2,6 +2,7 @@
   interface Props {
     size?: number;
     color?: string;
+    loading?: boolean;
     usedTokens?: number | null;
     totalTokens?: number | null;
   }
@@ -9,6 +10,7 @@
   let {
     size = 16,
     color = "currentColor",
+    loading = false,
     usedTokens = null,
     totalTokens = null,
   }: Props = $props();
@@ -20,6 +22,7 @@
   const circumference = 2 * Math.PI * radius;
 
   const ratio = $derived.by(() => {
+    if (loading) return 1 / 3;
     if (
       typeof usedTokens !== "number" ||
       !Number.isFinite(usedTokens) ||
@@ -37,6 +40,9 @@
 </script>
 
 <svg
+  role={loading ? "status" : undefined}
+  aria-label={loading ? "Loading usage" : undefined}
+  class={loading ? "motion-safe:animate-spin" : undefined}
   width={size}
   height={size}
   viewBox="0 0 {viewBox} {viewBox}"

@@ -6,6 +6,7 @@
   import { nativeProvider } from "../../nativeProviders";
   import { getAccountQuota } from "../../accountQuota";
   import { getOptionalACPConnectionPoolContext } from "../../connectionPoolContext";
+  import { getPaneContext } from "./PaneProvider.svelte";
   import Gauge from "../ui/Gauge.svelte";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import {
@@ -25,6 +26,7 @@
   }
 
   let { agentServer, hasSession, turnActive }: Props = $props();
+  const pane = getPaneContext();
   const connectionPool = getOptionalACPConnectionPoolContext();
   const gutter = 8;
   const buttonClass =
@@ -52,6 +54,9 @@
   let button = $state<HTMLButtonElement>();
   let popover = $state<HTMLDivElement>();
   const buckets = $derived($quota.buckets ?? []);
+  const buttonTitle = $derived(
+    !buckets.length && $quota.unavailable ? "Usage unavailable" : "Account usage",
+  );
   type QuotaSnapshot = typeof $quota;
   const usageLinkLabel = $derived(formatUsageLinkLabel($quota.availableResets));
   const usageMessage = $derived(formatUsageMessage($quota));
@@ -63,6 +68,7 @@
     page: string | undefined;
   }>();
   const useNative = $derived(supportsNativeMenus($appState.environment) && !htmlFallback);
+  const isOpen = $derived(useNative ? Boolean(nativeOpen) : $open);
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
@@ -86,10 +92,21 @@
     const turnEnded = wasTurnActive && !turnActive;
     wasTurnActive = turnActive;
     const accountQuota = quota;
-    const sessionIdle = hasSession && !turnActive;
-    if ($open || sessionIdle) {
-      untrack(() => accountQuota.refresh(turnEnded));
-    }
+    if (turnEnded && hasSession) untrack(() => accountQuota.refresh());
+  });
+
+  function refreshVisible(): void {
+    if (pane.promptTarget && document.visibilityState === "visible") quota.refresh();
+  }
+
+  $effect(() => {
+    quota;
+    pane.promptTarget;
+    untrack(refreshVisible);
+  });
+
+  $effect(() => {
+    if ($open) untrack(() => quota.refresh());
   });
 
   $effect(() => {
@@ -113,6 +130,10 @@
       // Presentation errors are handled by the open request.
     });
   });
+
+  function htmlTrigger(node: HTMLButtonElement) {
+    return trigger(node).destroy;
+  }
 
   async function openNativePopover(): Promise<void> {
     const anchor = button;
@@ -174,7 +195,9 @@
     if (!snapshot.buckets?.length) {
       return snapshot.loading ? "Loading usage…" : "Account usage is unavailable.";
     }
-    return snapshot.unavailable ? "Couldn’t refresh usage." : undefined;
+    return snapshot.unavailable
+      ? `Couldn’t refresh usage.${snapshot.updatedAt !== undefined ? ` Updated ${new Date(snapshot.updatedAt).toLocaleString()}.` : ""}`
+      : undefined;
   }
 
   function remainingPercent(usedPercent: number): number {
@@ -194,35 +217,29 @@
   }
 </script>
 
-{#if useNative}
-  <button
-    bind:this={button}
-    type="button"
-    aria-label="Account usage"
-    aria-haspopup="dialog"
-    aria-expanded={Boolean(nativeOpen)}
-    title="Account usage"
-    data-testid="prompt-usage-button"
-    class={buttonClass}
-    class:bg-psx-chrome-hover={Boolean(nativeOpen)}
-    onclick={openNativePopover}
-  >
-    <Gauge size={12} usedTokens={lowestRemaining} totalTokens={100} />
-  </button>
-{:else}
-  <button
-    use:melt={$trigger}
-    bind:this={button}
-    type="button"
-    aria-label="Account usage"
-    title="Account usage"
-    data-testid="prompt-usage-button"
-    class={buttonClass}
-    class:bg-psx-chrome-hover={$open}
-  >
-    <Gauge size={12} usedTokens={lowestRemaining} totalTokens={100} />
-  </button>
-{/if}
+<svelte:window onfocus={refreshVisible} />
+<svelte:document onvisibilitychange={refreshVisible} />
+
+<button
+  {...useNative
+    ? { "aria-haspopup": "dialog", "aria-expanded": isOpen, onclick: openNativePopover }
+    : $trigger}
+  {@attach useNative ? undefined : htmlTrigger}
+  bind:this={button}
+  type="button"
+  aria-label="Account usage"
+  title={buttonTitle}
+  data-testid="prompt-usage-button"
+  class={buttonClass}
+  class:bg-psx-chrome-hover={isOpen}
+>
+  <Gauge
+    size={12}
+    loading={$quota.loading && !buckets.length}
+    usedTokens={lowestRemaining}
+    totalTokens={100}
+  />
+</button>
 
 {#if $open}
   <div
