@@ -2,20 +2,6 @@ import { InfoMessageType } from "@camber/rpc";
 import type { ACPDumpEntry } from "./debugDump";
 import { rpc } from "./hostRpc";
 
-export async function saveACPConversationDump(
-  data: string,
-  assistantHost: string,
-  client = rpc,
-): Promise<void> {
-  await saveJsonFile(
-    `acp-dump-${timestampForFilename()}.json`,
-    data,
-    assistantHost,
-    "ACP dump",
-    client,
-  );
-}
-
 /** Save a (typically conversation-scoped) ACP trajectory as a JSON file. */
 export async function saveACPTrajectory(
   entries: ACPDumpEntry[],
