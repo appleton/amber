@@ -151,11 +151,16 @@ func ownedAgentSettingMethod(method string) bool {
 }
 
 // Run legacy settings through the elected helper. A replacement can stop a
-// process or cascade archives across agents. Refuse it while any admission
-// is in progress or a turn still owns a process.
+// process or cascade archives across agents. Exclude concurrent admissions;
+// removal checks affected conversations before editing the configuration.
 func (h *CamberHandler) applyOwnedAgentSetting(ctx context.Context, m *desktopConversations, sessions *control.OwnedSettings, host *glsp.Context, r ownedwriter.Request) (json.RawMessage, error) {
 	switch r.Method {
-	case methods.AppRemoveAgentServerMethod, methods.AppUpdateAgentServerMethod, methods.AppSaveCustomAgentServerMethod, methods.ACPNavSetAgentServersMethod:
+	case methods.AppRemoveAgentServerMethod:
+		if err := m.lockAgentRemoval(ctx); err != nil {
+			return nil, err
+		}
+		defer m.admissions.Unlock()
+	case methods.AppUpdateAgentServerMethod, methods.AppSaveCustomAgentServerMethod, methods.ACPNavSetAgentServersMethod:
 		if !m.admissions.TryLock() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}

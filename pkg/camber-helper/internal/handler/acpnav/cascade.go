@@ -42,6 +42,11 @@ type archivedSession struct {
 // deliberately revived them while an ancestor stayed archived. Live archive
 // cascades pass false so archiving the parent again re-archives them.
 func archiveDescendantsTx(ctx context.Context, tx *sql.Tx, roots []string, skipRestored bool) ([]archivedSession, []string, error) {
+	return walkArchiveDescendantsTx(ctx, tx, roots, skipRestored, true)
+}
+
+// The read-only walk lets destructive settings preflight exactly the same cascade.
+func walkArchiveDescendantsTx(ctx context.Context, tx *sql.Tx, roots []string, skipRestored, archive bool) ([]archivedSession, []string, error) {
 	if len(roots) == 0 {
 		return nil, nil, nil
 	}
@@ -98,11 +103,13 @@ func archiveDescendantsTx(ctx context.Context, tx *sql.Tx, roots []string, skipR
 				if sidebarGroup(workspacePath, cwd) != rootGroup {
 					continue
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE conversations SET active = 0, archived = 1, touched_at = ? WHERE id = ?`, now, child); err != nil {
-					return nil, nil, fmt.Errorf("archiving descendant conversation: %w", err)
-				}
-				if err := clearRestoredTx(ctx, tx, child); err != nil {
-					return nil, nil, err
+				if archive {
+					if _, err := tx.ExecContext(ctx, `UPDATE conversations SET active = 0, archived = 1, touched_at = ? WHERE id = ?`, now, child); err != nil {
+						return nil, nil, fmt.Errorf("archiving descendant conversation: %w", err)
+					}
+					if err := clearRestoredTx(ctx, tx, child); err != nil {
+						return nil, nil, err
+					}
 				}
 				archivedIDs = append(archivedIDs, child)
 				if sessionID != "" {

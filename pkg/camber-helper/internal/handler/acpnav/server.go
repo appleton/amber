@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -17,8 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/common/userconfig"
 )
@@ -879,4 +882,47 @@ func (s *Server) ReleaseWorkspaceBundle(ctx context.Context, req *methods.ACPNav
 		return methods.ACPNavReleaseWorkspaceBundleOutput{}, sql.ErrConnDone
 	}
 	return s.store.ReleaseWorkspaceBundle(ctx, *req)
+}
+
+// CheckAgentRemoval rejects live conversations whose process or archive state
+// removal affects. The caller must hold exclusive admission through removal.
+func (s *Server) CheckAgentRemoval(ctx context.Context, name string) error {
+	if s.store == nil {
+		return sql.ErrConnDone
+	}
+	check := s.store.conversationIdleCheck.Load()
+	if check == nil {
+		return nil
+	}
+	tx, err := s.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ids, err := queryIDs(ctx, tx, `SELECT id FROM conversations WHERE agent_server = ?`, name)
+	if err != nil {
+		return err
+	}
+	roots, err := queryIDs(ctx, tx, `SELECT id FROM conversations WHERE agent_server = ? AND archived = 0`, name)
+	if err != nil {
+		return err
+	}
+	_, descendants, err := walkArchiveDescendantsTx(ctx, tx, roots, false, false)
+	if err != nil {
+		return err
+	}
+	for _, id := range append(ids, descendants...) {
+		if err := (*check)(id); err != nil {
+			message := fmt.Sprintf("Cannot disable agent while conversation %s has an active turn. Stop it or wait for it to finish, then retry.", id)
+			// The writer serializes the wire error itself, discarding wrapper text.
+			var wire *jsonrpc2.WireError
+			if errors.As(err, &wire) {
+				reply := *wire
+				reply.Message = message
+				return &reply
+			}
+			return pkgerrors.Wrap(err, message)
+		}
+	}
+	return nil
 }

@@ -327,3 +327,46 @@ func TestNativeProviderCannotBeManuallyDisabled(t *testing.T) {
 	require.ErrorContains(t, err, "detected automatically")
 	assert.Zero(t, store.sets)
 }
+
+func TestRemoveAgentServerChecksOnlyAffectedConversations(t *testing.T) {
+	for _, busy := range []string{"unrelated", "parent", "child", "grandchild", "other-group"} {
+		t.Run(busy, func(t *testing.T) {
+			nav := navFixture(t)
+			for _, row := range []struct{ id, agent, cwd string }{
+				{"parent", "agent", "/ws"}, {"child", "other", "/ws"},
+				{"grandchild", "other", "/ws"}, {"unrelated", "other", "/ws"},
+				{"other-group", "other", "/elsewhere"},
+			} {
+				_, err := nav.UpsertConversation(t.Context(), &methods.ACPNavUpsertConversationParams{Conversation: methods.ACPNavConversation{ID: row.id, WorkspacePath: "/ws", Cwd: row.cwd, AgentServer: row.agent, SessionID: "s-" + row.id}}, nil)
+				require.NoError(t, err)
+			}
+			link(t, nav, "child", "parent")
+			link(t, nav, "other-group", "child")
+			// The cascade walks through other sidebar groups to reach matching descendants.
+			link(t, nav, "grandchild", "other-group")
+			nav.SetConversationIdleCheck(func(id string) error {
+				if id == busy {
+					return fmt.Errorf("BUSY")
+				}
+				return nil
+			})
+			store := newFakeAgentServerStore()
+			store.state.AgentServers["agent"] = methods.ACPAgentServerConfig{Command: "agent-acp"}
+			a := NewAgentServers(store.surface(), New(nav, &recordingAgent{}))
+			out, err := a.RemoveAgentServer(t.Context(), &methods.AppRemoveAgentServerParams{AgentServer: "agent"}, nil)
+			if busy == "unrelated" || busy == "other-group" {
+				require.NoError(t, err)
+				assert.Empty(t, out.ArchiveError)
+				assert.NotContains(t, store.state.AgentServers, "agent")
+				assert.Equal(t, map[string]bool{"parent": true, "child": true, "grandchild": true, "unrelated": false, "other-group": false}, archived(t, nav))
+			} else {
+				require.ErrorContains(t, err, "Stop it or wait for it to finish")
+				assert.Contains(t, store.state.AgentServers, "agent")
+				assert.Zero(t, store.sets)
+				for id, value := range archived(t, nav) {
+					assert.False(t, value, id)
+				}
+			}
+		})
+	}
+}
