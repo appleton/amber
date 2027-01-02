@@ -304,16 +304,16 @@
 
   function closeConversationForRemoval(hostId: string, id: string) {
     const view = desktop.visibleWorkspace;
-    const replacement = workspacePane?.closeConversationForRemoval(hostId, id);
-    if (!replacement) return;
+    const removal = workspacePane?.closeConversationForRemoval(hostId, id);
+    if (!removal) return;
     // A file or terminal can take focus without changing the active conversation.
-    return replacement.then(async (conversationId) => {
+    return removal.replacement.then(async (conversationId) => {
       await tick();
       const tabId = activeSplitNavigation?.tabId;
       return (background = false) => {
         if (desktop.view !== "chat" || desktop.visibleWorkspace !== view) return;
         if (background) {
-          workspacePane?.restoreBackgroundConversation(hostId, id);
+          removal.restoreBackground?.();
           return;
         }
         if (

@@ -86,6 +86,11 @@
   }: Props = $props();
   if (remote) provideHostScope("remote-test", remote.state, remote.send, new EventTarget());
 
+  let pane: ReturnType<typeof DesktopSplitsPane>;
+  export function closeForRemoval(id: string) {
+    return pane.closeConversationForRemoval("local", id);
+  }
+
   const session = {
     sessionId: "session-test",
     conversationId: "conversation-test",
@@ -205,6 +210,7 @@
       <ClipboardProvider onWrite={vi.fn()}>
         <DisplayProvider>
           <DesktopSplitsPane
+            bind:this={pane}
             layoutKey={workspace.layoutKey}
             {workspaceActions}
             desktopFileViewerPanel={FileViewer}

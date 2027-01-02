@@ -477,7 +477,13 @@
           pendingChatClose = undefined;
           if (entry !== targetEntry || targetEntry.disposed || targetEntry.cacheKey !== layoutKey)
             return;
-          if (activeConversationId && chatTabFor(targetEntry, activeConversationId)) return;
+          if (activeConversationId && chatTabFor(targetEntry, activeConversationId)) {
+            // Selecting a non-exiting sibling can synchronously change the
+            // binding. Undo needs that replacement unless this was a move.
+            return activeConversationId === descriptor.conversationId
+              ? undefined
+              : activeConversationId;
+          }
           const remaining = allDesktopTabIds(targetEntry).filter(
             (id) => targetEntry.descriptors[id]?.kind === "chat" && !tabExit(targetEntry, id),
           );
@@ -3365,7 +3371,7 @@
     return true;
   }
 
-  export function restoreBackgroundConversation(owner: string, id: string) {
+  function restoreBackgroundConversation(owner: string, id: string) {
     if (
       owner !== hostId ||
       !entry ||
@@ -3383,15 +3389,23 @@
     const target = entry;
     if (hostId !== owner || activeConversationId !== id || !target || target.cacheKey !== layoutKey)
       return;
-    if (isDesktopChatLayoutKey(target.cacheKey)) return Promise.resolve(onNewWorkspaceDraft());
     const tab = chatTabFor(target, id);
-    if (!tab) return Promise.resolve(onNewWorkspaceDraft());
+    // Home can retain the conversation binding after its tab was closed
+    // manually. Rebind it without giving a cascade a tab to restore.
+    if (!tab || isDesktopChatLayoutKey(target.cacheKey))
+      return { replacement: Promise.resolve(onNewWorkspaceDraft()), restoreBackground: undefined };
     if (!closeRemovedTab(target, tab, id, "user")) return;
     // A removed session can no longer anchor Home to this workspace.
     // Bind a draft here before the session-close event selects the default project.
-    return pendingChatClose?.replacement.then((replacement) =>
-      replacement === id ? onNewWorkspaceDraft() : replacement,
-    );
+    if (!pendingChatClose) return;
+    return {
+      replacement: pendingChatClose.replacement.then((replacement) =>
+        replacement === id ? onNewWorkspaceDraft() : replacement,
+      ),
+      restoreBackground: () => {
+        if (entry === target) restoreBackgroundConversation(owner, id);
+      },
+    };
   }
 
   function closeActiveDesktopTab(): boolean {

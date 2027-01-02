@@ -207,6 +207,20 @@ describe("DesktopSplitsPane subagent tabs", () => {
     },
   );
 
+  it("only offers background restore for a tab closed by the archive", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    const view = render(Harness, {
+      props: { events: [], splitsCache, workspace: { layoutKey }, onNewWorkspaceDraft: vi.fn() },
+    });
+    const removal = view.component.closeForRemoval("conversation-test");
+    expect(removal?.restoreBackground).toBeTypeOf("function");
+    await removal?.replacement;
+    const alreadyClosed = view.component.closeForRemoval("conversation-test");
+    expect(alreadyClosed).toBeDefined();
+    expect(alreadyClosed?.restoreBackground).toBeUndefined();
+  });
+
   it("cancels pending archives on focus and rejects stale closed tabs after archive", async () => {
     const splitsCache = new DesktopSplitsCache();
     const layoutKey = 'workspace:["local","/workspace"]';
