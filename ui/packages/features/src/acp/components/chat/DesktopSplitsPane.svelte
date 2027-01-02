@@ -19,7 +19,7 @@
     type TabID,
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { conversationTree } from "../../conversationDescendants";
   import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
   import WorkspaceHome, { type WorkspaceActions } from "./WorkspaceHome.svelte";
@@ -139,6 +139,7 @@
     subagentProvidesTranscript,
     subagentTranscriptRevision,
     type SubagentReference,
+    type SubagentTranscriptIndex,
   } from "../../subagents";
   import {
     desktopSubagentTabOptions,
@@ -345,6 +346,14 @@
     }
     return sources;
   });
+  // A nested delegation is recorded in its immediate parent, not the root.
+  // Use the same snapshot for the tab title, unread tracking and transcript.
+  const nestedSources = new SvelteMap<TabID, SubagentTranscriptIndex>();
+  function tabTranscript(tabId: TabID, descriptor: SubagentCreateOptions) {
+    return descriptor.parentThreadId
+      ? nestedSources.get(tabId)
+      : transcriptSources.get(descriptor.conversationId)?.subagents;
+  }
   const assistantTerminals = getCurrentAssistantTerminalRepo();
   const contextRepo = getContextRepoContext();
   const disposeVisibleTerminalOpener =
@@ -427,7 +436,19 @@
         targetEntry.lastClosedTab = closedTab;
       }
       removeDescriptor(targetEntry, tabId);
-      const restored = controller.selectedTab(paneId)?.id;
+      // The splits controller restores the most recently used tab. It can be
+      // part of a pending cascade, in which case selecting it would undo removal.
+      let restored = controller.selectedTab(paneId)?.id;
+      if (
+        restored &&
+        tabExit(targetEntry, restored) &&
+        controller.focusedPaneId === paneId &&
+        activeDesktopController(targetEntry) === controller
+      ) {
+        const pane = controller.layoutSnapshot().panes.find((item) => item.paneId === paneId);
+        restored = pane?.tabIds.find((id) => !tabExit(targetEntry, id));
+        if (restored) controller.selectTab(restored);
+      }
       if (
         restored &&
         targetEntry.lastFocusedTab === tabId &&
@@ -445,7 +466,7 @@
             return;
           if (activeConversationId && chatTabFor(targetEntry, activeConversationId)) return;
           const remaining = allDesktopTabIds(targetEntry).filter(
-            (id) => targetEntry.descriptors[id]?.kind === "chat",
+            (id) => targetEntry.descriptors[id]?.kind === "chat" && !tabExit(targetEntry, id),
           );
           if (!remaining.length) {
             targetEntry.lastChatTab = undefined;
@@ -520,6 +541,13 @@
         invalidateDesktopFileContext();
       }
       if (targetEntry) {
+        if (
+          (descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat") &&
+          descriptor.conversationId &&
+          !suppressNextDesktopTabFocusRequest &&
+          tabExit(targetEntry, tab.id) === "pending-archive"
+        )
+          homeActions?.cancelPendingArchive?.(descriptor.conversationId);
         requestDesktopTabFocus(targetEntry, controller, paneId, tab.id);
       }
       reportDesktopNavigation(controller, paneId, tab.id);
@@ -932,10 +960,14 @@
 
     for (const [tabId, descriptor] of Object.entries(currentDescriptors)) {
       if (descriptor.kind !== "subagent-chat") continue;
-      const revision = subagentTranscriptRevision(
-        transcriptSources.get(descriptor.conversationId)!.subagents,
-        descriptor.subagentKey,
-      );
+      const index = tabTranscript(tabId, descriptor);
+      if (!index) {
+        // A restored parent snapshot is still loading.
+        const previous = previousRevisions[tabId];
+        if (previous !== undefined) nextRevisions[tabId] = previous;
+        continue;
+      }
+      const revision = subagentTranscriptRevision(index, descriptor.subagentKey);
       nextRevisions[tabId] = revision;
       const previousRevision = previousRevisions[tabId];
       if (
@@ -1087,9 +1119,7 @@
           icon: "agent",
         });
       } else if (descriptor.kind === "subagent-chat") {
-        const reference = transcriptSources
-          .get(descriptor.conversationId)!
-          .subagents.referenceForKey(descriptor.subagentKey);
+        const reference = tabTranscript(tabId, descriptor)?.referenceForKey(descriptor.subagentKey);
         controllerForTab(currentEntry, tabId)?.updateTab(tabId, {
           ...desktopSubagentTabOptions(reference?.title ?? descriptor.title),
         });
@@ -3364,7 +3394,10 @@
       const id = descriptor.conversationId;
       // A closed tab can be archived, deleted or moved from Home before reopen.
       const row = chatSummary(id);
+      const exit = homeActions?.conversationExit(id);
       if (
+        exit === "archiving" ||
+        exit === "deleting" ||
         conversations.archived.some((item) => item.id === id) ||
         (!row &&
           id !== activeConversationId &&
@@ -3553,6 +3586,13 @@
     return currentEntry ? selectRelativeVisibleDesktopTab(currentEntry, 1) : false;
   }
 
+  function tabExit(target: DesktopSplitsEntry, tabId: TabID) {
+    if (target !== entry || target.cacheKey !== layoutKey) return;
+    const tab = target.descriptors[tabId];
+    if ((tab?.kind === "chat" || tab?.kind === "subagent-chat") && tab.conversationId)
+      return homeActions?.conversationExit(tab.conversationId);
+  }
+
   function requestDesktopTabFocus(
     targetEntry: DesktopSplitsEntry,
     controller: SplitsController,
@@ -3562,15 +3602,9 @@
     if (suppressNextDesktopTabFocusRequest) return;
 
     const surface = surfaceForController(targetEntry, controller);
-    if (!surface || entry !== targetEntry) return;
+    if (!surface || entry !== targetEntry || tabExit(targetEntry, tabId)) return;
     targetEntry.lastFocusedTab = tabId;
     const descriptor = targetEntry.descriptors[tabId];
-    if (
-      (descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat") &&
-      descriptor.conversationId
-    ) {
-      homeActions?.cancelPendingArchive?.(descriptor.conversationId);
-    }
     if (descriptor?.kind === "chat" && descriptor.conversationId) {
       targetEntry.lastChatTab = tabId;
       if (activeConversationId && descriptor.conversationId !== activeConversationId)
@@ -4525,9 +4559,7 @@
       ? chatStatus(descriptor.conversationId)
       : descriptor?.kind === "subagent-chat"
         ? desktopSubagentTabStatusKind(
-            transcriptSources
-              .get(descriptor.conversationId)!
-              .subagents.referenceForKey(descriptor.subagentKey)?.status,
+            tabTranscript(tab.id, descriptor)?.referenceForKey(descriptor.subagentKey)?.status,
             unreadSubagentTabIds.has(tab.id),
           )
         : "default"}
@@ -4746,6 +4778,10 @@
         conversationId={descriptor.conversationId}
         subagentKey={descriptor.subagentKey}
         parentThreadId={descriptor.parentThreadId}
+        onParentIndex={(index) => {
+          if (index) nestedSources.set(tabId, index);
+          else nestedSources.delete(tabId);
+        }}
       />
     {:else if descriptor?.kind === "terminal"}
       <div class="desktop-terminal-split-content">

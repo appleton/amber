@@ -35,6 +35,7 @@ func TestReadCodexSubagent(t *testing.T) {
 	require.Len(t, updates, 1)
 	assert.Equal(t, "agent_message_chunk", updates[0]["sessionUpdate"])
 	assert.Equal(t, "second", updates[0]["_meta"].(codexObject)["camber/codexTurnId"])
+	assert.Equal(t, "completed", updates[0]["_meta"].(codexObject)["camber/codexTurnStatus"])
 	assert.Equal(t, "prior answer", updates[0]["content"].(codexObject)["text"])
 	log := h.trace(t)
 	assert.Equal(t, 2, strings.Count(log, "thread/turns/list"))
@@ -606,7 +607,7 @@ func TestCodexFakeCLI(t *testing.T) {
 				continue
 			}
 			if strings.Contains(string(f.Params), `"cursor"`) {
-				reply(json.RawMessage(`{"data":[{"id":"second","items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
+				reply(json.RawMessage(`{"data":[{"id":"second","status":"completed","items":[{"type":"agentMessage","id":"a","text":"prior answer"}]}]}`))
 			} else {
 				reply(json.RawMessage(`{"data":[{"items":[{"type":"userMessage","id":"u","content":[{"type":"text","text":"prior question"},{"type":"text","text":"<context ref=\"camber://host-context.md\">private origin</context>"}]}]}],"nextCursor":"next"}`))
 			}

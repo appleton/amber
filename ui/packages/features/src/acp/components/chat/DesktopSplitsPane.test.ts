@@ -147,6 +147,38 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(screen.queryByRole("tab", { name: "background" })).toBeNull();
   });
 
+  it("skips pending tabs on automatic replacement and refuses reopen during commit", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    const rows = ["conversation-test", "child"].map((id) => ({
+      id,
+      sessionId: id,
+      workspacePath: "/workspace",
+      agentServer: "poolside",
+      title: id,
+    }));
+    const cancelPendingArchive = vi.fn();
+    const view = render(Harness, {
+      props: { events: [], rows, splitsCache, workspace: { layoutKey }, cancelPendingArchive },
+    });
+    const home = screen.getByRole("tab", { name: "Workspace home" });
+    await fireEvent.click(home);
+    await fireEvent.click(
+      within(screen.getByRole("region", { name: "Workspace home" })).getByText("child"),
+    );
+    await fireEvent.click(screen.getByRole("tab", { name: "conversation-test" }));
+    await view.rerender({ archiving: ["conversation-test", "child"] });
+    await fireEvent.click(screen.getByRole("button", { name: "Close conversation-test" }));
+    await tick();
+    expect(cancelPendingArchive).not.toHaveBeenCalled();
+    expect(home).toHaveAttribute("aria-selected", "true");
+    await view.rerender({ archiving: [], committing: ["conversation-test", "child"] });
+    window.dispatchEvent(new CustomEvent("camber:desktop-reopen-closed-tab", { cancelable: true }));
+    await tick();
+    expect(screen.queryByRole("tab", { name: "conversation-test" })).toBeNull();
+    expect(splitsCache.get(layoutKey)?.lastClosedTab).toBeUndefined();
+  });
+
   it("cancels pending archives on focus and rejects stale closed tabs after archive", async () => {
     const splitsCache = new DesktopSplitsCache();
     const layoutKey = 'workspace:["local","/workspace"]';
@@ -950,10 +982,24 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(screen.getByText("Second reply")).toBeVisible();
   });
 
-  it("shows a nested Codex delegation and opens its transcript under the original conversation", async () => {
+  it("recovers nested history and follows Codex activity in the transcript and background tab", async () => {
     const loadOlder = vi.fn().mockResolvedValue(undefined);
-    const jsonrpcCall = vi.fn(async (method: string, params?: { threadId?: string }) =>
-      method !== "camber/conversation/readSubagent"
+    let status = "completed";
+    let failParent = false;
+    const sendPrompt = vi.fn(async () => {
+      status = "inProgress";
+      return null;
+    });
+    const jsonrpcCall = vi.fn(async (method: string, params?: { threadId?: string }) => {
+      if (
+        method === "camber/conversation/readSubagent" &&
+        params?.threadId === "worker" &&
+        failParent
+      ) {
+        failParent = false;
+        throw new Error("Transient parent read error");
+      }
+      return method !== "camber/conversation/readSubagent"
         ? {}
         : {
             updates:
@@ -965,6 +1011,8 @@ describe("DesktopSplitsPane subagent tabs", () => {
                       title: "Started",
                       status: "completed",
                       _meta: {
+                        "camber/codexTurnId": "nested-turn",
+                        "camber/codexTurnStatus": status,
                         codex: {
                           subagent: {
                             threadId: "nested-worker",
@@ -979,14 +1027,18 @@ describe("DesktopSplitsPane subagent tabs", () => {
                     {
                       sessionUpdate: "agent_message_chunk",
                       messageId: "result",
-                      content: { type: "text", text: "Nested findings" },
+                      content: {
+                        type: "text",
+                        text: status === "inProgress" ? "Follow-up findings" : "Nested findings",
+                      },
                     },
                   ],
-          },
-    );
+          };
+    });
     initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
-    render(Harness, {
+    const view = render(Harness, {
       props: {
+        sendPrompt,
         events: [
           {
             eventKind: "tool_call",
@@ -1014,15 +1066,54 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
     expect(loadOlder).toHaveBeenCalledOnce();
     await fireEvent.click(await screen.findByRole("button", { name: /1 step/ }));
+    failParent = true;
     await fireEvent.click(
       await screen.findByRole("button", { name: /Open subagent transcript: researcher/ }),
     );
     expect(await screen.findByText("Nested findings")).toBeVisible();
-    expect(await screen.findByRole("textbox", { name: "Follow up with researcher" })).toBeVisible();
+    const input = await screen.findByRole(
+      "textbox",
+      { name: "Follow up with researcher" },
+      { timeout: 3000 },
+    );
+    expect(input).toBeVisible();
+    expect(failParent).toBe(false);
     expect(jsonrpcCall).toHaveBeenCalledWith("camber/conversation/readSubagent", {
       conversationId: "other",
       threadId: "nested-worker",
     });
+    const tab = within(screen.getByRole("tab", { name: "researcher" }));
+    expect(tab.queryByTestId("desktop-subagent-tab-status")).toBeNull();
+    await fireEvent.input(input, { target: { value: "Dig deeper" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Follow-up findings")).toBeVisible();
+    expect(tab.getByTestId("desktop-subagent-tab-status")).toHaveAttribute(
+      "data-status",
+      "working",
+    );
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
+    status = "interrupted";
+    await view.rerender({
+      events: [
+        {
+          eventKind: "tool_call",
+          toolCallId: "followup-done",
+          title: "Completed",
+          status: "completed",
+          _meta: {
+            codex: {
+              subagent: { threadId: "worker", path: "/root/worker", activity: "completed" },
+            },
+          },
+        },
+      ],
+    });
+    await waitFor(() =>
+      expect(tab.getByTestId("desktop-subagent-tab-status")).toHaveAttribute(
+        "data-status",
+        "unread",
+      ),
+    );
   });
 
   it("opens a nested Claude delegation under the source conversation from Home", async () => {

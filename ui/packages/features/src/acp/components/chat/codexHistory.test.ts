@@ -19,6 +19,27 @@ it("only polls the mutable tail and follows new pages", async () => {
   );
 });
 
+it("refreshes the start of a live turn spanning multiple pages", async () => {
+  const previous = new Map([
+    ["", { revision: "one", updates: [{ messageId: "closed" }] }],
+    ["two", { revision: "two", updates: [{ _meta: { "camber/codexTurnStatus": "inProgress" } }] }],
+    ["three", { revision: "three", updates: [{ messageId: "tail" }] }],
+  ]);
+  const fetchPage = vi
+    .fn()
+    .mockResolvedValueOnce({
+      updates: [{ _meta: { "camber/codexTurnStatus": "completed" } }],
+      nextCursor: "three",
+    })
+    .mockResolvedValueOnce({ append: true, updates: [] });
+  const pages = await readCodexHistory(fetchPage, previous, true, () => false);
+  expect(fetchPage.mock.calls).toEqual([
+    ["two", "two"],
+    ["three", "three"],
+  ]);
+  expect(pages?.get("two")?.updates[0]?._meta).toEqual({ "camber/codexTurnStatus": "completed" });
+});
+
 it("joins oversized updates before rendering them", () => {
   const event = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "a🪵b" } };
   const raw = JSON.stringify(event);

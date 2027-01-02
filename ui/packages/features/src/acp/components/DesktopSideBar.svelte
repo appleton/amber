@@ -422,7 +422,10 @@
   let rowExitAnimating = $derived(rowExitAnimation.animating);
   // Selecting any tab covered by an undoable archive keeps that conversation.
   // Remove the action before expiry starts the irreversible provider request.
-  const pendingArchives = new SvelteMap<string, { keys: string[]; cancel: () => void }>();
+  const pendingArchives = new SvelteMap<
+    string,
+    { keys: string[]; cancel: (restoreSelection?: boolean) => void }
+  >();
   const conversationArchiveCountdown = new UndoCountdown((key, remaining) => {
     if (remaining === undefined) pendingArchives.delete(key);
   });
@@ -716,7 +719,6 @@
       },
       cancelPendingArchive: (id) => pendingArchive(id)?.cancel(),
       archive: (row, event, immediate) => {
-        if (!immediate && collapsed) onCollapsedChange(false);
         if (host) archiveRemote(host, row, event, immediate);
         else if (immediate) handleArchiveSessionNow(row, event);
         else handleArchiveSession(row, event);
@@ -1843,7 +1845,7 @@
     const all = collectSubAgentDescendants(navSessions, session.id);
     // The helper archives the whole tree. Absorb any child countdown so
     // restoring a child cancels the single parent operation.
-    for (const child of all) pendingArchives.get(child.id)?.cancel();
+    for (const child of all) pendingArchives.get(child.id)?.cancel(false);
     const descendants = all.filter((child) => !exitingConversationIds.has(child.id));
     if (descendants.length === 0) return descendants;
     cascadedArchives.set(session.id, descendants);
@@ -1922,6 +1924,7 @@
     if (selectionRollback) {
       conversationSelectionRollbacks.set(session.id, selectionRollback);
     }
+    if (collapsed) onCollapsedChange(false);
     sidebarToasts.addProgressToast(
       conversationArchiveToastId(session.id),
       cascaded.length > 0
@@ -1932,7 +1935,7 @@
     );
     pendingArchives.set(session.id, {
       keys: [session.id, ...cascaded.map((child) => child.id)],
-      cancel: () => undoArchiveSession(session.id),
+      cancel: (restoreSelection) => undoArchiveSession(session.id, restoreSelection),
     });
     conversationArchiveCountdown.start(session.id, () => {
       cascadedArchives.delete(session.id);
@@ -1959,7 +1962,7 @@
     void archiveWithDescendants(session, agentServer, sessionToCancel, selectionRollback, cascaded);
   }
 
-  function undoArchiveSession(conversationId: string) {
+  function undoArchiveSession(conversationId: string, restoreSelection = true) {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     exitingConversationIds.delete(conversationId);
@@ -1969,7 +1972,7 @@
     cascadedArchives.delete(conversationId);
     const selectionRollback = conversationSelectionRollbacks.get(conversationId);
     conversationSelectionRollbacks.delete(conversationId);
-    void selectionRollback?.then((restore) => restore());
+    if (restoreSelection) void selectionRollback?.then((restore) => restore());
   }
 
   async function deleteConversation(
@@ -2366,7 +2369,6 @@
         canArchive: (id) => item?.session.id === id,
         archiveConversation: (id) => {
           if (!item || item.session.id !== id) return false;
-          if (collapsed) onCollapsedChange(false);
           archiveRemote(item.remote.host, item.session);
           return true;
         },
@@ -2386,7 +2388,6 @@
       archiveConversation: (conversationId) => {
         const session = archivableSession(conversationId);
         if (!session) return false;
-        if (collapsed) onCollapsedChange(false);
         handleArchiveSession(session);
         return true;
       },
@@ -2648,7 +2649,7 @@
       remoteItems.filter((item) => item.remote.host.id === host.id).map((item) => item.session);
     const children = collectSubAgentDescendants(sessions, session.id);
     for (const child of children)
-      pendingArchives.get(remoteConversationKey(host.id, child.id))?.cancel();
+      pendingArchives.get(remoteConversationKey(host.id, child.id))?.cancel(false);
     const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
     for (const id of keys) exitingRemote.add(id);
     const toastId = conversationArchiveToastId(key);
@@ -2658,9 +2659,9 @@
       sidebarToasts.dismiss(toastId);
       for (const id of keys) exitingRemote.delete(id);
     }
-    function cancel() {
+    function cancel(restoreSelection = true) {
       finish();
-      void rollback?.then((restore) => restore());
+      if (restoreSelection) void rollback?.then((restore) => restore());
     }
     function archive() {
       sidebarToasts.dismiss(toastId);
@@ -2680,13 +2681,14 @@
       });
     }
     if (immediate) return archive();
+    if (collapsed) onCollapsedChange(false);
     sidebarToasts.addProgressToast(
       toastId,
       children.length
         ? `Archiving ${children.length + 1} conversations...`
         : "Archiving conversation...",
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
-      { label: "Cancel", onClick: cancel },
+      { label: "Cancel", onClick: () => cancel() },
     );
     pendingArchives.set(key, { keys, cancel });
     conversationArchiveCountdown.start(key, archive);

@@ -5,7 +5,11 @@
   import { followUpRequest } from "../../subagentFollowUp";
   import type { SubagentReference } from "../../subagents";
 
-  let { child, missingPrompt }: { child: SubagentReference; missingPrompt: boolean } = $props();
+  let {
+    child,
+    missingPrompt,
+    onAccepted,
+  }: { child: SubagentReference; missingPrompt: boolean; onAccepted: () => void } = $props();
   const parent = getACPChatSessionScope();
   let draft = $state("");
   let sending = $state(false);
@@ -40,6 +44,7 @@
         throw new Error(parent.promptError?.error.message ?? "Could not send follow-up.");
       }
       draft = "";
+      onAccepted();
     } catch (reason) {
       error = getUnknownErrorMessage(reason);
     } finally {

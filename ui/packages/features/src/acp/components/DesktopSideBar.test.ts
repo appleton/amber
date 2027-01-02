@@ -1344,6 +1344,25 @@ describe("Workspace conversation rows", () => {
     expect(last).toHaveFocus();
   });
 
+  it("reveals the undo countdown when archiving from the Home context menu", async () => {
+    const onCollapsedChange = vi.fn();
+    render(Harness, {
+      props: {
+        home: { hostId: "local", path: "/repo" },
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo")],
+        collapsed: true,
+        onCollapsedChange,
+      },
+    });
+    selectMenuAction("Archive Conversation");
+    await fireEvent.contextMenu(
+      within(screen.getByRole("region", { name: "Workspace home" })).getByText("Title a"),
+    );
+    expect(onCollapsedChange).toHaveBeenCalledWith(false);
+    expect(screen.getByText("Archiving conversation...")).toBeInTheDocument();
+  });
+
   it("archives the focused Home conversation with e and lets ⌘Z cancel the countdown", async () => {
     const archiveSession = vi.fn(async () => []);
     const onCollapsedChange = vi.fn();

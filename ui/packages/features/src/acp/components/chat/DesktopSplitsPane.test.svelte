@@ -57,6 +57,7 @@
     enqueuePrompt?: (prompt: { text: string }) => Promise<boolean>;
     loadOlder?: () => Promise<void>;
     archiving?: string[];
+    committing?: string[];
     cancelPendingArchive?: (id: string) => void;
     splitsCache: DesktopSplitsCache;
   }
@@ -67,6 +68,7 @@
     enqueuePrompt,
     loadOlder,
     archiving = [],
+    committing = [],
     cancelPendingArchive,
     draftIds = [],
     rows = [],
@@ -168,7 +170,12 @@
         getAgentName: () => "Test agent",
         getAgentIconUrl: () => undefined,
       },
-      conversationExit: (id: string) => (archiving.includes(id) ? "pending-archive" : undefined),
+      conversationExit: (id: string) =>
+        committing.includes(id)
+          ? "archiving"
+          : archiving.includes(id)
+            ? "pending-archive"
+            : undefined,
       cancelPendingArchive,
     }) as unknown as WorkspaceActions;
 

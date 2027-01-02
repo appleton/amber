@@ -11,9 +11,15 @@
     subagentStatusIsRunning,
     subagentStatusLabel,
     type CodexSubagentEntry,
+    type SubagentTranscriptIndex,
   } from "../../subagents";
   import type { ToolCall, TranscriptUpdate } from "../../types";
-  import { codexHistoryUpdates, readCodexHistory, type CodexHistory } from "./codexHistory";
+  import {
+    codexHistoryUpdates,
+    codexParentTranscript,
+    readCodexHistory,
+    type CodexHistory,
+  } from "./codexHistory";
   import {
     getOptionalSubagentTranscriptNavigation,
     setSubagentTranscriptNavigation,
@@ -33,9 +39,16 @@
     conversationId: string;
     subagentKey: string;
     parentThreadId?: string;
+    onParentIndex?: (index: SubagentTranscriptIndex | undefined) => void;
   }
 
-  let { conversationId, subagentKey, parentThreadId, active = true }: Props = $props();
+  let {
+    conversationId,
+    subagentKey,
+    parentThreadId,
+    onParentIndex,
+    active = true,
+  }: Props = $props();
   const { api, appState } = getHostScope();
   const acp = getACPContext();
   const chatSession = setACPChatSessionScope(acp, () => conversationId);
@@ -43,34 +56,42 @@
 
   // A grandchild's delegation and status are recorded in the immediate
   // parent's history. Only the thread ID is kept in the tab layout.
-  const parentHistory = watchHistory(
-    () => parentThreadId,
-    () => running,
+  const parentKey = $derived(parentThreadId && "codex:" + parentThreadId);
+  const parentRunning = $derived(
+    !!parentKey &&
+      subagentStatusIsRunning(chatSession.subagents.referenceForKey(parentKey)?.status),
   );
-  const parentEvents = $derived.by(() => {
-    const updates = parentHistory();
-    if (!updates) return;
-    const transcript = new TurnMaterializer("complete", agentServer);
-    for (const update of updates) transcript.apply(update);
-    return transcript.events;
+  const rootBusy = $derived(
+    !!parentKey &&
+      (chatSession.isPrompting || chatSession.isSending || chatSession.isRemoteWorking),
+  );
+  const parentActivity = $derived(
+    parentKey && chatSession.subagents.codexEntries(parentKey).at(-1)?.event.toolCallId,
+  );
+  let refreshRequest = $state(0);
+  const parentHistory = watchHistory(() => parentThreadId, true);
+  const parent = $derived.by(() => {
+    const updates = parentHistory.updates;
+    if (updates) return codexParentTranscript(updates, agentServer, parentRunning || rootBusy);
   });
-  const source = $derived(
-    parentEvents ? buildSubagentTranscriptIndex(parentEvents) : chatSession.subagents,
-  );
-  const sourceEvents = $derived(parentEvents ?? chatSession.events);
+  $effect(() => {
+    const publish = onParentIndex;
+    if (!parent || !publish) return;
+    publish(parent.index);
+    return () => publish(undefined);
+  });
+  const source = $derived(parent?.index ?? chatSession.subagents);
+  const sourceEvents = $derived(parent?.events ?? chatSession.events);
   let reference = $derived(source.referenceForKey(subagentKey));
   let claudeEvents = $derived(chatSession.subagents.claudeEvents(subagentKey));
   let codexEntries = $derived(source.codexEntries(subagentKey));
   const lastActivity = $derived(codexEntries.at(-1)?.event.toolCallId);
   let running = $derived(subagentStatusIsRunning(reference?.status));
   const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
-  const childHistory = watchHistory(
-    () => codexThread,
-    () => running,
-  );
+  const childHistory = watchHistory(() => codexThread, false);
   const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
   const codexEvents = $derived.by(() => {
-    const updates = childHistory();
+    const updates = childHistory.updates;
     if (!updates) return;
     const replies = reference && codexFollowUpMessages(reference, codexEntries, sourceEvents);
     const transcript = new TurnMaterializer("complete", agentServer);
@@ -100,20 +121,28 @@
   const initialInput = $derived(codexEvents?.[0]?.eventKind === "user_message");
   let scrollElement = $state<HTMLElement>();
 
-  // A background tab should never launch a provider. Read snapshots only
-  // while selected and do one final read when the parent reports completion.
-  function watchHistory(thread: () => string | undefined, shouldRefresh: () => boolean) {
+  // Only open a provider when selected. Once a nested tab has been viewed,
+  // keep tracking its parent through root activity for the background badge.
+  function watchHistory(thread: () => string | undefined, isParent: boolean) {
     let history = $state.raw<{ key: string; pages: CodexHistory; updates: TranscriptUpdate[] }>();
+    let failedKey = $state<string>();
+    let visited: string | undefined;
     const watchKey = $derived(JSON.stringify([conversationId, thread()]));
     $effect(() => {
       const threadId = thread();
-      if (!active || !threadId) return;
-      const params = { conversationId, threadId };
+      if (!threadId) return;
       const key = watchKey;
-      const refresh = shouldRefresh();
-      // A short follow-up can start and finish between renders.
-      if (threadId === codexThread) void lastActivity;
+      if (active) visited = key;
+      else if (!isParent || visited !== key) return;
+      const params = { conversationId, threadId };
+      // An idle child may be resumed, or start and finish between renders.
+      void refreshRequest;
+      void parentActivity;
+      if (!isParent) void lastActivity;
+      // Observe each transition, including a final read when any source settles.
+      const refresh = [running, parentRunning, rootBusy].some(Boolean);
       let disposed = false;
+      let failures = 0;
       let timer: ReturnType<typeof setTimeout>;
       async function read(poll = false) {
         let nextPoll = true;
@@ -133,12 +162,21 @@
           if (disposed) return;
           if (pages && pages !== previous)
             history = { key, pages, updates: [...codexHistoryUpdates(pages)] };
+          failedKey = undefined;
+          failures = 0;
         } catch {
-          // Retry from the beginning if the provider invalidated a cached cursor.
+          // Keep the last good snapshot. Revalidate the chain after a stale
+          // cursor or transient failure, even when no activity is known yet.
+          if (disposed) return;
           nextPoll = false;
-          if (!disposed && history?.key !== key) history = { key, pages: new Map(), updates: [] };
+          failures++;
+          if (failures >= 3) {
+            failedKey = key;
+            return;
+          }
         }
-        if (!disposed && refresh) timer = setTimeout(() => void read(nextPoll), 5000);
+        if (failures || refresh)
+          timer = setTimeout(() => void read(nextPoll), failures ? failures * 1000 : 5000);
       }
       void read();
       return () => {
@@ -146,7 +184,14 @@
         clearTimeout(timer);
       };
     });
-    return () => (history?.key === watchKey ? history.updates : undefined);
+    return {
+      get updates() {
+        return history?.key === watchKey ? history.updates : undefined;
+      },
+      get failed() {
+        return failedKey === watchKey;
+      },
+    };
   }
   let sourceTool = $derived.by<ToolCall | undefined>(() => {
     const sourceToolCallId = reference?.sourceToolCallId;
@@ -225,7 +270,16 @@
 {/snippet}
 
 <div class="bg-psx-background text-psx-foreground flex h-full min-w-0 flex-col">
-  {#if codexThread && !codexEvents}
+  {#if parentHistory.failed || childHistory.failed}
+    <button
+      type="button"
+      class="text-psx-link mx-auto p-3 text-sm"
+      onclick={() => refreshRequest++}
+    >
+      Retry loading subagent history
+    </button>
+  {/if}
+  {#if codexThread && !codexEvents && !childHistory.failed}
     <p class="text-psx-foreground-secondary mx-auto p-5 text-sm" role="status">
       Loading subagent history…
     </p>
@@ -363,7 +417,11 @@
   {/if}
   {#if reference && reference.provider !== "pool" && !chatSession.isReadOnly}
     {#key historyKey}
-      <SubagentFollowUp child={reference} missingPrompt={!reference.prompt && !initialInput} />
+      <SubagentFollowUp
+        onAccepted={() => refreshRequest++}
+        child={reference}
+        missingPrompt={!reference.prompt && !initialInput}
+      />
     {/key}
   {/if}
 </div>

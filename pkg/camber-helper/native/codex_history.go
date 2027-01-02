@@ -55,7 +55,7 @@ func readCodexPage(ctx context.Context, binary string, env []string, parent, chi
 		return nil, "", err
 	}
 	if history.skip != 0 {
-		return nil, "", errors.New("Codex history changed while reading")
+		return nil, "", errors.New("codex history changed while reading")
 	}
 	if next != "" {
 		next = "0:" + next
@@ -102,12 +102,13 @@ func parseHistoryCursor(cursor string) (string, int, error) {
 	return page, skip, nil
 }
 
-var errHistoryPageFull = errors.New("Codex history page full")
+var errHistoryPageFull = errors.New("codex history page full")
 
 type codexHistoryHost struct {
 	remaining, skip int
 	updates         []codexObject
 	nextTurnID      string
+	nextTurnStatus  string
 }
 
 func (h *codexHistoryHost) Notify(method string, params any) error {
@@ -123,6 +124,9 @@ func (h *codexHistoryHost) Notify(method string, params any) error {
 			update["_meta"] = meta
 		}
 		meta["camber/codexTurnId"] = h.nextTurnID
+		if h.nextTurnStatus != "" {
+			meta["camber/codexTurnStatus"] = h.nextTurnStatus
+		}
 		h.nextTurnID = ""
 	}
 	// A replay uses the same completed item for start and finish. Send
@@ -209,6 +213,7 @@ func (s *codexSession) replayPage(ctx context.Context, rpc *codexRPC, cursor str
 	var page struct {
 		Data []struct {
 			ID        string
+			Status    string
 			Items     []json.RawMessage
 			ItemsView string
 		}
@@ -226,6 +231,7 @@ func (s *codexSession) replayPage(ctx context.Context, rpc *codexRPC, cursor str
 		// completion by turn ID, so mark the first update for the UI.
 		if history, ok := s.host.(*codexHistoryHost); ok {
 			history.nextTurnID = turn.ID
+			history.nextTurnStatus = turn.Status
 		}
 		for _, raw := range turn.Items {
 			var item struct {
