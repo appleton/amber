@@ -147,6 +147,23 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(screen.queryByRole("tab", { name: "background" })).toBeNull();
   });
 
+  it("cancels a pending archive when using an already selected split", async () => {
+    const cancelPendingArchive = vi.fn();
+    const splitsCache = new DesktopSplitsCache();
+    const layoutKey = 'workspace:["local","/workspace"]';
+    const view = render(Harness, {
+      props: { events: [], splitsCache, workspace: { layoutKey }, cancelPendingArchive },
+    });
+    const chat = screen.getByTestId("chat-mark-read");
+    splitsCache
+      .get(layoutKey)!
+      .mainController.splitPane({ orientation: "horizontal", withTab: false });
+    await view.rerender({ archiving: ["conversation-test"] });
+    expect(cancelPendingArchive).not.toHaveBeenCalled();
+    await fireEvent.pointerDown(chat);
+    expect(cancelPendingArchive).toHaveBeenCalledWith("conversation-test");
+  });
+
   it("skips pending tabs on automatic replacement and refuses reopen during commit", async () => {
     const splitsCache = new DesktopSplitsCache();
     const layoutKey = 'workspace:["local","/workspace"]';
@@ -986,7 +1003,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     const loadOlder = vi.fn().mockResolvedValue(undefined);
     let status = "completed";
     let failParent = false;
-    const sendPrompt = vi.fn(async () => {
+    const sendPrompt = vi.fn(async (_text: string) => {
       status = "inProgress";
       return null;
     });
@@ -1027,6 +1044,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
                     {
                       sessionUpdate: "agent_message_chunk",
                       messageId: "result",
+                      _meta: { "camber/codexTurnId": "follow-up-turn" },
                       content: {
                         type: "text",
                         text: status === "inProgress" ? "Follow-up findings" : "Nested findings",
@@ -1068,7 +1086,9 @@ describe("DesktopSplitsPane subagent tabs", () => {
     await fireEvent.click(await screen.findByRole("button", { name: /1 step/ }));
     failParent = true;
     await fireEvent.click(
-      await screen.findByRole("button", { name: /Open subagent transcript: researcher/ }),
+      await screen.findByRole("button", {
+        name: /Open subagent transcript: researcher, Completed/,
+      }),
     );
     expect(await screen.findByText("Nested findings")).toBeVisible();
     const input = await screen.findByRole(
@@ -1091,6 +1111,26 @@ describe("DesktopSplitsPane subagent tabs", () => {
       "data-status",
       "working",
     );
+    // A direct send from the root is absent from the intermediate thread.
+    await view.rerender({
+      events: [
+        {
+          eventKind: "user_message",
+          messageId: "follow-up",
+          content: [{ type: "text", text: sendPrompt.mock.calls[0]![0] }],
+        },
+        ...["interacted", "completed"].map(
+          (activity): SessionEvent => ({
+            eventKind: "tool_call",
+            toolCallId: "subagent-" + activity + "-follow-up-turn",
+            title: activity,
+            status: "completed",
+            _meta: { codex: { subagent: { threadId: "nested-worker", activity } } },
+          }),
+        ),
+      ],
+    });
+    expect(await screen.findByText("Dig deeper")).toBeVisible();
     await fireEvent.click(screen.getByRole("tab", { name: "Workspace home" }));
     status = "interrupted";
     await view.rerender({

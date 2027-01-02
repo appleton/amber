@@ -7,7 +7,6 @@
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import {
-    buildSubagentTranscriptIndex,
     subagentStatusIsRunning,
     subagentStatusLabel,
     type CodexSubagentEntry,
@@ -16,7 +15,7 @@
   import type { ToolCall, TranscriptUpdate } from "../../types";
   import {
     codexHistoryUpdates,
-    codexParentTranscript,
+    codexTranscript,
     readCodexHistory,
     type CodexHistory,
   } from "./codexHistory";
@@ -27,7 +26,6 @@
   import { codexFollowUpMessages } from "../../subagentFollowUp";
   import SubagentFollowUp from "./SubagentFollowUp.svelte";
   import { getHostScope } from "../../hostScope";
-  import { TurnMaterializer } from "../../TurnMaterializer";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import SessionEventsRenderer from "../SessionEventsRenderer.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
@@ -72,7 +70,7 @@
   const parentHistory = watchHistory(() => parentThreadId, true);
   const parent = $derived.by(() => {
     const updates = parentHistory.updates;
-    if (updates) return codexParentTranscript(updates, agentServer, parentRunning || rootBusy);
+    if (updates) return codexTranscript(updates, agentServer, parentRunning || rootBusy);
   });
   $effect(() => {
     const publish = onParentIndex;
@@ -90,33 +88,30 @@
   const codexThread = $derived(subagentKey.startsWith("codex:") ? subagentKey.slice(6) : undefined);
   const childHistory = watchHistory(() => codexThread, false);
   const historyKey = $derived(JSON.stringify([conversationId, subagentKey]));
-  const codexEvents = $derived.by(() => {
+  const childTranscript = $derived.by(() => {
     const updates = childHistory.updates;
     if (!updates) return;
     const replies = reference && codexFollowUpMessages(reference, codexEntries, sourceEvents);
-    const transcript = new TurnMaterializer("complete", agentServer);
-    for (const update of updates) {
-      const turn = "_meta" in update && update._meta?.["camber/codexTurnId"];
-      const text = typeof turn === "string" && replies?.get(turn);
-      if (text && update.sessionUpdate !== "user_message_chunk") {
-        transcript.apply({
-          sessionUpdate: "user_message_chunk",
-          messageId: "follow-up-" + turn,
-          content: { type: "text", text },
-        });
-      }
-      transcript.apply(update);
+    // The root may send input directly to a grandchild. Match confirmations
+    // within each history separately since their event offsets are unrelated.
+    if (parentThreadId && reference && replies) {
+      const direct = codexFollowUpMessages(
+        reference,
+        chatSession.subagents.codexEntries(subagentKey),
+        chatSession.events,
+      );
+      for (const [turn, text] of direct) replies.set(turn, text);
     }
-    return [...transcript.events];
+    return codexTranscript(updates, agentServer, running, replies);
   });
+  const codexEvents = $derived(childTranscript?.events);
   // Child histories have their own tool IDs and delegations. Keep navigation
   // anchored to the root conversation while resolving rows in this transcript.
   const navigation = getOptionalSubagentTranscriptNavigation();
-  const childIndex = $derived(codexEvents && buildSubagentTranscriptIndex(codexEvents));
   if (navigation)
     setSubagentTranscriptNavigation({
       open: (child, id) => navigation.open(child, id, codexThread),
-      index: () => childIndex,
+      index: () => childTranscript?.index,
     });
   const initialInput = $derived(codexEvents?.[0]?.eventKind === "user_message");
   let scrollElement = $state<HTMLElement>();

@@ -65,7 +65,7 @@ func TestCodexHistoryFragmentsOversizedDiff(t *testing.T) {
 	var joined strings.Builder
 	var skip int
 	for {
-		history := &codexHistoryHost{remaining: historyPageBytes, skip: skip}
+		history := &codexHistoryHost{remaining: historyPageBytes, skip: skip, nextTurnID: "turn", nextTurnStatus: "inProgress"}
 		replay := &codexSession{host: history}
 		err := replay.item(&codexTurn{}, raw, true)
 		require.NotEmpty(t, history.updates)
@@ -73,6 +73,9 @@ func TestCodexHistoryFragmentsOversizedDiff(t *testing.T) {
 		require.NoError(t, marshalErr)
 		assert.LessOrEqual(t, len(data), historyPageBytes)
 		for _, item := range history.updates {
+			if skip == 0 {
+				assert.Equal(t, codexObject{"camber/codexTurnStatus": "inProgress"}, item["_meta"])
+			}
 			part, ok := item["historyFragment"].(string)
 			require.True(t, ok)
 			joined.WriteString(part)

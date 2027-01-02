@@ -87,10 +87,11 @@ export function* codexHistoryUpdates(pages: CodexHistory): Generator<TranscriptU
 // Each replayed turn marks its first update. Supply the same boundaries as
 // the root session so inferred activity settles without overriding explicit
 // provider status. Older helpers only supply the ID.
-export function codexParentTranscript(
+export function codexTranscript(
   updates: TranscriptUpdate[],
   agentServer: string,
   fallbackActive: boolean,
+  replies?: ReadonlyMap<string, string>,
 ) {
   const transcript = new TurnMaterializer("complete", agentServer);
   const turns: TurnMetadata[] = [];
@@ -111,12 +112,21 @@ export function codexParentTranscript(
       finishTurn();
       startIndex = transcript.events.length;
       status = update._meta["camber/codexTurnStatus"];
+      const turn = update._meta["camber/codexTurnId"];
+      const text = typeof turn === "string" && replies?.get(turn);
+      if (text && update.sessionUpdate !== "user_message_chunk") {
+        transcript.apply({
+          sessionUpdate: "user_message_chunk",
+          messageId: "follow-up-" + turn,
+          content: { type: "text", text },
+        });
+      }
     }
     transcript.apply(update);
   }
   const active = status === undefined ? fallbackActive : status === "inProgress";
   if (!active) finishTurn();
-  const events = transcript.events;
+  const events = [...transcript.events];
   return {
     events,
     index: buildSubagentTranscriptIndex(events, turns, {

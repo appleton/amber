@@ -541,13 +541,6 @@
         invalidateDesktopFileContext();
       }
       if (targetEntry) {
-        if (
-          (descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat") &&
-          descriptor.conversationId &&
-          !suppressNextDesktopTabFocusRequest &&
-          tabExit(targetEntry, tab.id) === "pending-archive"
-        )
-          homeActions?.cancelPendingArchive?.(descriptor.conversationId);
         requestDesktopTabFocus(targetEntry, controller, paneId, tab.id);
       }
       reportDesktopNavigation(controller, paneId, tab.id);
@@ -3406,6 +3399,7 @@
         (row && !belongsToWorkspace(currentEntry.cacheKey, id, row))
       )
         return false;
+      if (exit === "pending-archive") homeActions?.cancelPendingArchive?.(id);
     }
     if (closedTab.descriptor.kind === "chat") {
       const id = closedTab.descriptor.conversationId;
@@ -3584,6 +3578,22 @@
   function selectNextDesktopTab(): boolean {
     const currentEntry = entry;
     return currentEntry ? selectRelativeVisibleDesktopTab(currentEntry, 1) : false;
+  }
+
+  // A visible split can receive input without selecting its tab again.
+  // Only user interaction should undo an archive, never a focus restore.
+  function handleTabActivation(event: MouseEvent | KeyboardEvent) {
+    if (!(event.target instanceof Element) || event.target.closest("button")) return;
+    if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
+    const id = event.target.closest<HTMLElement>("[data-splits-tab-id]")?.dataset.splitsTabId;
+    if (id) cancelTabArchive(entry, id);
+  }
+
+  function cancelTabArchive(target: DesktopSplitsEntry | undefined, tabId: TabID) {
+    if (!target || tabExit(target, tabId) !== "pending-archive") return;
+    const tab = target.descriptors[tabId];
+    if ((tab?.kind === "chat" || tab?.kind === "subagent-chat") && tab.conversationId)
+      homeActions?.cancelPendingArchive?.(tab.conversationId);
   }
 
   function tabExit(target: DesktopSplitsEntry, tabId: TabID) {
@@ -3779,6 +3789,7 @@
     targetEntry: DesktopSplitsEntry,
     target: VisibleDesktopTab,
   ): boolean {
+    cancelTabArchive(targetEntry, target.tabId);
     const didSelect = target.controller.selectTab(target.tabId);
     if (!didSelect) return false;
 
@@ -4709,6 +4720,8 @@
     descriptor.conversationId === activeConversationId
       ? "true"
       : undefined}
+    onpointerdowncapture={() => cancelTabArchive(entry, tabId)}
+    onkeydowncapture={() => cancelTabArchive(entry, tabId)}
     data-desktop-tab-content-surface={surface}
     data-desktop-tab-content-pane-id={paneId}
     data-desktop-tab-content-tab-id={tabId}
@@ -4856,6 +4869,8 @@
   <div
     bind:this={desktopSplitsFrameElement}
     class="desktop-splits-frame"
+    onclickcapture={handleTabActivation}
+    onkeydowncapture={handleTabActivation}
     data-panel-focus={$desktopPanelFocus}
   >
     {#if entry}

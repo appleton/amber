@@ -157,12 +157,21 @@ func (h *codexHistoryHost) Notify(method string, params any) error {
 	// A single update can include a large diff, MCP result or image. Preserve
 	// its exact JSON across transport slices. Escaping an already encoded
 	// UTF-8 string at most doubles its size, leaving room for the envelope.
+	// Keep the live turn marker visible to the paging client without
+	// requiring it to decode an oversized event on every poll.
+	firstFragment := true
 	for len(raw) > 0 {
 		end := min(len(raw), 3<<20)
 		for end < len(raw) && !utf8.RuneStart(raw[end]) {
 			end--
 		}
 		part := codexObject{"historyFragment": string(raw[:end]), "final": end == len(raw)}
+		if firstFragment {
+			if meta, ok := update["_meta"].(codexObject); ok && meta["camber/codexTurnStatus"] == "inProgress" {
+				part["_meta"] = codexObject{"camber/codexTurnStatus": "inProgress"}
+			}
+			firstFragment = false
+		}
 		encoded, err := json.Marshal(part)
 		if err != nil {
 			return err
